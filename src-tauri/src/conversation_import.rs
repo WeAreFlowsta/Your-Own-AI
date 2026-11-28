@@ -1918,14 +1918,23 @@ fn adoptions_in_flight(
     IN_FLIGHT.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-/// Removes its key on every exit path, including errors.
+/// Removes its key on every exit path, including errors, and then wakes
+/// memory's reader: what was imported is read now, not at its next look.
 struct AdoptionGuard(String);
 impl Drop for AdoptionGuard {
     fn drop(&mut self) {
         if let Ok(mut map) = adoptions_in_flight().lock() {
             map.remove(&self.0);
         }
+        crate::memory_reading::note_recorded();
     }
+}
+
+/// Is an import being written into this AI's conversations right now? A
+/// reader that copies an imported conversation while it is still being
+/// written keeps the part it saw: nothing tells it the conversation grew.
+pub(crate) fn adopting_into(ai_id: &str) -> bool {
+    adoptions_in_flight().lock().map(|m| m.values().any(|s| s.ai_id == ai_id)).unwrap_or(false)
 }
 
 /// The adoptions running right now - lets the memory page re-attach its
