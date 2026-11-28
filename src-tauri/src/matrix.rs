@@ -2648,6 +2648,12 @@ pub async fn leg_memory_search(app: &AppHandle, state: tauri::State<'_, crate::l
     failures
 }
 
+/// Did a question of the memory-reply leg end because the model gave no
+/// reply inside the limit (and not because the reply could not be read)?
+fn gave_no_reply(error: &str) -> bool {
+    error.starts_with("no reply in")
+}
+
 /// The most a reply may hold in the memory-reply leg: an answer with its
 /// quotation is a few sentences.
 const MEMORY_REPLY_MAX_TOKENS: u32 = 400;
@@ -2745,6 +2751,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
         let wait_chars = crate::read_speed::wait_chars(read_tps);
         let mut tally: std::collections::HashMap<Mark, usize> = std::collections::HashMap::new();
         let (mut asked, mut good, mut slowest, mut shown_least, mut shown_most) = (0usize, 0usize, 0f64, usize::MAX, 0usize);
+        let mut too_slow = false;
         'runs: for run in 1..=MEMORY_REPLY_RUNS {
             for q in &the_set.questions {
                 if cancelled() {
@@ -2760,6 +2767,14 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
                     Ok(v) => v,
                     Err(e) => {
                         sink(format!("memory reply: {name} | {} | {e}", q.id));
+                        // No reply inside the limit: every further question
+                        // would wait as long (a model too big for this
+                        // computer held a run for ten minutes a question).
+                        // That is the finding for this model here.
+                        if gave_no_reply(&e) {
+                            too_slow = true;
+                            break 'runs;
+                        }
                         *tally.entry(Mark::Nothing).or_default() += 1;
                         asked += 1;
                         continue;
@@ -2782,6 +2797,16 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
                     q.id, m.word(), shown.len(), found, v["timings"]["prompt_n"].as_u64().unwrap_or(0)
                 ));
             }
+        }
+        if too_slow {
+            let of = the_set.questions.len() * MEMORY_REPLY_RUNS as usize;
+            sink(format!("memory reply: {name} | too slow to answer here: no reply to a question in 600 s, stopped after {asked} of {of}; not measured"));
+            let sha256 = crate::model_hash::ensure(app, &name).await;
+            figure(serde_json::json!({
+                "kind": "memory_reply", "model": name, "sha256": sha256, "set": the_set.v, "engine": bin.file_name().and_then(|n| n.to_str()).unwrap_or(""), "place": if card.is_some() { "card" } else { "processor" },
+                "read_tps": read_tps.round(), "too_slow": true, "asked": asked, "good": good,
+            }));
+            continue;
         }
         if asked == 0 {
             continue;
@@ -3771,6 +3796,12 @@ mod mode_leg_tests {
 #[cfg(test)]
 mod memory_grade_tests {
     use super::*;
+
+    #[test]
+    fn a_question_with_no_reply_ends_the_model_and_an_unreadable_reply_does_not() {
+        assert!(gave_no_reply("no reply in 600 s"));
+        assert!(!gave_no_reply("an unreadable reply"));
+    }
 
     #[test]
     fn the_leg_grades_the_helper_the_loaded_model_and_the_strongest_up_to_four() {
