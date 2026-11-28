@@ -49,12 +49,6 @@ pub(crate) struct SessionRecord {
     pub title: Option<String>,
     #[serde(default)]
     pub title_by_person: bool,
-    /// The file's size when last looked at, and when it last differed
-    /// (milliseconds): a session is taken once it has been quiet a while.
-    #[serde(default)]
-    pub seen_size: u64,
-    #[serde(default)]
-    pub changed_at_ms: i64,
     /// A message whose write was begun and not yet known to have landed:
     /// its sequence and the place in the file just past it. Set before the
     /// write and cleared after, so a stop between the two is found out on
@@ -194,14 +188,19 @@ pub(crate) fn claude_code_sessions(root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Has a session been quiet long enough to take what it added? `size` is
-/// its file's size now. Answers the record to keep (the size seen, and when
-/// it last changed) and whether to take it now.
-pub(crate) fn quiet_enough(record: &SessionRecord, size: u64, now_ms: i64, quiet_ms: i64) -> (u64, i64, bool) {
-    if size != record.seen_size {
-        return (size, now_ms, false);
-    }
-    (size, record.changed_at_ms, size > record.read_to && now_ms - record.changed_at_ms >= quiet_ms)
+/// Is there something to take from a session now? Its file holds more than
+/// was read, and the program has not written to it for `quiet_ms`: a
+/// session in full flow is taken when it pauses, not line by line.
+pub(crate) fn due(size: u64, read_to: u64, modified_ms: i64, now_ms: i64, quiet_ms: i64) -> bool {
+    size > read_to && now_ms - modified_ms >= quiet_ms
+}
+
+/// The folder a session was started in: the first line of its file that
+/// names one. Only the start of the file is looked at.
+pub(crate) fn starting_folder(path: &Path) -> Option<String> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(path).ok()?;
+    std::io::BufReader::new(file).lines().take(200).map_while(Result::ok).find_map(|line| claude_code_line(&line).1)
 }
 
 /// What one run took from a session.
@@ -553,16 +552,22 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_taken_once_it_has_been_quiet_and_has_something_new() {
-        let held = SessionRecord { read_to: 100, seen_size: 150, changed_at_ms: 1_000, ..Default::default() };
-        // Still growing: the size is noted, the wait starts again.
-        assert_eq!(quiet_enough(&held, 180, 5_000, 120_000), (180, 5_000, false));
-        // The same size, not long enough.
-        assert_eq!(quiet_enough(&held, 150, 60_000, 120_000), (150, 1_000, false));
-        // Quiet long enough, with something past the place read.
-        assert_eq!(quiet_enough(&held, 150, 121_000, 120_000), (150, 1_000, true));
-        // Quiet, and nothing new.
-        let level = SessionRecord { read_to: 150, ..held };
-        assert_eq!(quiet_enough(&level, 150, 500_000, 120_000), (150, 1_000, false));
+    fn a_session_is_due_once_it_has_paused_and_holds_something_new() {
+        // Still being written to.
+        assert!(!due(180, 100, 990_000, 1_000_000, 120_000));
+        // Paused long enough, with something past the place read.
+        assert!(due(180, 100, 800_000, 1_000_000, 120_000));
+        // Paused, and nothing new.
+        assert!(!due(100, 100, 0, 1_000_000, 120_000));
+    }
+
+    #[test]
+    fn the_starting_folder_is_the_first_one_the_file_names() {
+        let dir = scratch("folder");
+        let path = dir.join("s1.jsonl");
+        let other = serde_json::json!({ "type": "user", "cwd": "/work/elsewhere", "message": { "content": "later, from another folder" } }).to_string();
+        std::fs::write(&path, format!("{}\n{}\n{}\n", serde_json::json!({ "aiTitle": "No folder on this line" }), line("user", "Hello.", 1), other)).unwrap();
+        assert_eq!(starting_folder(&path).as_deref(), Some("/work/bakery-site"));
+        assert_eq!(starting_folder(&dir.join("missing.jsonl")), None);
     }
 }
