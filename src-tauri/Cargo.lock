@@ -2366,7 +2366,7 @@ dependencies = [
 [[package]]
 name = "flowsta-hc-lines"
 version = "0.1.0"
-source = "git+https://github.com/WeAreFlowsta/flowsta-hc-lines?rev=63c7743c209423564407e35fdcb3ff10fe585b17#63c7743c209423564407e35fdcb3ff10fe585b17"
+source = "git+https://github.com/WeAreFlowsta/flowsta-hc-lines?rev=62c30110b9e9b0fd900e58973cceca8e913515cb#62c30110b9e9b0fd900e58973cceca8e913515cb"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

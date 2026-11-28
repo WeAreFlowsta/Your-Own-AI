@@ -19,6 +19,8 @@ export interface MapHandle {
   select(id: string | null, glide?: boolean): void;
   zoomBy(factor: number): void;
   fit(ms?: number): void;
+  /** How close the view is (1 = the drawing's own size). */
+  zoom(): number;
   resize(): void;
   /** Where each circle is on the screen now: for pressing one without a pointer. */
   placed(): { id: string; name: string; x: number; y: number }[];
@@ -100,7 +102,8 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
   const paint = (n: Node, ctx: CanvasRenderingContext2D, k: number) => {
     const now = performance.now();
     const t = Math.min(Math.max((now - n.born) / 700, 0), 1);
-    const grow = reduced ? 1 : 1 + 2.70158 * Math.pow(t - 1, 3) + 1.70158 * Math.pow(t - 1, 2);
+    // A new circle grows to its size and stops there: it never passes it.
+    const grow = reduced ? 1 : 1 - Math.pow(1 - t, 3);
     const breathe = reduced ? 0 : Math.sin(now / 1400 + n.x * 0.01) * 0.018;
     const r = Math.max(radius(n) * grow * (1 + breathe), 0.1);
     const col = n.you ? C.text : n.color;
@@ -259,8 +262,18 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
       graph.zoom(1.7, ms);
       return;
     }
-    graph.zoomToFit(ms, 70);
-    setTimeout(() => alive && graph.zoom() > 2 && graph.zoom(2, 300), ms + 30);
+    // The view that holds every circle, worked out here so that it is
+    // reached in one move: never closer than 2, never past it and back.
+    const [w, h, pad] = [el.clientWidth, el.clientHeight, 70];
+    if (!w || !h) return;
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const n of graph.graphData().nodes as Node[]) {
+      const r = radius(n);
+      [x0, y0, x1, y1] = [Math.min(x0, n.x - r), Math.min(y0, n.y - r), Math.max(x1, n.x + r), Math.max(y1, n.y + r)];
+    }
+    const k = Math.min((w - pad * 2) / Math.max(x1 - x0, 1), (h - pad * 2) / Math.max(y1 - y0, 1), 2);
+    graph.centerAt((x0 + x1) / 2, (y0 + y1) / 2, ms);
+    graph.zoom(Math.max(k, 0.35), ms);
   };
 
   // Nothing draws while the page is hidden.
@@ -278,8 +291,11 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
   const sizeWatch = new ResizeObserver(resize);
   sizeWatch.observe(el);
   resize();
-  let first = true;
+  // Whether the whole map has been brought into view once, and what was
+  // last drawn (so a read that changes nothing moves nothing).
+  let shown = false;
   let fits = 0;
+  let drawn = "";
 
   return {
     setData(data) {
@@ -301,6 +317,11 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
       }));
       if (data.centerProject) want.unshift({ id: center, name: data.centerProject.name, items: 0, audience: "project", you: false, suggested: false, color: pick(data.centerProject.id) });
       const ids = new Set(want.map((w) => w.id));
+      const links: Link[] = data.links.filter((l) => ids.has(l.a) && ids.has(l.b)).map((l) => ({ source: l.a, target: l.b, w: l.times }));
+      const now = JSON.stringify([center, want.map((w) => [w.id, w.items]), links.map((l) => [l.source, l.target, l.w])]);
+      const same = now === drawn;
+      drawn = now;
+      const added = want.filter((w) => !nodes.has(w.id)).length;
       for (const id of [...nodes.keys()]) if (!ids.has(id)) nodes.delete(id);
       colorOf.clear();
       const list: Node[] = want.map((w) => {
@@ -315,16 +336,22 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
         colorOf.set(w.id, w.color);
         return n;
       });
-      const links: Link[] = data.links.filter((l) => ids.has(l.a) && ids.has(l.b)).map((l) => ({ source: l.a, target: l.b, w: l.times }));
       if (selected && !ids.has(selected)) selected = null;
+      // The same subjects, sizes and links as before: names and colours are
+      // already up to date, and nothing is laid out or moved again.
+      if (same) return void refreshNear();
+      // New circles are given their places before they are shown, so they
+      // appear where they will stay; the view then moves once to hold them.
+      graph.warmupTicks(added ? 200 : 0);
       graph.graphData({ nodes: list, links });
-      graph.d3ReheatSimulation();
       refreshNear();
-      setTimeout(() => alive && fit(first ? 0 : 700), first ? 50 : 650);
-      // Once the circles have spread to their places, the whole map is brought into view again.
       const mine = ++fits;
-      setTimeout(() => alive && mine === fits && fit(600), 2200);
-      first = false;
+      const whole = list.length > 1;
+      setTimeout(() => {
+        if (!alive || mine !== fits) return;
+        fit(shown ? 600 : 0);
+        if (whole) shown = true;
+      }, 60);
     },
     select(id, glide) {
       selected = id;
@@ -337,6 +364,7 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
     },
     zoomBy: (factor) => graph.zoom(graph.zoom() * factor, 250),
     fit,
+    zoom: () => graph.zoom(),
     resize,
     placed: () => {
       const box = el.getBoundingClientRect();

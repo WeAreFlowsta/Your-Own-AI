@@ -146,7 +146,7 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
     const h = await mountMap(el, { select: (id) => (selected.value = id) });
     handle.value = noSerialize(h);
     // For pressing a circle without a pointer (the drawing is one canvas).
-    (window as unknown as { __yoaiMap?: unknown }).__yoaiMap = { placed: () => h.placed(), select: (id: string | null) => (selected.value = id) };
+    (window as unknown as { __yoaiMap?: unknown }).__yoaiMap = { placed: () => h.placed(), zoom: () => h.zoom(), select: (id: string | null) => (selected.value = id) };
     cleanup(() => {
       delete (window as unknown as { __yoaiMap?: unknown }).__yoaiMap;
       h.destroy();

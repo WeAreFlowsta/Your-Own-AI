@@ -215,4 +215,35 @@ describe("the Map", () => {
     for (const what of ["corrected", "moved", "forgotten"]) expect(whats).toContain(what);
     await shot("memory-map-item-actions");
   });
+
+  it("on opening, the view moves into place once and then stays: no zooming in and out", async function () {
+    this.timeout(300_000);
+    await browser.url("tauri://localhost/chat/");
+    await waitForChat();
+    await browser.url("tauri://localhost/your-memory/");
+    // How close the view is, read every 50 ms from the moment the drawing exists, for 5 s.
+    await browser.execute(() => {
+      const w = window as any;
+      w.__zoomLog = [];
+      const t0 = performance.now();
+      const id = setInterval(() => {
+        const z = w.__yoaiMap?.zoom?.();
+        if (typeof z === "number") w.__zoomLog.push([Math.round(performance.now() - t0), Math.round(z * 100) / 100]);
+        if (performance.now() - t0 > 5000) clearInterval(id);
+      }, 50);
+    });
+    await browser.pause(5600);
+    const log = (await browser.execute(() => (window as any).__zoomLog)) as [number, number][];
+    const steps = log.filter((p, i) => i === 0 || p[1] !== log[i - 1][1]);
+    console.log(`e2e: the view over 5 s (ms, zoom) where it changed: ${JSON.stringify(steps)}; ${(await placed()).length} circles`);
+    expect(log.length).toBeGreaterThan(40);
+    expect((await placed()).length).toBeGreaterThan(1);
+    // At most one change of view: from About you alone to the whole map.
+    expect(steps.length).toBeLessThanOrEqual(2);
+    // And it is still in the last second.
+    const late = log.filter((p) => p[0] > 4000).map((p) => p[1]);
+    expect(new Set(late).size).toBe(1);
+    await shot("memory-map-settled");
+  });
+
 });

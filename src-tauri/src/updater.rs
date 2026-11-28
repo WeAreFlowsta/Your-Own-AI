@@ -169,7 +169,7 @@ static NOTICE: Mutex<Option<String>> = Mutex::new(None);
 static OUT_WHILE_OFF: Mutex<Option<String>> = Mutex::new(None);
 
 /// A newer release this copy has seen and not downloaded yet: the download
-/// waits for the computer (on battery, a metered connection).
+/// waits for the computer (a metered connection, memory short).
 static WAITING: Mutex<Option<WaitingInfo>> = Mutex::new(None);
 /// Set by "Download now": somebody is waiting on the download, so it starts.
 static DOWNLOAD_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -342,10 +342,10 @@ async fn check_once(app: &tauri::AppHandle, data_dir: &Path) -> Result<String, S
     if update.version != release.version {
         return Err(format!("the version file names {} but the signed manifest {}: not downloaded", update.version, release.version));
     }
-    // A download nobody is waiting on (machine.rs): light work on mains power
-    // and an unmetered connection (it waits only while memory is short); heavy
-    // work on battery or a metered one (it waits for mains power, the person
-    // away and a calm computer).
+    // A download nobody is waiting on (machine.rs): light work on an
+    // unmetered connection, on mains power or on battery (it waits only while
+    // memory is short); heavy work on a metered one (it waits for mains power,
+    // the person away and a calm computer).
     DOWNLOAD_NOW.store(false, std::sync::atomic::Ordering::Relaxed);
     let mut said_waiting: Option<String> = None;
     'wait: loop {
@@ -429,10 +429,12 @@ pub fn download_update_now() -> bool {
     waiting
 }
 
-/// How the machine check weighs the update download: light work on mains
-/// power and an unmetered connection, heavy work on battery or a metered one.
+/// How the machine check weighs the update download: light work on an
+/// unmetered connection, whether on mains power or on battery (the file is
+/// small next to what a battery holds), heavy work on a metered one, where
+/// the download can cost the person money.
 fn download_class(r: Option<&crate::machine::Reading>) -> crate::machine::Work {
-    if r.is_some_and(|r| r.on_battery || r.metered) {
+    if r.is_some_and(|r| r.metered) {
         crate::machine::Work::Heavy
     } else {
         crate::machine::Work::Light
@@ -703,12 +705,12 @@ mod tests {
     }
 
     #[test]
-    fn the_download_is_heavy_work_on_battery_or_a_metered_connection() {
+    fn the_download_is_heavy_work_only_on_a_metered_connection() {
         use crate::machine::{Reading, Work};
         let mains = Reading { others_cpu_pct: Some(5.0), memory_short: false, on_battery: false, metered: false, away_secs: Some(0) };
         assert_eq!(download_class(Some(&mains)), Work::Light);
         assert_eq!(download_class(Some(&Reading { metered: true, ..mains.clone() })), Work::Heavy);
-        assert_eq!(download_class(Some(&Reading { on_battery: true, ..mains.clone() })), Work::Heavy);
+        assert_eq!(download_class(Some(&Reading { on_battery: true, ..mains.clone() })), Work::Light, "on battery the download still runs");
         assert_eq!(download_class(None), Work::Light, "before the first reading: light work, which waits only for memory");
     }
 

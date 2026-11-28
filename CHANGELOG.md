@@ -175,8 +175,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   version of Your Own AI was built for before anything is installed.
 - On a metered connection (a phone's hotspot, a capped plan, macOS's Low
   Data Mode) the download waits until you have stepped away and the
-  computer is calm. On battery it waits for mains power, and it never
-  runs while memory is short.
+  computer is calm. On battery it downloads as it does on mains power.
+  It never runs while memory is short.
 - On Linux, installing asks for your computer's password.
 - A copy installed with the Windows Installer (MSI) says when a new
   version is out and does not replace itself.
