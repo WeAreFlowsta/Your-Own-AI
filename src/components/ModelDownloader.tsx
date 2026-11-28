@@ -250,6 +250,17 @@ function getUserFriendlyErrorMessage(error: unknown): string {
  *  objects are rebuilt on every progress event (tray, 10-17). */
 const barWidth = (percent: number | null | undefined): string => `${Math.max(0, Math.min(100, percent ?? 0))}%`;
 
+/** The line under a model while its MLX version downloads. Its own
+ *  component, given the number: read in the row itself, the number was
+ *  tied to the object it first came from, and every new figure arrives in
+ *  a new object, so the line stayed at the first figure until the page was
+ *  opened again. */
+const MlxDownloadLine = component$<{ percent: number }>((props) => (
+  <p class="mt-0.5 text-xs text-[var(--text-muted)]" data-testid="mlx-download-line">
+    Downloading the MLX version… {props.percent}%
+  </p>
+));
+
 export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo }) => {
   const aiData = useAiData();
   const {
@@ -1997,10 +2008,10 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
                       (() => {
                         const a = catalogMatch.variant.artifacts!.mlx!;
                         const st = store.mlxArtifacts[a.hfRepo!];
-                        return st?.complete ? null : st?.percent != null ? (
-                          <p class="mt-0.5 text-xs text-[var(--text-muted)]">
-                            Downloading the MLX version… {st.percent}%
-                          </p>
+                        // The figure as a plain number, read here at each render.
+                        const percent = st?.percent == null ? null : Number(st.percent);
+                        return st?.complete ? null : percent != null ? (
+                          <MlxDownloadLine percent={percent} />
                         ) : (
                           <button
                             type="button"
