@@ -2098,6 +2098,12 @@ async fn chat_completions(
     if online_id.is_none() {
         normalize_tool_choice(&mut body);
     }
+    // A reply made on this computer ends at the model's own turn closer.
+    if online_id.is_none() && external_id.is_none() && !crate::llm::is_harmony_model(&ai.model) {
+        if let Some(closer) = crate::llm::turn_end_for_current(&ai.model) {
+            stop_at(&mut body, closer);
+        }
+    }
 
     // Recording context: the exchange is recorded to the signed transcript once
     // we have the assistant's reply (grouped by an optional caller-supplied
@@ -3086,6 +3092,52 @@ pub(crate) fn normalize_tool_choice(body: &mut Value) {
             }
             log::debug!("[inference] tool_choice named {name}; sent to the engine as required, with that tool alone");
         }
+    }
+}
+
+/// Add the model's turn closer to the stops the caller sent. The app's own
+/// chat sends it with every turn; a program calling the endpoint did not,
+/// and a model whose format closes a turn with text the engine does not end
+/// on (Gemma 4's `<turn|>`) handed that text to the program at the end of
+/// every reply. Only the closer the model's own template declares is added:
+/// a calling program may be asking for text that holds another model's
+/// marker. The caller's own stops stand, as one string or a list.
+pub(crate) fn stop_at(body: &mut Value, closer: &str) {
+    let mut stops: Vec<Value> = match body.get("stop") {
+        Some(Value::String(s)) => vec![json!(s)],
+        Some(Value::Array(a)) => a.clone(),
+        _ => Vec::new(),
+    };
+    if !stops.iter().any(|s| s.as_str() == Some(closer)) {
+        stops.push(json!(closer));
+    }
+    body["stop"] = Value::Array(stops);
+}
+
+#[cfg(test)]
+mod stop_at_tests {
+    use super::stop_at;
+    use serde_json::json;
+    #[test]
+    fn the_closer_joins_what_the_caller_sent() {
+        let mut none = json!({ "model": "m" });
+        stop_at(&mut none, "<turn|>");
+        assert_eq!(none["stop"], json!(["<turn|>"]));
+        let mut one = json!({ "stop": "END" });
+        stop_at(&mut one, "<turn|>");
+        assert_eq!(one["stop"], json!(["END", "<turn|>"]));
+        let mut list = json!({ "stop": ["A", "B"] });
+        stop_at(&mut list, "<turn|>");
+        assert_eq!(list["stop"], json!(["A", "B", "<turn|>"]));
+        let mut null = json!({ "stop": null });
+        stop_at(&mut null, "<turn|>");
+        assert_eq!(null["stop"], json!(["<turn|>"]));
+    }
+    #[test]
+    fn a_closer_the_caller_already_sent_is_not_added_twice() {
+        let mut b = json!({ "stop": ["<turn|>"] });
+        stop_at(&mut b, "<turn|>");
+        assert_eq!(b["stop"], json!(["<turn|>"]));
     }
 }
 

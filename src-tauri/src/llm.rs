@@ -896,7 +896,7 @@ pub(crate) fn parse_gpu_devices(text: &str) -> Vec<GpuDevice> {
 /// - no reasoning budget: the budget force-closes the analysis channel with
 ///   that same `<|end|>`; effort "low" (which gpt-oss's template honours) is
 ///   the lever that keeps its reasoning short instead.
-fn is_harmony_model(model_name: &str) -> bool {
+pub(crate) fn is_harmony_model(model_name: &str) -> bool {
     let n = model_name.to_lowercase();
     n.contains("gpt-oss") || n.contains("gpt_oss") || n.contains("gptoss")
 }
@@ -1037,7 +1037,7 @@ pub(crate) fn chat_stop_strings(model_name: &str) -> serde_json::Value {
 }
 
 /// The template-declared end-of-turn closer for a model in the models dir.
-fn turn_end_for_current(model_name: &str) -> Option<&'static str> {
+pub(crate) fn turn_end_for_current(model_name: &str) -> Option<&'static str> {
     let dir = CURRENT_MODELS_DIR.lock().ok()?.clone()?;
     crate::gguf::read_meta(&dir.join(model_name)).ok()?.turn_end_marker
 }
