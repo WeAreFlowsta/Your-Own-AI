@@ -269,7 +269,14 @@ async fn build(app: &AppHandle, agent_key: &str) -> Result<(), String> {
     // The list is one AI's (its older agent generations included): only that
     // AI's cached conversations are compared with it.
     let ais: std::collections::HashSet<String> = convs.iter().map(|c| c.ai_personality_id.clone()).collect();
+    // An import still being written into this AI: its conversations are
+    // left for the read that follows it (the import wakes memory's reader
+    // when it ends). Read now, a half-written one would be kept as it is.
+    let importing = crate::conversation_import::adopting_into(agent_key);
     for c in convs {
+        if importing && c.source.as_deref().is_some_and(|s| s.starts_with("import:")) {
+            continue;
+        }
         let touched_since = c.last_active_at.unwrap_or(c.started_at);
         if touched_since <= cached_touch(app, &keyed(&key, &c.hash)) {
             done += 1;

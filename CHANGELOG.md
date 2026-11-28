@@ -351,6 +351,10 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   PDFs. Each release lists the fingerprints of the programs it ships.
 
 ### Fixed
+- An import is found whole by memory and by the search in The record.
+  When Your Own AI happened to read your conversations while an import
+  was still being written, it kept only the part written so far. It now
+  leaves an import alone until it is finished, then reads it at once.
 - A reply from Gemma 4 through the local endpoint no longer ends with
   `<turn|>`. The endpoint now stops at the model's own end-of-turn marker,
   as the app's chat does; the stops a program sends still apply.
