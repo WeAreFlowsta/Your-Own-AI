@@ -3507,6 +3507,7 @@ fn spawn_record(rec: RecordCtx, assistant: String) {
                         rec.model.clone(),
                         title.clone(),
                         Some(rec.app_name.clone()), // source → the calling app (badge)
+                        None,
                         hc_state.clone(),
                     )
                     .await

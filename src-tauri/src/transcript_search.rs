@@ -48,6 +48,9 @@ struct ConvMeta {
     title: Option<String>,
     source: Option<String>,
     started_at: i64,
+    /// The project it was held in, by the project's identity.
+    #[serde(default)]
+    project: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -312,6 +315,7 @@ async fn build(app: &AppHandle, agent_key: &str) -> Result<(), String> {
             title: c.title.clone(),
             source: c.source.clone(),
             started_at: c.started_at,
+            project: c.project.clone(),
         };
         store_conversation(app, &key, &c.hash, &meta, entries.iter().map(|e| (e.sequence, EntryText { role: e.role.clone(), at: e.timestamp, content: e.content.clone(), given: e.given.as_ref().is_some_and(crate::memory_block::GivenRecord::gave_exchanges), stopped: e.stopped == Some(true), health: crate::memory_health::marked(e.health, e.routing_reason.as_deref()) })), touched)?;
         done += 1;
@@ -341,6 +345,7 @@ pub(crate) struct CachedConv {
     pub source: Option<String>,
     pub started_at: i64,
     pub title: Option<String>,
+    pub project: Option<String>,
 }
 
 /// One message of a cached conversation.
@@ -370,7 +375,7 @@ pub(crate) fn cached_conversations(app: &AppHandle) -> Result<Vec<CachedConv>, S
     let mut out = Vec::new();
     for (k, blob, touched) in rows.flatten() {
         let Ok(m) = dec(&key, &blob).and_then(|p| serde_json::from_slice::<ConvMeta>(&p).map_err(|e| e.to_string())) else { continue };
-        out.push(CachedConv { last_seq: last.get(&k).copied().unwrap_or(-1), k, touched, hash: m.hash, agent_key: m.agent_key, ai_name: m.ai_name, source: m.source, started_at: m.started_at, title: m.title });
+        out.push(CachedConv { last_seq: last.get(&k).copied().unwrap_or(-1), k, touched, hash: m.hash, agent_key: m.agent_key, ai_name: m.ai_name, source: m.source, started_at: m.started_at, title: m.title, project: m.project });
     }
     Ok(out)
 }
@@ -749,7 +754,7 @@ mod tests {
     #[test]
     fn the_index_finds_words_and_marks_them() {
         let idx = fresh_index().unwrap();
-        let m = ConvMeta { hash: "h1".into(), agent_key: "a".into(), ai_id: "ai".into(), ai_name: "Reeves".into(), title: Some("Boat".into()), source: None, started_at: 1 };
+        let m = ConvMeta { hash: "h1".into(), agent_key: "a".into(), ai_id: "ai".into(), ai_name: "Reeves".into(), title: Some("Boat".into()), source: None, started_at: 1, project: None };
         index_insert(&idx, "h1", 1, &EntryText { role: "user".into(), at: 1, content: "The survey of the sloop Wren was done at Port Quillon.".into(), given: false, stopped: false, health: false }, &m).unwrap();
         index_insert(&idx, "h1", 2, &EntryText { role: "assistant".into(), at: 2, content: "Two planks on the starboard side need refastening.".into(), given: false, stopped: false, health: false }, &m).unwrap();
         index_insert(&idx, "h2", 1, &EntryText { role: "user".into(), at: 3, content: "what colour is the sky".into(), given: false, stopped: false, health: false }, &m).unwrap();

@@ -242,6 +242,7 @@ pub(crate) async fn load_into_profile(app: &tauri::AppHandle, path: &std::path::
                 last_active_at: Some(last),
                 title: p.meta["title"].as_str().map(str::to_string),
                 source: None,
+                project: None,
                 agent_key: p.ai.agent.clone(),
             },
         );

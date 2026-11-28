@@ -52,6 +52,10 @@ pub struct ConversationInfo {
     pub title: Option<String>,
     /// External app that drove this conversation over the API (None = in-app).
     pub source: Option<String>,
+    /// The project it was held in, by the project's identity: a session in
+    /// a project folder here, or another program's session that ran in one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     /// The agent (generation) whose chain holds this conversation —
     /// transcript reads must be routed to this agent, not the AI's
     /// current one (see HolochainManager::agent_lineage).
@@ -467,17 +471,20 @@ pub async fn start_conversation(
     model: String,
     title: Option<String>,
     source: Option<String>,
+    // The project the conversation is held in, by its identity.
+    project: Option<String>,
     hc_state: State<'_, Arc<HolochainState>>,
 ) -> Result<String, String> {
     // The move's pass gives way to this call (move_07::give_way).
     let _person = crate::move_07::person_call();
     let manager = hc_state.get()?;
+    let project = project.filter(|p| !p.trim().is_empty());
 
     // Phase A: conversation metadata is encrypted with the user data key
     // before it ever reaches the zome. `source` names the external app for
     // API-driven conversations (None = the in-app chat).
     let started_at = now_micros();
-    let plain = serde_json::json!({
+    let mut plain = serde_json::json!({
         "ai_personality_id": agent_key,
         "ai_personality_name": ai_name,
         "model_used": model,
@@ -485,6 +492,9 @@ pub async fn start_conversation(
         "title": title,
         "source": source,
     });
+    if let Some(p) = &project {
+        plain["project"] = serde_json::json!(p);
+    }
     let plain_bytes = serde_json::to_vec(&plain)
         .map_err(|e| format!("Failed to serialize: {}", e))?;
     let key = manager.data_key()?;
@@ -527,6 +537,7 @@ pub async fn start_conversation(
             last_active_at: Some(started_at),
             title: title.clone(),
             source: source.clone(),
+            project: project.clone(),
             agent_key: agent_key.clone(),
         },
     );
@@ -1317,6 +1328,7 @@ pub async fn project_memory_write(
                         "workspace-memory".to_string(),
                         Some(folder.to_string()),
                         Some(WORKSPACE_MEMORY_SOURCE.to_string()),
+                        None,
                         app.state(),
                     )
                     .await?;
@@ -1637,6 +1649,7 @@ pub async fn get_conversations(
                         last_active_at: None,
                         title: conv["title"].as_str().map(|s| s.to_string()),
                         source: conv["source"].as_str().map(|s| s.to_string()),
+                        project: conv["project"].as_str().map(|s| s.to_string()),
                         // The live agent that reads and appends to it on this device.
                         agent_key: reader.clone(),
                     });
@@ -1682,6 +1695,7 @@ pub async fn get_conversations(
                             last_active_at: None,
                             title: conv["title"].as_str().map(|s| s.to_string()),
                             source: conv["source"].as_str().map(|s| s.to_string()),
+                        project: conv["project"].as_str().map(|s| s.to_string()),
                             agent_key: reader.clone(),
                         });
                     }
@@ -1721,6 +1735,7 @@ pub async fn get_conversations(
             last_active_at: None,
             title: c.title.clone(),
             source: Some(format!("copy:{}", c.device)),
+            project: None,
             agent_key: reader.clone(),
         });
     }

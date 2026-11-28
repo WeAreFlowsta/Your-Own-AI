@@ -33,7 +33,7 @@ describe("a session of another program", () => {
     invokeLong<Taken>("tool_session_take_dev", { path, aiId: ai.agent, aiName: ai.name, onlyPerson }, 600_000);
   const transcript = (hash: string) => invokeLong<Entry[]>("get_conversation_transcript", { agentKey: ai.agent, conversationHash: hash }, 300_000);
   const imported = async () =>
-    (await invokeLong<{ hash: string; source?: string | null }[]>("get_conversations", { agentKey: ai.agent }, 300_000)).filter((c) => (c.source ?? "") === "import:claude-code");
+    (await invokeLong<{ hash: string; source?: string | null; project?: string | null }[]>("get_conversations", { agentKey: ai.agent }, 300_000)).filter((c) => (c.source ?? "") === "import:claude-code");
 
   before(async function () {
     this.timeout(600_000);
@@ -63,7 +63,12 @@ describe("a session of another program", () => {
     expect(held.length).toBe(30);
     expect(held.map((e) => e.sequence)).toEqual(Array.from({ length: 30 }, (_, i) => i));
     expect(held[29].content).toBe(sentence(29));
-    expect((await imported()).length).toBe(1);
+    const listed = await imported();
+    expect(listed.length).toBe(1);
+    // The conversation carries the project its starting folder is. That
+    // folder is not on this computer, so it is named by its path.
+    console.log(`e2e: session take | project | ${listed[0].project}`);
+    expect(listed[0].project ?? "").toMatch(/^path:[0-9a-f]{32}$/);
 
     const again = await take(file);
     console.log(`e2e: session take | again | ${JSON.stringify(again)}`);

@@ -508,7 +508,7 @@ async fn pass(app: &AppHandle) -> Result<bool, String> {
             started_at: conv.started_at,
             ai: crate::commands_holochain::founding_key_for(app, &conv.agent_key),
             source: conv.source.clone(),
-            project: None,
+            project: conv.project.clone(),
             private: false,
         };
         let entries = crate::transcript_search::cached_entries(app, &k, from)?;

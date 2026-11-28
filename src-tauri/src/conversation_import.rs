@@ -2073,6 +2073,7 @@ pub async fn import_archive_adopt(
                 last_active_at: Some(started_at),
                 title: Some(conv.title.clone()),
                 source: Some(format!("import:{}", archive.source)),
+                project: None,
                 agent_key: ai_id.clone(),
             },
         );
