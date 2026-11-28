@@ -992,6 +992,7 @@ pub fn run() {
             conversation_import::import_archives_list,
             conversation_import::import_archive_get,
             conversation_import::import_archive_adopt,
+            tool_sessions::tool_session_take_dev,
             conversation_import::import_adopt_status,
             commands_holochain::delete_conversation,
             conversation_import::import_archive_delete,

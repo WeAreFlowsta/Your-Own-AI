@@ -1843,7 +1843,7 @@ struct EncryptedEntryRaw {
 /// A rejected write would lose the message mid-adoption.
 const ADOPT_CONTENT_BUDGET: usize = 900_000;
 
-fn bounded_content(text: &str) -> String {
+pub(crate) fn bounded_content(text: &str) -> String {
     if text.len() <= ADOPT_CONTENT_BUDGET {
         return text.to_string();
     }
@@ -1939,7 +1939,7 @@ fn adoptions_in_flight(
 
 /// Removes its key on every exit path, including errors, and then wakes
 /// memory's reader: what was imported is read now, not at its next look.
-struct AdoptionGuard(String);
+pub(crate) struct AdoptionGuard(String);
 impl Drop for AdoptionGuard {
     fn drop(&mut self) {
         if let Ok(mut map) = adoptions_in_flight().lock() {
@@ -1947,6 +1947,19 @@ impl Drop for AdoptionGuard {
         }
         crate::memory_reading::note_recorded();
     }
+}
+
+/// Say that imported conversations are being written into this AI now, until
+/// the answer is dropped: memory's reader leaves them alone meanwhile and is
+/// woken after. Refused while the same work is already running.
+pub(crate) fn writing_into(work: &str, ai_id: &str) -> Result<AdoptionGuard, String> {
+    let key = format!("{work}:{ai_id}");
+    let mut map = adoptions_in_flight().lock().map_err(|_| "Import tracking unavailable".to_string())?;
+    if map.contains_key(&key) {
+        return Err("already running".to_string());
+    }
+    map.insert(key.clone(), AdoptProgressStatus { archive_id: work.to_string(), ai_id: ai_id.to_string(), done: 0, total: 0 });
+    Ok(AdoptionGuard(key))
 }
 
 /// Is an import being written into this AI's conversations right now? A

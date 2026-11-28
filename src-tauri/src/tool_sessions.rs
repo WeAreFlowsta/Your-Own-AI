@@ -55,6 +55,12 @@ pub(crate) struct SessionRecord {
     pub seen_size: u64,
     #[serde(default)]
     pub changed_at_ms: i64,
+    /// A message whose write was begun and not yet known to have landed:
+    /// its sequence and the place in the file just past it. Set before the
+    /// write and cleared after, so a stop between the two is found out on
+    /// the next run and the message is neither lost nor written twice.
+    #[serde(default)]
+    pub in_hand: Option<(u32, u64)>,
 }
 
 /// Every session's record on this profile.
@@ -198,6 +204,221 @@ pub(crate) fn quiet_enough(record: &SessionRecord, size: u64, now_ms: i64, quiet
     (size, record.changed_at_ms, size > record.read_to && now_ms - record.changed_at_ms >= quiet_ms)
 }
 
+/// What one run took from a session.
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Taken {
+    /// Messages written in this run, and in all.
+    pub added: u32,
+    pub written: u32,
+    /// The conversation it is (empty when the session has said nothing yet).
+    pub conversation: String,
+    /// This run made the conversation.
+    pub started: bool,
+}
+
+/// Which messages of a stretch are still to write, given a message that
+/// was in hand when the last run stopped and how many the conversation
+/// holds now. Answers (messages already there to pass over, the place the
+/// record moves to for them).
+pub(crate) fn settle_in_hand(in_hand: Option<(u32, u64)>, written: u32, held_now: u32) -> (u32, Option<u64>) {
+    match in_hand {
+        // The write landed before the stop: it counts, and reading goes on
+        // past it.
+        Some((seq, ends_at)) if seq == written && held_now > seq => (written + 1, Some(ends_at)),
+        _ => (written, None),
+    }
+}
+
+/// The source a session's conversation is marked with.
+pub(crate) fn source_of(tool: &str) -> String {
+    format!("import:{tool}")
+}
+
+/// The name a folder is known by: its last part.
+pub(crate) fn folder_name(folder: &str) -> String {
+    Path::new(folder).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| folder.to_string())
+}
+
+/// Take what a Claude Code session's file holds past its record into the
+/// AI's conversation: the first run makes the conversation (or goes on
+/// with one imported by hand before, found by when it began), every run
+/// adds only what is new, in order, and the record moves with each message.
+/// `only_person`: keep what the person said and pass over the replies.
+pub(crate) async fn take_claude_code(app: &tauri::AppHandle, session: &str, path: &Path, ai_id: &str, ai_name: &str, only_person: bool) -> Result<Taken, String> {
+    use tauri::Manager;
+    const TOOL: &str = "claude-code";
+    let root = crate::profile::root(app)?;
+    let hc = app.try_state::<std::sync::Arc<crate::commands_holochain::HolochainState>>().ok_or("the records are not ready")?;
+    let manager = hc.get()?;
+    let key = manager.data_key()?;
+    let _writing = crate::conversation_import::writing_into(&format!("session:{TOOL}:{session}"), ai_id)?;
+
+    let mut records = load(&root);
+    let mut rec = records.find(TOOL, session).cloned().unwrap_or_else(|| SessionRecord { tool: TOOL.into(), session: session.into(), ..Default::default() });
+    rec.path = path.to_string_lossy().to_string();
+    if rec.ai.is_empty() {
+        rec.ai = ai_id.to_string();
+    }
+    // A session goes into one AI's conversations for good.
+    let ai_id = rec.ai.clone();
+
+    // A message was in hand when the last run stopped: did it land?
+    if let Some((_, _)) = rec.in_hand {
+        let held_now = if rec.conversation.is_empty() {
+            0
+        } else {
+            crate::commands_holochain::get_conversation_transcript(ai_id.clone(), rec.conversation.clone(), app.state()).await.map(|t| t.len() as u32)?
+        };
+        let (written, moved_to) = settle_in_hand(rec.in_hand, rec.written, held_now);
+        rec.written = written;
+        if let Some(to) = moved_to {
+            rec.read_to = to;
+        }
+        rec.in_hand = None;
+        records.put(rec.clone());
+        save(&root, &records)?;
+    }
+
+    let stretch = read_claude_code(path, rec.read_to)?;
+    if rec.folder.is_none() {
+        rec.folder = stretch.folder.clone();
+    }
+    if let Some(t) = stretch.title_by_person.clone() {
+        rec.title = Some(t);
+        rec.title_by_person = true;
+    } else if let Some(t) = stretch.title_generated.clone().filter(|_| !rec.title_by_person) {
+        rec.title = Some(t);
+    }
+    let mut taken = Taken { written: rec.written, conversation: rec.conversation.clone(), ..Default::default() };
+    let wanted = |m: &Said| !only_person || m.role == "user";
+    let mut pass_over = 0u32;
+
+    if rec.conversation.is_empty() {
+        let Some(first) = stretch.messages.iter().find(|m| wanted(m)) else {
+            // Nothing said yet: remember how far the file was looked at.
+            rec.read_to = stretch.read_to;
+            records.put(rec);
+            save(&root, &records)?;
+            return Ok(taken);
+        };
+        let started_at = rec.started_at.or_else(|| stretch.messages.iter().find_map(|m| m.at)).unwrap_or_else(now_micros);
+        rec.started_at = Some(started_at);
+        let source = source_of(TOOL);
+        // Imported by hand before? The same session began at the same
+        // moment: go on with that conversation, past what it holds.
+        let listed = crate::commands_holochain::get_conversations(app.clone(), ai_id.clone(), app.state(), None, Some("session import".into())).await.unwrap_or_default();
+        if let Some(earlier) = listed.iter().find(|c| c.started_at == started_at && c.source.as_deref() == Some(source.as_str())) {
+            let held = crate::commands_holochain::get_conversation_transcript(earlier.agent_key.clone(), earlier.hash.clone(), app.state()).await?;
+            rec.conversation = earlier.hash.clone();
+            rec.written = held.len() as u32;
+            pass_over = rec.written;
+        } else {
+            let title = crate::conversation_import::session_title(
+                rec.title.clone().filter(|_| rec.title_by_person),
+                rec.title.clone().filter(|_| !rec.title_by_person),
+                &[crate::conversation_import::ImportedMessage { role: first.role.clone(), text: first.text.clone(), ts_us: first.at }],
+            );
+            let mut meta = serde_json::json!({
+                "ai_personality_id": ai_id,
+                "ai_personality_name": ai_name,
+                "model_used": "imported",
+                "started_at": started_at,
+                "title": title,
+                "source": source,
+                "source_id": session,
+            });
+            if let Some(folder) = rec.folder.as_deref() {
+                meta["project"] = serde_json::json!(crate::project_identity::identity_without_writing(Path::new(folder)));
+                meta["project_name"] = serde_json::json!(folder_name(folder));
+            }
+            let founding = crate::commands_holochain::founding_key_for(app, &ai_id);
+            let conversation = crate::conversation_import::start_imported(manager, &ai_id, &founding, &key, &meta).await?;
+            crate::conversation_cache::append_to_cache(
+                app,
+                &ai_id,
+                crate::commands_holochain::ConversationInfo {
+                    hash: conversation.clone(),
+                    ai_personality_id: ai_id.clone(),
+                    ai_personality_name: ai_name.to_string(),
+                    model_used: "imported".to_string(),
+                    started_at,
+                    last_active_at: Some(started_at),
+                    title: Some(title),
+                    source: Some(source),
+                    agent_key: ai_id.clone(),
+                },
+            );
+            rec.conversation = conversation;
+            rec.title = rec.title.or(meta["title"].as_str().map(String::from));
+            taken.started = true;
+        }
+        taken.conversation = rec.conversation.clone();
+        records.put(rec.clone());
+        save(&root, &records)?;
+    }
+
+    let started_at = rec.started_at.unwrap_or_else(now_micros);
+    let mut last_at = None;
+    for m in &stretch.messages {
+        if !wanted(m) {
+            rec.read_to = m.ends_at;
+            continue;
+        }
+        if pass_over > 0 {
+            // Already in the conversation from the import made by hand.
+            pass_over -= 1;
+            rec.read_to = m.ends_at;
+            continue;
+        }
+        let seq = rec.written;
+        let at = m.at.unwrap_or(started_at);
+        let content = crate::conversation_import::bounded_content(&m.text);
+        let plain = serde_json::json!({ "role": m.role, "content": content, "sequence": seq, "timestamp": at, "model": "imported", "thinking": null, "tokens": null });
+        rec.in_hand = Some((seq, m.ends_at));
+        records.put(rec.clone());
+        save(&root, &records)?;
+        crate::conversation_import::record_imported(manager, &ai_id, &key, &rec.conversation, &plain).await?;
+        rec.written = seq + 1;
+        rec.read_to = m.ends_at;
+        rec.in_hand = None;
+        records.put(rec.clone());
+        save(&root, &records)?;
+        // Into the words kept for search, as a chat turn goes.
+        crate::transcript_search::note_recorded(app, &rec.conversation, seq, &m.role, &content, at, false, false, false);
+        taken.added += 1;
+        last_at = Some(at);
+    }
+    rec.read_to = stretch.read_to.max(rec.read_to);
+    records.put(rec.clone());
+    save(&root, &records)?;
+    taken.written = rec.written;
+    if let Some(at) = last_at {
+        crate::conversation_cache::touch(app, &rec.conversation, at);
+        // Written to the 0.6 line first: the move's next pass copies it.
+        crate::hc07::note_missed(&ai_id);
+        crate::vault_escrow::schedule_full_backup(app);
+    }
+    Ok(taken)
+}
+
+fn now_micros() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0)
+}
+
+/// Development builds only: take one Claude Code session file into an AI's
+/// conversations, for the UI harness. A release answers that it is not
+/// there.
+#[tauri::command]
+pub async fn tool_session_take_dev(app: tauri::AppHandle, path: String, ai_id: String, ai_name: String, only_person: Option<bool>) -> Result<Taken, String> {
+    if !cfg!(debug_assertions) {
+        return Err("not found".into());
+    }
+    let path = PathBuf::from(path);
+    let session = path.file_stem().map(|s| s.to_string_lossy().to_string()).ok_or("a session file has a name")?;
+    take_claude_code(&app, &session, &path, &ai_id, &ai_name, only_person.unwrap_or(false)).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,6 +531,24 @@ mod tests {
         std::fs::write(root.join("top.jsonl"), "").unwrap();
         let found: Vec<String> = claude_code_sessions(&root).into_iter().map(|(id, _)| id).collect();
         assert_eq!(found, vec!["abc".to_string(), "top".to_string()]);
+    }
+
+    #[test]
+    fn a_message_in_hand_at_a_stop_counts_only_when_it_landed() {
+        // Stopped before the write landed: the message is still to write.
+        assert_eq!(settle_in_hand(Some((5, 900)), 5, 5), (5, None));
+        // The write landed and the record did not hear: it counts, and reading goes on past it.
+        assert_eq!(settle_in_hand(Some((5, 900)), 5, 6), (6, Some(900)));
+        // Nothing was in hand.
+        assert_eq!(settle_in_hand(None, 5, 5), (5, None));
+        // A record already past the message in hand is left as it is.
+        assert_eq!(settle_in_hand(Some((5, 900)), 6, 6), (6, None));
+    }
+
+    #[test]
+    fn a_folder_is_known_by_its_last_part() {
+        assert_eq!(folder_name("/work/bakery-site"), "bakery-site");
+        assert_eq!(source_of("claude-code"), "import:claude-code");
     }
 
     #[test]
