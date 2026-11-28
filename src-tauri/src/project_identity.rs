@@ -47,15 +47,33 @@ pub(crate) fn pick_root(stdout: &str) -> Option<String> {
         .map(String::from)
 }
 
+/// The id in the folder's id file, when it has one.
+fn read_id_file(folder: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(folder.join(ID_FILE_DIR).join(ID_FILE)).ok()?;
+    let v = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    v["id"].as_str().filter(|s| s.len() >= 16 && s.bytes().all(|b| b.is_ascii_hexdigit())).map(String::from)
+}
+
+/// The project's identity without writing anything into the folder: for a
+/// folder the person has not opened as a project here (a session another
+/// program ran in it). A git repo and a folder that already has its id
+/// file answer as `project_identity` does; any other folder is named by
+/// its path, on this computer.
+pub fn identity_without_writing(folder: &Path) -> String {
+    if let Some(root) = git_root_commit(folder) {
+        return format!("git:{root}");
+    }
+    if let Some(id) = read_id_file(folder) {
+        return format!("id:{id}");
+    }
+    format!("path:{}", path_hash(folder))
+}
+
 fn read_or_make_id_file(folder: &Path) -> Option<String> {
     let dir = folder.join(ID_FILE_DIR);
     let path = dir.join(ID_FILE);
-    if let Ok(raw) = std::fs::read_to_string(&path) {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
-            if let Some(id) = v["id"].as_str().filter(|s| s.len() >= 16 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
-                return Some(id.to_string());
-            }
-        }
+    if let Some(id) = read_id_file(folder) {
+        return Some(id);
     }
     use rand::RngCore;
     let mut b = [0u8; 16];
@@ -93,6 +111,18 @@ mod tests {
         let out = "ffffffffffffffffffffffffffffffffffffffff\n0123456789abcdef0123456789abcdef01234567\nnot a hash\n";
         assert_eq!(pick_root(out).as_deref(), Some("0123456789abcdef0123456789abcdef01234567"));
         assert!(pick_root("").is_none());
+    }
+
+    #[test]
+    fn naming_a_folder_without_writing_leaves_it_untouched_and_reads_an_id_file_that_is_there() {
+        let dir = std::env::temp_dir().join(format!("yoai-pid-ro-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let named = identity_without_writing(&dir);
+        assert!(named.starts_with("path:"), "{named}");
+        assert!(!dir.join(".your-own-ai").exists(), "nothing was written into the folder");
+        let made = project_identity(&dir);
+        assert_eq!(identity_without_writing(&dir), made, "once the folder has its id file, that is its name");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

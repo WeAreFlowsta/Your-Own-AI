@@ -19,6 +19,7 @@ mod model_hash;
 mod read_speed;           // how fast each local model reads here, and what memory may give for it
 mod model_stats;         // per-machine measured tok/s + load time, shared by router + UI           // sha256 per model artifact (provenance for records)
 mod conversation_import;  // bring-your-history: parse + archive exported chats
+mod tool_sessions;  // another program's sessions, taken into an AI's conversations and kept level
 mod memory_fixture;       // dev builds: a file of made-up conversations written as ordinary records
 mod memory_prompt;        // everything memory adds to a request, built in one place
 mod secret_mask;          // passwords and keys are hidden before text leaves its conversation
