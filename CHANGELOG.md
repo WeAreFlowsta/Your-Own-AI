@@ -84,6 +84,27 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - Memory is in your Vault backup and comes back when you restore, and it
   is the same memory on every computer of yours.
 
+### Imports
+- **Imports has its own place in Add-ons.** The import card has moved
+  there from the Memory page.
+- **Realtime sync for Claude Code.** Your Own AI can bring in your Claude
+  Code sessions and keep them in sync as you work there: when a session
+  has paused for two minutes, what it added is brought in. The
+  conversations go to the AI you pick, all your AIs can find them in
+  memory, and they follow you to your other devices. Nothing is read
+  until you turn it on.
+- **Import once** brings in what is there now and stops.
+- A session that has grown since it was imported gets only what is new.
+  Closing the app in the middle of an import loses nothing: it goes on
+  from the same message the next time the app opens.
+- Options, one step behind the row: which AI the conversations go to,
+  only what you said, and which projects to bring in.
+- A session is marked with the project it was started in, with nothing
+  written into that folder.
+- An import now brings in your messages and the assistant's replies
+  unless you choose only what you said. Commands, file contents and
+  other tool output are never imported.
+
 ### Reading documents and pictures
 - **A document reader you can add.** An optional 1.4 GB download
   (Add-ons, Components) that reads photos of documents, tables and forms,

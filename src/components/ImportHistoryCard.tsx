@@ -95,13 +95,13 @@ export default component$(() => {
   const adoptMenuOpenId = useSignal<string | null>(null);
   /** One primary CTA opens a source chooser: an AI chat app vs a coding
    *  assistant. The coding branch adds the "What to bring" choice -
-   *  user_only is its suggested default (90% of a session is tool traffic
-   *  and the assistant's prose is rarely about the user). The choice
+   *  full conversations by default (tool traffic is left out either way,
+   *  and memory finds answers and decisions in the replies). The choice
    *  applies at parse time: a user-only archive never stores assistant
    *  text at all. */
   const chooserOpen = useSignal(false);
   const codingOpen = useSignal(false);
-  const bringMode = useSignal<"user_only" | "full">("user_only");
+  const bringMode = useSignal<"user_only" | "full">("full");
   /** Which coding assistant the user picked, and what auto-detection
    *  found for it. Claude Code (~/.claude/projects) and OpenCode
    *  (~/.local/share/opencode) have ONE standard home each, so we find
@@ -445,22 +445,6 @@ export default component$(() => {
               <input
                 type="radio"
                 name="bring-mode"
-                checked={bringMode.value === "user_only"}
-                onChange$={() => (bringMode.value = "user_only")}
-                class="mt-0.5 accent-[var(--bg-button-primary)]"
-              />
-              <span>
-                <span class="font-medium text-[var(--text-primary)]">
-                  Just what you said
-                </span>{" "}
-                - only your own messages. The usual pick: it is what teaches
-                your AIs about you.
-              </span>
-            </label>
-            <label class="flex cursor-pointer items-start gap-2 text-xs text-[var(--text-secondary)]">
-              <input
-                type="radio"
-                name="bring-mode"
                 checked={bringMode.value === "full"}
                 onChange$={() => (bringMode.value = "full")}
                 class="mt-0.5 accent-[var(--bg-button-primary)]"
@@ -469,7 +453,23 @@ export default component$(() => {
                 <span class="font-medium text-[var(--text-primary)]">
                   Full conversations
                 </span>{" "}
-                - also keeps the assistant's replies.
+                - your messages and the assistant's replies. The usual pick:
+                memory then finds the answers and decisions too.
+              </span>
+            </label>
+            <label class="flex cursor-pointer items-start gap-2 text-xs text-[var(--text-secondary)]">
+              <input
+                type="radio"
+                name="bring-mode"
+                checked={bringMode.value === "user_only"}
+                onChange$={() => (bringMode.value = "user_only")}
+                class="mt-0.5 accent-[var(--bg-button-primary)]"
+              />
+              <span>
+                <span class="font-medium text-[var(--text-primary)]">
+                  Just what you said
+                </span>{" "}
+                - only your own messages. Smaller, without the replies.
               </span>
             </label>
           </div>
