@@ -179,22 +179,49 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
     f.initialize = (x: Node[]) => (ns = x);
     return f;
   };
+  // Two circles closer than their sizes allow are pushed apart. Only circles
+  // near each other can touch, so each is compared with those in its own
+  // square of a grid and the squares beside it, never with every other
+  // circle: comparing all pairs froze the window for seconds at a few
+  // hundred circles and for half a minute at a thousand.
   const apart = (pad: number) => {
     let ns: Node[] = [];
+    const push = (a: Node, b: Node) => {
+      let [dx, dy] = [b.x - a.x, b.y - a.y];
+      const d = Math.sqrt(dx * dx + dy * dy) || 0.01;
+      const min = radius(a) + radius(b) + pad;
+      if (d >= min) return;
+      const p = ((min - d) / d) * 0.5;
+      dx *= p;
+      dy *= p;
+      if (a.fx == null) [a.x, a.y] = [a.x - dx, a.y - dy];
+      if (b.fx == null) [b.x, b.y] = [b.x + dx, b.y + dy];
+    };
     const f = () => {
-      for (let i = 0; i < ns.length; i++)
-        for (let j = i + 1; j < ns.length; j++) {
-          const [a, b] = [ns[i], ns[j]];
-          let [dx, dy] = [b.x - a.x, b.y - a.y];
-          const d = Math.sqrt(dx * dx + dy * dy) || 0.01;
-          const min = radius(a) + radius(b) + pad;
-          if (d >= min) continue;
-          const p = ((min - d) / d) * 0.5;
-          dx *= p;
-          dy *= p;
-          if (a.fx == null) [a.x, a.y] = [a.x - dx, a.y - dy];
-          if (b.fx == null) [b.x, b.y] = [b.x + dx, b.y + dy];
+      let widest = 0;
+      for (const n of ns) widest = Math.max(widest, radius(n));
+      // No two circles further apart than one square's side can touch.
+      const side = widest * 2 + pad || 1;
+      const squares = new Map<string, Node[]>();
+      const at = (n: Node) => [Math.floor(n.x / side), Math.floor(n.y / side)] as const;
+      for (const n of ns) {
+        const [cx, cy] = at(n);
+        const key = `${cx},${cy}`;
+        const held = squares.get(key);
+        if (held) held.push(n);
+        else squares.set(key, [n]);
+      }
+      // Each pair once: within a square, and with the four squares after it.
+      const after = [[1, 0], [-1, 1], [0, 1], [1, 1]] as const;
+      for (const [key, held] of squares) {
+        const [cx, cy] = key.split(",").map(Number);
+        for (let i = 0; i < held.length; i++) for (let j = i + 1; j < held.length; j++) push(held[i], held[j]);
+        for (const [ox, oy] of after) {
+          const beside = squares.get(`${cx + ox},${cy + oy}`);
+          if (!beside) continue;
+          for (const a of held) for (const b of beside) push(a, b);
         }
+      }
     };
     f.initialize = (x: Node[]) => (ns = x);
     return f;
