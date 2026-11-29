@@ -61,6 +61,11 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   circle with a second ring opens: a project opens into its own map.
   When there are many subjects, the most recent twenty are shown and the
   rest are under Earlier. The List holds the same.
+- **Folders of documents and skills are on the Map.** A folder you gave
+  an AI is a rounded square sized by its documents; a skill is a diamond.
+  On one AI's map you see what that AI has. On the map of all your AIs
+  you see everything, with the only-for-one-AI ring on what not every AI
+  has. Press one to see what it is and which AIs have it.
 - **The Memory page has four boards.** Map shows what is kept, by
   subject: press a subject to see what it holds, name it, correct an item,
   move it, forget it, or see where it came from. Recent lists every

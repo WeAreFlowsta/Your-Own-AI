@@ -9,7 +9,7 @@ import { useMoreMemoryControls } from '../../utils/memoryMore';
 import { component$, useSignal, useVisibleTask$, $, noSerialize, type NoSerialize, type QRL } from '@builder.io/qwik';
 import { useNavigate } from '@builder.io/qwik-city';
 import LiquidMetalButton from '../LiquidMetalButton';
-import { ago, audienceWords, countWords, groupWords, loadGroupConversations, loadMap, renameSubject, subjectWords, type MapConversation, type MapSubject, type MemoryMapData } from '../../utils/memoryMap';
+import { ago, audienceWords, countWords, givenGroups, groupWords, loadGroupConversations, loadMap, renameSubject, subjectWords, type MapConversation, type MapGroup, type MapSubject, type MemoryMapData } from '../../utils/memoryMap';
 import type { MapHandle } from '../../utils/memoryMapDraw';
 import type { KeptItem } from '../../utils/memoryKeep';
 import { dayOf } from '../../utils/memoryKeep';
@@ -28,6 +28,30 @@ const PANEL_ITEMS = 6;
 /** A group's circle is named by the group's id behind this. */
 const GROUP = 'group:';
 const GROUP_CONVERSATIONS = 30;
+
+/** A folder of documents or a skill an AI was given: what it is and who has it. */
+const GivenAbout = component$<{ group: MapGroup }>((props) => {
+  const nav = useNavigate();
+  const g = props.group;
+  const who = g.who ?? [];
+  return (
+    <>
+      <h3 class="text-lg font-varela text-[var(--text-primary)]" data-testid="map-given-name">{g.name}</h3>
+      <p class="text-sm text-[var(--text-secondary)]" data-testid="map-given-words">
+        {g.kind === 'folder' ? `A folder of documents. ${groupWords(g)} read from it.` : 'A skill: instructions an AI reads when the work calls for it.'}
+      </p>
+      {g.detail && <p class="text-sm text-[var(--text-secondary)] break-words" data-testid="map-given-detail">{g.detail}</p>}
+      <p class="text-sm text-[var(--text-secondary)]" data-testid="map-given-who">
+        {g.audience === 'all' ? 'All your AIs have it.' : who.length > 0 ? `Only ${who.join(', ')} ${who.length === 1 ? 'has' : 'have'} it.` : 'None of your AIs has it.'}
+      </p>
+      {g.kind === 'skill' && (
+        <button type="button" data-testid="map-given-open" onClick$={async () => { await nav('/add-ons/skills/'); }} class="self-start bg-transparent border-none p-0 text-sm text-[var(--text-secondary)] underline underline-offset-2 cursor-pointer hover:text-[var(--text-primary)]">
+          Open Skills
+        </button>
+      )}
+    </>
+  );
+});
 
 /** The conversations a pressed group stands for: each opens in the record. */
 const GroupConversations = component$<{ name: string; words: string; list: MapConversation[] | null; all: boolean; onAll$: QRL<() => void> }>((props) => {
@@ -92,6 +116,19 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
   /** A project opened from its circle, with the name its circle had: a
    *  project known only by its conversations has no other name here. */
   const entered = useSignal<{ id: string; name: string } | null>(null);
+  /** The folders of documents and the skills the view's AIs were given. */
+  const given = useSignal<MapGroup[]>([]);
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(async ({ track }) => {
+    const founding = track(() => viewAi.value);
+    const known = track(() => ais.value);
+    const view = founding ? (known.find((a) => a.founding === founding)?.id ?? null) : null;
+    if (founding && !view) return;
+    const [{ corpusFolders }, { listSkills }, { getLocalCustomAis }] = await Promise.all([import('../../utils/corpus'), import('../../utils/skills'), import('../../utils/localAiStorage')]);
+    const [folders, skills, all] = await Promise.all([corpusFolders().catch(() => []), listSkills(), getLocalCustomAis().catch(() => [])]);
+    const active = all.filter((a) => a.status === 'active').map((a) => ({ id: a.id, name: a.name, skills: Array.isArray(a.skills) ? a.skills : [] }));
+    given.value = givenGroups(folders, skills, active, view);
+  });
   /** The conversations of the group that is pressed. */
   const groupConvs = useSignal<MapConversation[] | null>(null);
   const groupAll = useSignal(false);
@@ -222,8 +259,11 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
     // About you is on the map from the first moment, before anything is read.
     const d = read ?? { subjects: [ABOUT_YOU_FIRST], links: [], projects: [], unplaced: 0 };
     const center = d.projects.find((p) => p.id === viewProject.value) ?? (props.project && props.project.id === viewProject.value ? props.project : undefined) ?? (entered.value && entered.value.id === viewProject.value ? entered.value : undefined);
-    h.setData({ subjects: d.subjects, links: d.links, projects: d.projects, groups: d.groups ?? [], centerProject: center ? { id: center.id, name: center.name } : null });
-    if (selected.value && !d.subjects.some((s) => s.id === selected.value) && !(d.groups ?? []).some((g) => GROUP + g.id === selected.value)) selected.value = null;
+    // What the AIs were given is on the top of the map, not inside a project or "Earlier".
+    const extra = track(() => given.value);
+    const groups = [...(d.groups ?? []), ...(viewProject.value || viewEarlier.value ? [] : extra)];
+    h.setData({ subjects: d.subjects, links: d.links, projects: d.projects, groups, centerProject: center ? { id: center.id, name: center.name } : null });
+    if (selected.value && !d.subjects.some((s) => s.id === selected.value) && !groups.some((g) => GROUP + g.id === selected.value)) selected.value = null;
   });
 
   // A circle that opens: a project opens into that project, "Earlier" into
@@ -235,7 +275,7 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
     const d = data.value;
     groupAll.value = false;
     if (!id || !d) return void (groupConvs.value = null);
-    const group = (d.groups ?? []).find((g) => GROUP + g.id === id);
+    const group = [...(d.groups ?? []), ...given.value].find((g) => GROUP + g.id === id);
     const project = group?.kind === 'project' ? group.project : !viewProject.value ? d.subjects.find((s) => s.id === id && s.kind === 'project')?.project : null;
     if (project) {
       entered.value = { id: project, name: group?.name ?? d.subjects.find((s) => s.id === id)?.name ?? 'A project' };
@@ -298,7 +338,7 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
 
   const d = data.value;
   const subjects = d?.subjects ?? [];
-  const groups = d?.groups ?? [];
+  const groups = [...(d?.groups ?? []), ...(viewProject.value || viewEarlier.value ? [] : given.value)];
   const subject = subjects.find((s) => s.id === selected.value) ?? null;
   const pressedGroup = groups.find((g) => GROUP + g.id === selected.value) ?? null;
   const items = subjects.reduce((n, s) => n + s.items, 0) + groups.reduce((n, g) => n + g.kept, 0);
@@ -351,7 +391,7 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
 
       <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
         <p class="text-sm text-[var(--text-secondary)] max-w-2xl">
-          What memory has kept, by subject. Your AIs can also search all your conversations.{' '}
+          Everything your AIs can draw on: what memory has kept, your conversations, your documents and skills.{' '}
           <span class="font-semibold text-[var(--text-primary)]" data-testid="map-sentence">
             {d ? sentence : ''}
           </span>
@@ -487,13 +527,15 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
         )}
 
         <aside class="min-w-0 self-start rounded-2xl bg-[var(--bg-card)] p-4 flex flex-col gap-3" data-testid="map-panel" data-subject={subject?.id ?? ''}>
-          {pressedGroup ? (
+          {pressedGroup && (pressedGroup.kind === 'folder' || pressedGroup.kind === 'skill') ? (
+            <GivenAbout group={pressedGroup} />
+          ) : pressedGroup ? (
             <GroupConversations name={pressedGroup.name} words={groupWords(pressedGroup)} list={groupConvs.value} all={groupAll.value} onAll$={() => (groupAll.value = true)} />
           ) : !subject ? (
             <>
               <h3 class="text-lg font-varela text-[var(--text-primary)]">Your map</h3>
-              <p class="text-sm text-[var(--text-secondary)]">Each circle is a subject. Bigger means more is kept. A line joins subjects that come up together.</p>
-              <p class="text-sm text-[var(--text-secondary)]">Scroll to zoom, drag to move, press a subject to see what it holds.</p>
+              <p class="text-sm text-[var(--text-secondary)]">Each circle is something your AIs can draw on. Bigger means it holds more. A line joins subjects that come up together.</p>
+              <p class="text-sm text-[var(--text-secondary)]">Scroll to zoom, drag to move, press a circle to see what it holds.</p>
               <div class="flex flex-col gap-1.5 text-xs text-[var(--text-secondary)]" data-testid="map-legend">
                 <div class="flex items-center gap-2">
                   <span class="w-4 h-4 rounded-full border-[1.5px] border-solid border-[var(--text-secondary)]" />
@@ -510,6 +552,14 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
                 <div class="flex items-center gap-2">
                   <span class="w-4 h-4 rounded-full border-[3px] border-double border-[var(--text-secondary)]" />
                   Opens: a project, or conversations
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="w-3.5 h-3.5 mx-[1px] rounded-[4px] bg-[var(--text-secondary)]" />
+                  A folder of documents
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="w-3 h-3 mx-[2px] rotate-45 bg-[var(--text-secondary)]" />
+                  A skill
                 </div>
               </div>
               {(d?.unplaced ?? 0) > 0 && <p class="text-xs text-[var(--text-muted)]">{countWords(d!.unplaced, 'kept item is', 'kept items are')} not in a subject yet.</p>}
