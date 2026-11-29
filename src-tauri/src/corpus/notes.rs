@@ -28,6 +28,56 @@ fn keep_property(key: &str, value: &str, out: &mut Vec<String>) {
     }
 }
 
+/// The pages a note links to, lowercased and once each: `[[Page]]`,
+/// `[[page|shown]]`, `[[Page#Heading]]`, `![[Page]]`, a path's last part
+/// (`[[boats/Survey]]`), and a Markdown link to another note
+/// (`[words](Other%20note.md)`). A link to a picture or another kind of
+/// file is not a page, and a block reference names no page.
+pub(crate) fn link_targets(text: &str) -> Vec<String> {
+    fn page(raw: &str) -> Option<String> {
+        let raw = raw.split('|').next().unwrap_or("").split('#').next().unwrap_or("").trim();
+        let last = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
+        let name = match last.rsplit_once('.') {
+            Some((stem, ext)) if ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown") => stem,
+            // Another ending of a few letters is another kind of file.
+            Some((_, ext)) if (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()) && ext.chars().any(|c| c.is_ascii_alphabetic()) => return None,
+            _ => last,
+        };
+        let name = name.trim();
+        (!name.is_empty()).then(|| name.to_lowercase())
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |name: Option<String>| {
+        if let Some(n) = name {
+            if !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    };
+    let mut rest = text;
+    while let Some(at) = rest.find("[[") {
+        let after = &rest[at + 2..];
+        let Some(end) = after.find("]]") else { break };
+        // A link stays on its line.
+        if !after[..end].contains('\n') {
+            add(page(&after[..end]));
+        }
+        rest = &after[end + 2..];
+    }
+    let mut rest = text;
+    while let Some(at) = rest.find("](") {
+        let after = &rest[at + 2..];
+        let Some(end) = after.find(')') else { break };
+        let target = after[..end].trim();
+        let lower = target.to_lowercase();
+        if !lower.contains("://") && (lower.split('#').next().unwrap_or("").ends_with(".md") || lower.split('#').next().unwrap_or("").ends_with(".markdown")) {
+            add(page(&target.replace("%20", " ")));
+        }
+        rest = &after[end + 1..];
+    }
+    out
+}
+
 /// Wiki links, embeds and block references, as plain words.
 pub(super) fn unlink(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
@@ -160,6 +210,14 @@ pub(super) fn prepare_markdown(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pages_a_note_links_to_are_read_once_each_and_other_files_are_not_pages() {
+        let text = "See [[Tide Tables]] and [[boats/Survey|the survey]], again [[tide tables#High water]].\n![[diagram.png]] ![[Harbor notes]] ((64f1c2a0-1b2c-4d5e-8f90-abcdef012345))\nA [plain link](Other%20Note.md#part) and [the web](https://example.com/page.md) and [a file](report.pdf).\nAn [[unclosed link";
+        assert_eq!(link_targets(text), vec!["tide tables", "survey", "harbor notes", "other note"]);
+        assert!(link_targets("no links here, only (brackets) and [words]").is_empty());
+        assert_eq!(link_targets("[[Version 2.0 plan]] [[notes.md]] [[Release 1.5]]"), vec!["version 2.0 plan", "notes", "release 1.5"]);
+    }
 
     #[test]
     fn links_embeds_and_block_refs_become_words() {

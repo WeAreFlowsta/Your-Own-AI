@@ -26,6 +26,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 pub mod sync;
 /// Markdown from a notes app, made ready for the splitter.
 mod notes;
+pub(crate) mod graph;
 /// A document's link to its file: state on disk, identity, anchor.
 pub mod links;
 
