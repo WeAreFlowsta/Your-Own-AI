@@ -705,12 +705,49 @@ pub fn transcript_search(app: AppHandle, ai_id: String, agent_key: String, query
             });
         }
     }
+    found(&q, Some(&ai_id), limit, building)
+}
+
+/// The same search over every AI's conversations at once. `agent_keys` are
+/// the AIs' current agents: each is asked, once a session, what changed.
+#[tauri::command]
+pub fn transcript_search_all(app: AppHandle, agent_keys: Vec<String>, query: String, limit: Option<u32>) -> Result<SearchAnswer, String> {
+    let q = fts_query(&query);
+    let building = BUILDING.load(Ordering::SeqCst);
+    if q.is_empty() {
+        return Ok(SearchAnswer { hits: vec![], needs_read: false, building, warming: false });
+    }
+    if data_key(&app).is_err() {
+        return Ok(SearchAnswer { hits: vec![], needs_read: false, building, warming: true });
+    }
+    ensure_index(&app)?;
+    let fresh: Vec<String> = {
+        let mut done = REFRESHED.lock().unwrap_or_else(|e| e.into_inner());
+        let fresh: Vec<String> = agent_keys.into_iter().filter(|k| !k.is_empty() && !done.iter().any(|a| a == k)).collect();
+        done.extend(fresh.iter().cloned());
+        fresh
+    };
+    if !fresh.is_empty() {
+        let app2 = app.clone();
+        // One after another: a read of the records is one at a time.
+        tauri::async_runtime::spawn(async move {
+            for agent in fresh {
+                let _ = transcript_search_build(app2.clone(), agent).await;
+            }
+        });
+    }
+    found(&q, None, limit, building)
+}
+
+/// The conversations whose messages match, best first: one AI's, or all.
+fn found(q: &str, ai_id: Option<&str>, limit: Option<u32>, building: bool) -> Result<SearchAnswer, String> {
     let guard = INDEX.lock().unwrap_or_else(|e| e.into_inner());
     let Some((_, idx)) = guard.as_ref() else { return Ok(SearchAnswer { hits: vec![], needs_read: true, building, warming: false }) };
     // Nothing read for this AI yet: the index (loaded from the cache) has no row of its.
     // By the AI, not the agent key: an AI's older agent generations hold
     // conversations too, and the drawer lists them all.
-    let known: i64 = idx.query_row("SELECT count(*) FROM e WHERE ai_id = ?1", params![ai_id], |r| r.get(0)).unwrap_or(0);
+    let ai = ai_id.unwrap_or("");
+    let known: i64 = idx.query_row("SELECT count(*) FROM e WHERE ?1 = '' OR ai_id = ?1", params![ai], |r| r.get(0)).unwrap_or(0);
     if known == 0 {
         return Ok(SearchAnswer { hits: vec![], needs_read: true, building, warming: false });
     }
@@ -720,12 +757,12 @@ pub fn transcript_search(app: AppHandle, ai_id: String, agent_key: String, query
             "SELECT hash, seq, role, at, ai_id, ai_name, title, source,
                     snippet(e, 0, char(1), char(2), ' … ', 18) AS snip,
                     bm25(e) AS score
-             FROM e WHERE e MATCH ?1 AND ai_id = ?2
-             ORDER BY score LIMIT 400",
+             FROM e WHERE e MATCH ?1 AND (?2 = '' OR ai_id = ?2)
+             ORDER BY score LIMIT 2000",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![q, ai_id], |r| {
+        .query_map(params![q, ai], |r| {
             Ok(SearchHit {
                 hash: r.get(0)?,
                 seq: r.get(1)?,

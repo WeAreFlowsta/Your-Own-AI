@@ -1,8 +1,8 @@
 /**
- * Memory Page — Shows an AI's conversation history from Holochain.
- *
- * Each conversation is a tamper-proof record on the AI's source chain.
- * Tapping a conversation shows the full transcript.
+ * The record of one conversation: every message as it was saved, signed,
+ * and where each reply came from. The conversation is named by the page
+ * that led here (the drawer, the Conversations page, the Map, a reply's
+ * source); every conversation is listed on the Conversations page.
  */
 
 import { ConversationUse } from "../../components/memory/ConversationUse";
@@ -15,7 +15,7 @@ import {
   type Signal,
 } from "@builder.io/qwik";
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
-import { LuArrowLeft, LuMessageSquare, LuChevronDown, LuChevronUp, LuInfo, LuDownload, LuPencil, LuShieldCheck, LuUser, LuTrash2 } from "@qwikest/icons/lucide";
+import { LuArrowLeft, LuMessageSquare, LuInfo, LuDownload, LuPencil, LuShieldCheck, LuUser, LuTrash2 } from "@qwikest/icons/lucide";
 import ConfirmModal from "../../components/ConfirmModal";
 import AppHeader from "../../components/AppHeader";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
@@ -39,7 +39,6 @@ import { exportConversation, describeSignError, type ExportOptions } from "../..
 import { ExportConversationModal } from "../../components/ExportConversationModal";
 import { RememberEntryButton } from "../../components/RememberEntryButton";
 import { Callout } from "../../components/Callout";
-import ConversationSearch from "../../components/ConversationSearch";
 import { emptyMayBeWarmup, noteRecordsSeen, WARMUP_POLL_MS } from "../../utils/recordsWarmup";
 
 /**
@@ -51,9 +50,8 @@ import { emptyMayBeWarmup, noteRecordsSeen, WARMUP_POLL_MS } from "../../utils/r
 const MemorySubtitle = component$<{
   loading: Signal<boolean>;
   warming: Signal<boolean>;
-  conversations: Signal<HolochainConversation[]>;
-}>(({ loading, warming, conversations }) => {
-  const count = conversations.value.length;
+  aiName: Signal<string>;
+}>(({ loading, warming, aiName }) => {
   return (
     <p class="text-sm text-[var(--text-secondary)] flex items-center gap-1.5">
       <LuShieldCheck class="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
@@ -61,31 +59,10 @@ const MemorySubtitle = component$<{
         ? "Loading…"
         : warming.value
           ? "Your records are warming up…"
-          : `${count} tamper-proof conversation${count !== 1 ? "s" : ""}`}
+          : `A tamper-proof conversation${aiName.value ? ` with ${aiName.value}` : ""}`}
     </p>
   );
 });
-
-type SourceFilter = "all" | "app" | "api" | "imported";
-
-/** The conversations the list shows: title contains the search text (the
- *  person's rename counts), and the source matches the filter. Bulk actions
- *  work on this set, so "select all" never reaches past what is on screen. */
-function filterConversations(
-  convs: HolochainConversation[],
-  text: string,
-  source: SourceFilter,
-): HolochainConversation[] {
-  const needle = text.trim().toLowerCase();
-  return convs.filter((c) => {
-    if (source === "app" && c.source) return false;
-    if (source === "imported" && !c.source?.startsWith("import:")) return false;
-    if (source === "api" && (!c.source || c.source.startsWith("import:"))) return false;
-    if (!needle) return true;
-    const title = (getConversationTitleOverride(c.hash) ?? sanitizeTitle(c.title)).toLowerCase();
-    return title.includes(needle);
-  });
-}
 
 export default component$(() => {
   const nav = useNavigate();
@@ -100,6 +77,10 @@ export default component$(() => {
   // as its own state, never as "0" or "No memories yet".
   const warming = useSignal(false);
   const loading = useSignal(true);
+  /** The conversation this page is the record of. */
+  const wanted = useSignal("");
+  /** The list has been asked for and has answered. */
+  const listed = useSignal(false);
   const expandedHash = useSignal<string | null>(null);
   const transcriptEntries = useSignal<HolochainTranscriptEntry[]>([]);
   // Rename (client-side override until the zome gains a rename fn).
@@ -120,6 +101,16 @@ export default component$(() => {
     aiId.value = sessionStorage.getItem("memory-ai-id") || "";
     agentKey.value = sessionStorage.getItem("memory-agent-key") || "";
     aiName.value = aiId.value;
+    // Named by the page that led here; kept, so coming back (from
+    // continuing it in the chat, say) shows the same conversation.
+    try {
+      wanted.value = sessionStorage.getItem("record-conversation") || sessionStorage.getItem("record-shown") || "";
+      sessionStorage.removeItem("record-conversation");
+      if (wanted.value) sessionStorage.setItem("record-shown", wanted.value);
+    } catch {
+      /* nothing was asked for */
+    }
+    if (!wanted.value) void nav("/conversations/");
   }, { strategy: 'document-ready' });
 
   // eslint-disable-next-line qwik/no-use-visible-task
@@ -192,6 +183,7 @@ export default component$(() => {
           conversations.value = result;
         }
         loading.value = false;
+        listed.value = true;
         if (result.length === 0 && emptyMayBeWarmup()) {
           warming.value = true;
           await new Promise((r) => setTimeout(r, WARMUP_POLL_MS));
@@ -236,39 +228,23 @@ export default component$(() => {
     }
   });
 
-  const toggleConversation = $(async (hash: string, convAgentKey?: string) => {
-    if (expandedHash.value === hash) {
-      expandedHash.value = null;
-      transcriptEntries.value = [];
-      transcriptError.value = false;
-      return;
-    }
-    expandedHash.value = hash;
-    await loadTranscript(hash, convAgentKey);
-  });
-
-  // "Show the record", pressed on a conversation: it is opened here once the list is in.
+  // The conversation is opened once the list is in.
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(({ track }) => {
     const list = track(() => conversations.value);
-    let wanted = "";
-    try {
-      wanted = sessionStorage.getItem("record-conversation") || "";
-    } catch {
-      /* nothing was asked for */
-    }
-    if (!wanted || !list.some((c) => c.hash === wanted)) return;
-    sessionStorage.removeItem("record-conversation");
+    const hash = track(() => wanted.value);
+    const conv = list.find((c) => c.hash === hash);
+    if (!hash || !conv || expandedHash.value === hash) return;
+    expandedHash.value = hash;
     // A message of it may be asked for too: the record opens at that message.
     const seq = sessionStorage.getItem("record-seq");
     sessionStorage.removeItem("record-seq");
-    const opened = expandedHash.value !== wanted ? toggleConversation(wanted) : Promise.resolve();
-    void opened.then(() =>
+    void loadTranscript(hash, conv.agent_key).then(() =>
       setTimeout(() => {
-        const row = document.querySelector(`[data-record-conversation="${wanted}"]`);
+        const row = document.querySelector(`[data-record-conversation="${hash}"]`);
         const at = seq ? row?.querySelector(`[data-record-seq="${seq}"]`) : null;
-        (at ?? row)?.scrollIntoView({ block: at ? "center" : "start" });
         if (at) {
+          at.scrollIntoView({ block: "center" });
           at.setAttribute("data-asked-for", "1");
           (at as HTMLElement).style.outline = "2px solid var(--bg-button-primary)";
           (at as HTMLElement).style.outlineOffset = "6px";
@@ -304,24 +280,8 @@ export default component$(() => {
   const deletingConv = useSignal(false);
   // A failed delete says so where the row was - never a silent no-op.
   const deleteError = useSignal<string | null>(null);
-  // Narrowing + multi-select: tests and API runs pile up on a dev machine;
-  // a search plus "select all shown" clears a hundred in one confirmation.
-  const filterText = useSignal("");
-  const filterSource = useSignal<SourceFilter>("all");
-  const selected = useSignal<string[]>([]);
-  const bulkDeleteOpen = useSignal(false);
-  /** Memory items made from the selected conversations: said before deleting. */
-  const bulkDeleteItems = useSignal(0);
-  const bulkProgress = useSignal<{ done: number; total: number } | null>(null);
-  // Derived signals, not consts computed in render: a handler that closed
-  // over a render-time const kept its first value, so "select all shown"
-  // stopped following the search (field, 2026-09-07).
-  const shown = useComputed$(() =>
-    filterConversations(conversations.value, filterText.value, filterSource.value),
-  );
-  const allShownSelected = useComputed$(
-    () => shown.value.length > 0 && shown.value.every((c) => selected.value.includes(c.hash)),
-  );
+  /** The one conversation shown. */
+  const shown = useComputed$(() => conversations.value.filter((c) => c.hash === wanted.value));
 
   const handleExport = $(async (conv: HolochainConversation, opts: ExportOptions, sign: boolean) => {
     exportStatus.value = sign
@@ -344,10 +304,6 @@ export default component$(() => {
       exportStatus.value = `Export failed: ${e}`;
     }
   });
-
-  // Tabs: Conversations (the per-AI ledger, default) | Knows (read-only
-  // mirror) | Workspaces (per-folder memory, shared by all AIs).
-  const activeTab = useSignal<"knows" | "conversations" | "workspaces">("conversations");
 
   return (
     <div class="flex flex-col h-screen bg-[var(--bg-main)]">
@@ -395,8 +351,16 @@ export default component$(() => {
               <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela leading-tight">
                 The record
               </h2>
-              <MemorySubtitle loading={loading} warming={warming} conversations={conversations} />
+              <MemorySubtitle loading={loading} warming={warming} aiName={aiName} />
             </div>
+            <button
+              type="button"
+              data-testid="record-all-conversations"
+              onClick$={() => nav("/conversations/")}
+              class="flex-shrink-0 text-sm text-[var(--text-link)] hover:underline bg-transparent border-none cursor-pointer"
+            >
+              All conversations
+            </button>
 
           </div>
 
@@ -426,8 +390,7 @@ export default component$(() => {
             </div>
           )}
 
-          {/* Conversations tab */}
-          {activeTab.value === "conversations" && (
+          {(
             <Callout intent="info" title="The signed record" id="memory-tip-transcripts" class="mb-4">
               Every message of {aiName.value || "this AI"}'s conversations was signed as it was saved, so the
               record cannot be quietly changed or faked later. Open a reply to see where it came from: the
@@ -436,11 +399,10 @@ export default component$(() => {
           )}
 
 
-          {activeTab.value === "conversations" &&
-            (loading.value ? (
+          {(loading.value ? (
             <div class="text-center py-16">
               <div class="inline-block w-8 h-8 border-4 border-[var(--border-subtle)] border-t-[var(--bg-button-primary)] rounded-full animate-spin"></div>
-              <p class="mt-4 text-[var(--text-secondary)]">Loading memories...</p>
+              <p class="mt-4 text-[var(--text-secondary)]">Loading the record...</p>
             </div>
           ) : warming.value && conversations.value.length === 0 ? (
             <div class="text-center py-16">
@@ -451,146 +413,27 @@ export default component$(() => {
                 ready.
               </p>
             </div>
-          ) : conversations.value.length === 0 ? (
-            <div class="text-center py-16 rounded-2xl border border-dashed border-[var(--border-subtle)]">
+          ) : shown.value.length === 0 ? (
+            <div class="text-center py-16 rounded-2xl border border-dashed border-[var(--border-subtle)]" data-testid="record-gone">
               <LuMessageSquare class="w-12 h-12 mx-auto mb-3 text-[var(--text-muted)]" />
-              <p class="text-lg text-[var(--text-primary)]">No memories yet</p>
-              <p class="text-sm mt-1 text-[var(--text-secondary)]">
-                Start a conversation with {aiName.value} to create memories.
-              </p>
+              <p class="text-lg text-[var(--text-primary)]">{listed.value ? "This conversation is not in your records" : "Looking for this conversation..."}</p>
+              {listed.value && (
+                <p class="text-sm mt-1 text-[var(--text-secondary)]">It may have been deleted. Every conversation you have is under All conversations.</p>
+              )}
             </div>
           ) : (
             <div class="space-y-3">
-              {/* Find, narrow, select */}
-              <div class="flex flex-wrap items-center gap-2 text-xs">
-                <input
-                  type="text"
-                  value={filterText.value}
-                  placeholder="Find by title or by the words inside"
-                  onInput$={(_, el) => (filterText.value = el.value)}
-                  class="min-w-[12rem] flex-1 bg-[var(--bg-input)] border border-[var(--border-input)] rounded-lg px-3 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                />
-                <div class="flex items-center gap-1">
-                  {(
-                    [
-                      ["all", "All"],
-                      ["app", "In the app"],
-                      ["api", "API"],
-                      ["imported", "Imported"],
-                    ] as [SourceFilter, string][]
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick$={() => (filterSource.value = key)}
-                      class={`px-2.5 py-1 rounded-full border transition-colors ${
-                        filterSource.value === key
-                          ? "border-[var(--text-link)] text-[var(--text-link)] bg-[var(--text-link)]/10"
-                          : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-                <label class="inline-flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={allShownSelected.value}
-                    disabled={shown.value.length === 0}
-                    onChange$={() => {
-                      const hashes = shown.value.map((c) => c.hash);
-                      selected.value = allShownSelected.value
-                        ? selected.value.filter((h) => !hashes.includes(h))
-                        : Array.from(new Set([...selected.value, ...hashes]));
-                    }}
-                  />
-                  <span>
-                    {shown.value.length === conversations.value.length
-                      ? `Select all ${shown.value.length}`
-                      : `Select all ${shown.value.length} shown of ${conversations.value.length}`}
-                  </span>
-                </label>
-                {selected.value.length > 0 && (
-                  <div class="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick$={() => (selected.value = [])}
-                      class="px-2.5 py-1 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    >
-                      Clear
-                    </button>
-                    <button
-                      type="button"
-                      onClick$={async () => {
-                        bulkDeleteItems.value = 0;
-                        bulkDeleteOpen.value = true;
-                        const { invoke: call } = await import("@tauri-apps/api/core");
-                        let items = 0;
-                        for (const c of conversations.value.filter((x) => selected.value.includes(x.hash))) {
-                          items += await call<number>("memory_delete_preview", { startedAt: c.started_at }).catch(() => 0);
-                        }
-                        bulkDeleteItems.value = items;
-                      }}
-                      class="px-3 py-1 rounded-full border border-red-500/40 text-red-400 hover:bg-red-500/10"
-                    >
-                      Delete {selected.value.length} selected
-                    </button>
-                  </div>
-                )}
-              </div>
-              {/* The words half of the search: inside the conversations,
-                  best match first, opening on the message it found. */}
-              <ConversationSearch
-                aiId={aiId.value}
-                agentKey={agentKey.value}
-                query={filterText.value}
-                onOpen$={$((hit) => {
-                  try {
-                    sessionStorage.setItem(
-                      "resume-conversation",
-                      JSON.stringify({ hash: hit.hash, agentKey: agentKey.value, title: hit.title ?? undefined, seq: hit.seq }),
-                    );
-                  } catch {
-                    /* handoff unavailable */
-                  }
-                  nav("/chat/");
-                })}
-              />
-              {shown.value.length === 0 && (
-                <p class="py-6 text-center text-sm text-[var(--text-muted)]">No conversations match by title.</p>
-              )}
               {shown.value.map((conv) => (
                 <div
                   key={conv.hash}
                   data-testid="record-conversation"
                   data-record-conversation={conv.hash}
                   data-open={expandedHash.value === conv.hash ? "1" : "0"}
-                  class={`rounded-xl border bg-[var(--bg-card)] overflow-hidden transition-colors ${
-                    selected.value.includes(conv.hash)
-                      ? "border-[var(--text-link)]/60"
-                      : "border-[var(--border-subtle)] hover:border-[var(--border-primary)]/40"
-                  }`}
+                  class="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] overflow-hidden"
                 >
                   {/* Conversation header */}
                   <div class="flex items-center gap-1 pr-2">
-                    <input
-                      type="checkbox"
-                      checked={selected.value.includes(conv.hash)}
-                      title="Select this conversation"
-                      onChange$={() => {
-                        selected.value = selected.value.includes(conv.hash)
-                          ? selected.value.filter((h) => h !== conv.hash)
-                          : [...selected.value, conv.hash];
-                      }}
-                      class="ml-3 flex-shrink-0 cursor-pointer"
-                    />
-                    <button
-                      class="flex-1 flex items-center gap-3 min-w-0 p-4 text-left"
-                      onClick$={() => toggleConversation(conv.hash, conv.agent_key)}
-                    >
+                    <div class="flex-1 flex items-center gap-3 min-w-0 p-4 text-left">
                       <div class="w-9 h-9 flex-shrink-0 rounded-lg bg-[var(--bg-main)] flex items-center justify-center">
                         <LuMessageSquare class="w-[18px] h-[18px] text-[var(--bg-button-primary)]" />
                       </div>
@@ -647,7 +490,7 @@ export default component$(() => {
                           )}
                         </div>
                       </div>
-                    </button>
+                    </div>
                     <button
                       onClick$={() => {
                         renameDraft.value =
@@ -674,16 +517,6 @@ export default component$(() => {
                       class="flex-shrink-0 p-2 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-main)] hover:text-red-400 transition-colors"
                     >
                       <LuTrash2 class="w-4 h-4" />
-                    </button>
-                    <button
-                      class="flex-shrink-0 p-2 text-[var(--text-muted)]"
-                      onClick$={() => toggleConversation(conv.hash, conv.agent_key)}
-                    >
-                      {expandedHash.value === conv.hash ? (
-                        <LuChevronUp class="w-5 h-5" />
-                      ) : (
-                        <LuChevronDown class="w-5 h-5" />
-                      )}
                     </button>
                   </div>
 
@@ -975,7 +808,9 @@ export default component$(() => {
             conversations.value = conversations.value.filter(
               (c) => c.hash !== conv.hash,
             );
-            if (expandedHash.value === conv.hash) expandedHash.value = null;
+            sessionStorage.removeItem("record-shown");
+            // Its record is gone: back to where the person came from.
+            history.back();
           } catch (e) {
             console.warn("[Memory] delete conversation failed:", e);
             deleteError.value =
@@ -988,58 +823,6 @@ export default component$(() => {
         onCancel$={$(() => (deleteModalConv.value = null))}
       />
 
-      <ConfirmModal
-        isOpen={bulkDeleteOpen.value}
-        title={`Delete ${selected.value.length} conversation${selected.value.length === 1 ? "" : "s"}?`}
-        message={`This removes the selected conversations and all their messages from your records, one after another. Each deletion is signed into your chain - the record that something was deleted remains, the content does not. This can't be undone.${bulkDeleteItems.value > 0 ? ` ${bulkDeleteItems.value} memory ${bulkDeleteItems.value === 1 ? "item" : "items"} made from them will be deleted too.` : ""}`}
-        confirmLabel={
-          bulkProgress.value
-            ? `Deleting ${bulkProgress.value.done} of ${bulkProgress.value.total}...`
-            : `Delete ${selected.value.length} conversation${selected.value.length === 1 ? "" : "s"}`
-        }
-        cancelLabel="Cancel"
-        variant="danger"
-        busy={bulkProgress.value !== null}
-        onConfirm$={$(async () => {
-          const targets = conversations.value.filter((c) => selected.value.includes(c.hash));
-          if (targets.length === 0) {
-            bulkDeleteOpen.value = false;
-            return;
-          }
-          deleteError.value = null;
-          bulkProgress.value = { done: 0, total: targets.length };
-          const failed: string[] = [];
-          try {
-            const { deleteConversation } = await import(
-              "../../utils/holochainTranscripts"
-            );
-            for (const conv of targets) {
-              try {
-                await deleteConversation(conv.agent_key || agentKey.value, conv.hash);
-                // What memory kept from it goes with it, as when one is deleted.
-                const { invoke: call } = await import("@tauri-apps/api/core");
-                await call("memory_conversation_deleted", { startedAt: conv.started_at }).catch(() => undefined);
-                conversations.value = conversations.value.filter((c) => c.hash !== conv.hash);
-                if (expandedHash.value === conv.hash) expandedHash.value = null;
-              } catch (e) {
-                console.warn("[Memory] bulk delete failed for", conv.hash.slice(0, 12), e);
-                failed.push(conv.hash);
-              }
-              bulkProgress.value = { done: bulkProgress.value!.done + 1, total: targets.length };
-            }
-          } finally {
-            selected.value = failed;
-            bulkProgress.value = null;
-            bulkDeleteOpen.value = false;
-          }
-          if (failed.length > 0) {
-            deleteError.value = `${failed.length} of ${targets.length} conversation${targets.length === 1 ? "" : "s"} couldn't be deleted and ${failed.length === 1 ? "stays" : "stay"} selected. Restart the app and try again - if it still fails, save a diagnostic report from Settings > Help & diagnostics.`;
-          }
-        })}
-        onCancel$={$(() => {
-          if (bulkProgress.value === null) bulkDeleteOpen.value = false;
-        })}
-      />
     </div>
   );
 });

@@ -41,6 +41,11 @@ export function transcriptSearch(aiId: string, agentKey: string, query: string, 
   return invoke<SearchAnswer>('transcript_search', { aiId, agentKey, query, limit: limit ?? null });
 }
 
+/** Search every AI's conversations at once. `agentKeys` are the AIs' current agents. */
+export function transcriptSearchAll(agentKeys: string[], query: string, limit?: number): Promise<SearchAnswer> {
+  return invoke<SearchAnswer>('transcript_search_all', { agentKeys, query, limit: limit ?? null });
+}
+
 /** Read this AI's conversations into the search cache (background; progress on `transcript-search-progress`). */
 export function transcriptSearchBuild(agentKey: string): Promise<void> {
   return invoke<void>('transcript_search_build', { agentKey });

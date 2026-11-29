@@ -45,6 +45,12 @@ pub(crate) struct LocalResult {
     pub questions: Option<Questions>,
     #[serde(default)]
     pub memory: Option<Memory>,
+    /// How it did on the project tasks (project_tasks).
+    #[serde(default)]
+    pub project: Option<crate::project_tasks::Tasks>,
+    /// How it answered from memory, by where it ran (memory_answers).
+    #[serde(default)]
+    pub answers: Vec<crate::memory_answers::Answers>,
 }
 
 const DATA: &str = include_str!("local_model_results.json");

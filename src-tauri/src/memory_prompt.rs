@@ -926,6 +926,18 @@ async fn found_beside(
     (Some(b.text), Some(rec), texts, stand.note)
 }
 
+/// Whether memory has something related to a question. Asked before the
+/// model for the turn is chosen: the choice reads it. The search itself is
+/// a few tens of milliseconds and reads no model.
+#[tauri::command]
+pub fn memory_related(app: tauri::AppHandle, question_vector: Vec<f32>) -> bool {
+    if question_vector.is_empty() || !replies_use_memory(&app) || crate::memory_reading::rebuilding(&app) {
+        return false;
+    }
+    let keep = |c: &crate::memory_index::Candidate| crate::memory_index::searched_by_default(c);
+    crate::memory_reading::search(&app, &question_vector, 1, &keep).map(|f| f.hits.first().is_some_and(|h| h.score >= crate::memory_block::RELATED_FLOOR)).unwrap_or(false)
+}
+
 /// The chat page's door to the builder. While the stores are still opening
 /// it says so, and the page asks again; a turn sent with a project folder
 /// open is in that project.

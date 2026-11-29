@@ -9,8 +9,14 @@ function when(timestamp: number): string {
 }
 
 export interface ConversationSearchProps {
-  /** The AI whose conversations are searched. */
+  /** The AI whose conversations are searched; empty for every AI's. */
   aiId: string;
+  /** Every AI's current agent key, when every AI's conversations are searched. */
+  agentKeys?: string[];
+  /** Whether the matches are listed here (the default), or only handed on. */
+  listHits?: boolean;
+  /** Told the matches each time a search answers. */
+  onHits$?: QRL<(hits: SearchHit[]) => void>;
   /** Its current agent key - what "Read them now" lists by. */
   agentKey: string;
   /** What the person typed in the conversations filter box. */
@@ -34,15 +40,19 @@ export const ConversationSearch = component$<ConversationSearchProps>((props) =>
   const warming = useSignal(false);
 
   const search = $(async (aiId: string, agentKey: string, query: string) => {
-    if (query.trim().length < 3 || !aiId) {
+    const everyAi = !aiId && !!props.agentKeys;
+    if (query.trim().length < 3 || (!aiId && !everyAi)) {
       hits.value = [];
       needsRead.value = false;
+      await props.onHits$?.([]);
       return;
     }
     searching.value = true;
     error.value = '';
     try {
-      const { transcriptSearch } = await import('../utils/transcriptSearch');
+      const { transcriptSearch: one, transcriptSearchAll } = await import('../utils/transcriptSearch');
+      const keys = props.agentKeys ?? [];
+      const transcriptSearch = (id: string, key: string, q: string, limit: number) => (everyAi ? transcriptSearchAll(keys, q, 500) : one(id, key, q, limit));
       const { WARMUP_POLL_MS } = await import('../utils/recordsWarmup');
       // Just after launch the records take a moment: the same wait the
       // page shows, then the search runs on its own.
@@ -55,6 +65,7 @@ export const ConversationSearch = component$<ConversationSearchProps>((props) =>
       }
       warming.value = false;
       hits.value = a.hits;
+      await props.onHits$?.(a.hits);
       needsRead.value = a.needs_read;
       if (a.building && !progress.value) progress.value = { done: 0, total: 0, finished: false, cancelled: false };
     } catch (e) {
@@ -72,6 +83,7 @@ export const ConversationSearch = component$<ConversationSearchProps>((props) =>
     const q = track(() => props.query);
     const id = track(() => props.aiId);
     const k = track(() => props.agentKey);
+    track(() => (props.agentKeys ?? []).length);
     const t = setTimeout(() => void search(id, k, q), 250);
     cleanup(() => clearTimeout(t));
   });
@@ -81,7 +93,8 @@ export const ConversationSearch = component$<ConversationSearchProps>((props) =>
     progress.value = { done: 0, total: 0, finished: false, cancelled: false };
     try {
       const { transcriptSearchBuild } = await import('../utils/transcriptSearch');
-      await transcriptSearchBuild(props.agentKey);
+      // Every AI's, one after another, when every AI's are searched.
+      for (const key of props.aiId ? [props.agentKey] : (props.agentKeys ?? [])) await transcriptSearchBuild(key);
     } catch (e) {
       error.value = String(e);
       progress.value = null;
@@ -99,9 +112,13 @@ export const ConversationSearch = component$<ConversationSearchProps>((props) =>
   });
 
   if (props.query.trim().length < 3) return null;
+  // Handing its matches on, it shows only what the person must be told.
+  const quiet = props.listHits === false;
+  if (quiet && !warming.value && !progress.value && !needsRead.value && !error.value) return null;
 
   return (
     <div class="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 space-y-2">
+      {!quiet && (
       <div class="flex items-center gap-2 text-xs text-[var(--text-muted)]">
         {searching.value ? <LuLoader2 class="w-3.5 h-3.5 animate-spin" /> : <LuSearch class="w-3.5 h-3.5" />}
         <span>
@@ -114,6 +131,7 @@ export const ConversationSearch = component$<ConversationSearchProps>((props) =>
           </button>
         )}
       </div>
+      )}
       {warming.value && (
         <div class="flex items-center gap-3 py-2">
           <div class="w-5 h-5 border-2 border-[var(--border-subtle)] border-t-[var(--bg-button-primary)] rounded-full animate-spin"></div>
@@ -147,10 +165,10 @@ export const ConversationSearch = component$<ConversationSearchProps>((props) =>
         </p>
       )}
       {error.value && <p class="text-xs text-red-500">{error.value}</p>}
-      {!needsRead.value && !searching.value && !progress.value && !warming.value && hits.value.length === 0 && (
+      {props.listHits !== false && !needsRead.value && !searching.value && !progress.value && !warming.value && hits.value.length === 0 && (
         <p class="text-xs text-[var(--text-muted)]">No messages match.</p>
       )}
-      {hits.value.map((h) => (
+      {(props.listHits === false ? [] : hits.value).map((h) => (
         <button
           key={`${h.hash}:${h.seq}`}
           type="button"

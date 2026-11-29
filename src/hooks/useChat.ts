@@ -1058,6 +1058,10 @@ export function useChat(props: UseChatProps) {
             onlineHardCode,
             onlineHardGeneral,
             queryVec: queryVec ?? undefined,
+            // Whether memory has something related to the question: such a
+            // question goes to a model measured good at answering from memory.
+            // (The question's vector was asked for at send, for memory's own search.)
+            memory: await queryVecPromise.then((v) => (v ? invoke<boolean>("memory_related", { questionVector: v }) : false)).catch(() => false),
             // The turn's size, so the pick can set aside models whose runtime
             // context is too short for it.
             turnTokens: await turnTokensFor(state.messages, userInput, fileContext, images.length),

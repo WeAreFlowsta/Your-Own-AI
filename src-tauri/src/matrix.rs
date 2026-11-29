@@ -2917,6 +2917,16 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             "asked": asked, "good": good, "right": n(Mark::Right), "said_not_there": n(Mark::SaidNotThere), "stale": n(Mark::Stale), "wrong": n(Mark::Wrong), "missed": n(Mark::Missed),
             "answered_anyway": n(Mark::AnsweredAnyway), "off_the_question": n(Mark::OffTheQuestion), "unclear": n(Mark::Unclear), "nothing": n(Mark::Nothing),
         }));
+        // Kept on this computer: routing reads it for questions memory has something for.
+        crate::memory_answers::note(app, &name, sha256, crate::memory_answers::Answers {
+            set: the_set.v,
+            place: if graphics { "card" } else { "processor" }.to_string(),
+            asked: asked as u32,
+            right: n(Mark::Right) as u32,
+            bad: (n(Mark::Stale) + n(Mark::Wrong) + n(Mark::AnsweredAnyway)) as u32,
+            missed: n(Mark::Missed) as u32,
+            refused: plain_refused as u32,
+        });
     }
     Vec::new()
 }
@@ -2939,7 +2949,7 @@ const AGENT_PROBE_TASKS: [(&str, &str); 8] = [
 /// then three calls where one named tool is required. It reports what it
 /// did; it fails nothing (the grade is decided from its numbers, beside a
 /// model already graded for agent work run the same way).
-pub async fn leg_agent_probe(bin: &Path, dir: &Path, models: &[String], sink: Sink<'_>) -> Vec<String> {
+pub async fn leg_agent_probe(app: Option<&AppHandle>, bin: &Path, dir: &Path, models: &[String], sink: Sink<'_>) -> Vec<String> {
     let tool = |name: &str, desc: &str, props: serde_json::Value, req: &[&str]| serde_json::json!({
         "type": "function",
         "function": {"name": name, "description": desc, "parameters": {"type": "object", "properties": props, "required": req}}
@@ -3045,6 +3055,13 @@ pub async fn leg_agent_probe(bin: &Path, dir: &Path, models: &[String], sink: Si
         let line = format!("{name}: agent grade {}; project tasks {right}/8 right tool ({any}/8 called one); required calls {forced}/3", crate::model_caps::agent_caps(name));
         sink(line.clone());
         lines.push(line);
+        // Kept on this computer and in the report: routing reads it when it
+        // picks the model for work in a project.
+        if let Some(app) = app {
+            let sha256 = crate::model_hash::ensure(app, name).await;
+            figure(serde_json::json!({ "kind": "project_tasks", "model": name, "sha256": sha256, "right": right, "of": 8, "called": any, "forced": forced, "forced_of": 3 }));
+            crate::project_tasks::note(app, name, sha256, crate::project_tasks::Tasks { right: right as u8, of: 8, forced: forced as u8, forced_of: 3 });
+        }
     }
     lines
 }
@@ -3210,7 +3227,7 @@ async fn leg_routing_inner(app: &AppHandle, dir: &Path, sink: Sink<'_>) -> Vec<S
                 let (result, expected_side): (Result<crate::router::RouteResult, String>, String) = if let Some(follow) = q["follow"].as_str() {
                     match &first {
                         Ok(r1) => {
-                            let prev = crate::router::PrevTurn { side: Some(side_of(&r1.model).to_string()), task: Some(task.to_string()), model: Some(r1.model.clone()), vec: None, web_off: false };
+                            let prev = crate::router::PrevTurn { side: Some(side_of(&r1.model).to_string()), task: Some(task.to_string()), model: Some(r1.model.clone()), vec: None, web_off: false, memory: false };
                             let r2 = crate::router::route_dry(app, mode, follow, dial, "general", "easy", "balanced", &picks, false, false, None, &prev).await;
                             let want = if q["firstBucket"].as_str() == Some("health") { "device".to_string() } else { side_of(&r1.model).to_string() };
                             (r2, want)
@@ -3588,7 +3605,7 @@ pub async fn matrix_run(
     if !cancelled() && want("agentprobe") {
         sink("== Agent probe (eight project tasks and three required calls, every chat model) ==".into());
         let models = chat_models(&dir);
-        leg_agent_probe(&bin, &dir, &models, sink).await;
+        leg_agent_probe(Some(&app), &bin, &dir, &models, sink).await;
         sink(String::new());
     }
 

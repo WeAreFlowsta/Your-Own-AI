@@ -776,6 +776,7 @@ async fn route_preview(
         model: over("prev_model"),
         vec: None,
         web_off: false,
+        memory: false,
     };
     match crate::router::route_dry(
         &app,

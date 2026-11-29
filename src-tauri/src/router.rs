@@ -38,6 +38,8 @@ pub struct PrevTurn {
     /// The AI's web switch is off: a question is never read as needing the
     /// live web (no search model), whatever its words say.
     pub web_off: bool,
+    /// Memory has something related to this turn's question to give.
+    pub memory: bool,
 }
 
 /// A short, anaphoric follow-up ("more on that", "why?", "and the second
@@ -902,6 +904,10 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
         // conversations (strict role alternation) or lack tool support -
         // a 400 at the first step, whatever the family name promises.
         all.retain(|f| crate::model_caps::agent_caps(&f.name) >= 6 && f.agent_template_ok);
+        // A model measured unable at the project tasks (a required call it
+        // did not make, or the wrong tool too often) gives way when another
+        // is there.
+        all = crate::project_tasks::able_ones(all, |f| crate::project_tasks::of(app, &f.name));
     }
     if all.is_empty() {
         return Err("No offline models downloaded".to_string());
@@ -2946,6 +2952,12 @@ async fn route_core(
     // go to the person's own server - it is their hardware).
     let pick = pick_device_or_server(app, task, lean, turn_tokens).await?;
     let model = pick.model;
+    // A question memory has something for goes to a model measured clearly
+    // better at answering from memory, when the pick is measured poor at it.
+    let for_memory = if prev.memory && !medical && !model.starts_with("external:") { for_memory_question(app, &model, turn_tokens).await } else { None };
+    if let Some(better) = for_memory {
+        return Ok(RouteResult { think: None, model: better, reason: "offline: your best model for answering from memory".to_string() });
+    }
     let reason = if model.starts_with("external:") {
         pick.reason
     } else if medical {
@@ -2962,6 +2974,33 @@ async fn route_core(
         "offline".to_string()
     };
     Ok(RouteResult { think: None, model, reason })
+}
+
+/// The model on this computer that takes a question memory has something
+/// for, in place of `picked` (memory_answers::better): one that runs here,
+/// holds the turn, and is neither paused nor a specialist.
+async fn for_memory_question(app: &AppHandle, picked: &str, turn_tokens: Option<u32>) -> Option<String> {
+    let place = crate::memory_answers::place_here(app).await;
+    let mine = crate::memory_answers::score_of(app, picked, place);
+    if !mine.is_some_and(|s| s < crate::memory_answers::POOR_UNDER) {
+        return None;
+    }
+    let all = crate::fit::assess(app).await;
+    let paused = paused_models(app);
+    let need = turn_tokens.map(|t| t.saturating_add(REPLY_ROOM_TOKENS) as u64);
+    let pool: Vec<(&str, Option<i32>)> = all
+        .iter()
+        .filter(|f| f.name != picked && f.fit.tier() > 0)
+        .filter(|f| !crate::llm::is_model_too_big(f.name.clone()) && !crate::llm::is_model_rejected(f.name.clone()))
+        .filter(|f| !crate::model_caps::is_specialist(&f.name) && !paused.contains(&f.name))
+        .filter(|f| need.is_none_or(|n| f.context_runtime == 0 || f.context_runtime >= n))
+        .map(|f| (f.name.as_str(), crate::memory_answers::score_of(app, &f.name, place)))
+        .collect();
+    let better = crate::memory_answers::better(mine, pool.into_iter()).map(str::to_string);
+    if let Some(b) = &better {
+        log::info!("[router] a question memory has something for: {b} answers in place of {picked} (measured {mine:?} at answering from memory here, on the {place})");
+    }
+    better
 }
 
 /// The offline hardware pool: this computer, or the person's own server
@@ -3138,8 +3177,10 @@ pub async fn route_model(
     prev_model: Option<String>,
     prev_vec: Option<Vec<f32>>,
     web_off: Option<bool>,
+    // Memory has something related to this question (memory_related).
+    memory: Option<bool>,
 ) -> Result<RouteResult, String> {
-    let prev = PrevTurn { side: prev_side, task: prev_task, model: prev_model, vec: prev_vec, web_off: web_off.unwrap_or(false) };
+    let prev = PrevTurn { side: prev_side, task: prev_task, model: prev_model, vec: prev_vec, web_off: web_off.unwrap_or(false), memory: memory.unwrap_or(false) };
     let picks = OnlinePicks {
         fresh: online_fresh,
         everyday: online_everyday,
