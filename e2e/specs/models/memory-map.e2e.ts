@@ -232,6 +232,9 @@ describe("the Map", () => {
     await browser.url("tauri://localhost/chat/");
     await waitForChat();
     await browser.url("tauri://localhost/your-memory/");
+    // The reading starts in the Memory page itself: started while the page
+    // before it was still leaving, it was lost with that page.
+    await browser.waitUntil(async () => browser.execute(() => location.pathname.includes("your-memory") && document.readyState !== "loading"), { timeout: 30_000, timeoutMsg: "the Memory page did not start" });
     // How close the view is, read every 50 ms from the moment the drawing exists, for 5 s.
     await browser.execute(() => {
       const w = window as any;
@@ -244,7 +247,7 @@ describe("the Map", () => {
       }, 50);
     });
     await browser.pause(5600);
-    const log = (await browser.execute(() => (window as any).__zoomLog)) as [number, number][];
+    const log = ((await browser.execute(() => (window as any).__zoomLog)) ?? []) as [number, number][];
     const steps = log.filter((p, i) => i === 0 || p[1] !== log[i - 1][1]);
     console.log(`e2e: the view over 5 s (ms, zoom) where it changed: ${JSON.stringify(steps)}; ${(await placed()).length} circles`);
     expect(log.length).toBeGreaterThan(40);

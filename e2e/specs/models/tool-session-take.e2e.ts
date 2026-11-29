@@ -92,6 +92,11 @@ describe("a session of another program", () => {
     expect(held.map((e) => e.sequence)).toEqual(Array.from({ length: 36 }, (_, i) => i));
     expect(held[35].content).toBe(sentence(35));
     expect((await imported()).length).toBe(1);
+    // The person's other devices are told how long it is now, in a row of its own.
+    const rows = await invoke<{ id: string; structured?: { sys?: string; messages?: number } | null }[]>("list_memory_rows_cached", { scope: "memory" });
+    const length = rows.filter((r) => r.structured?.sys === "len");
+    console.log(`e2e: session take | length rows | ${JSON.stringify(length.map((r) => [r.id, r.structured?.messages]))}`);
+    expect(length.some((r) => r.structured?.messages === 36)).toBe(true);
 
     await invoke("memory_read_now", { on: true });
     let status: any = null;

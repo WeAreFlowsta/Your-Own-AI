@@ -399,6 +399,12 @@ pub(crate) async fn take_claude_code(app: &tauri::AppHandle, session: &str, path
         // Written to the 0.6 line first: the move's next pass copies it.
         crate::hc07::note_missed(&ai_id);
         crate::vault_escrow::schedule_full_backup(app);
+        // The person's other devices list a conversation by its start, which
+        // does not change when it grows: this says how long it is now, so a
+        // device that read it earlier reads it again.
+        if let Err(e) = crate::memory_rows::save_and_cache(app, crate::memory_use::length_row(started_at, rec.written, crate::memory_items::now_ms())).await {
+            log::warn!("[tool import] the conversation's length could not be said to the other devices: {e}");
+        }
     }
     Ok(taken)
 }
