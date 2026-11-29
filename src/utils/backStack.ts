@@ -4,9 +4,9 @@
  * The app keeps the pages visited in this run, oldest first. Moving
  * around inside one page (a tab, a section) changes that page's entry and
  * adds none, so Back returns to the page before at the place it was left.
- * Going to the page just before the current one, by Back or by a link,
- * leaves the current one, so two pages never send the person back and
- * forth between them.
+ * Pressing Back leaves the current page: pressed again, it goes one page
+ * further, and ends at the chat. Reaching a page any other way adds it,
+ * so Back from there is always the page the person was just on.
  */
 
 const KEY = "yoai-pages-visited";
@@ -26,14 +26,16 @@ function passedThrough(path: string): boolean {
   return path === "/" || path === "/welcome";
 }
 
-/** The pages visited once `href` is the page shown. */
-export function visited(pages: string[], href: string): string[] {
+/** The pages visited once `href` is the page shown. `byBack`: it was
+ *  reached with the Back button, which leaves the page it was pressed on. */
+export function visited(pages: string[], href: string, byBack = false): string[] {
   const path = pathOf(href);
   if (passedThrough(path)) return pages;
   const top = pages[pages.length - 1];
   if (top !== undefined && pathOf(top) === path) return [...pages.slice(0, -1), href];
   const before = pages[pages.length - 2];
-  if (before !== undefined && pathOf(before) === path) return [...pages.slice(0, -2), href];
+  if (byBack && before !== undefined && pathOf(before) === path) return [...pages.slice(0, -2), href];
+  if (byBack) return [...pages.slice(0, -1), href];
   return [...pages, href].slice(-MOST);
 }
 
@@ -55,9 +57,14 @@ function pages(): string[] {
   return held;
 }
 
+/** Back was pressed, and leads to this page. */
+let leadingBackTo: string | null = null;
+
 /** Called whenever the page shown changes. */
 export function notePage(href: string): void {
-  held = visited(pages(), href);
+  const byBack = leadingBackTo !== null && pathOf(leadingBackTo) === pathOf(href);
+  if (pathOf(href) !== pathOf(pages()[pages().length - 1] ?? "")) leadingBackTo = null;
+  held = visited(pages(), href, byBack);
   try {
     sessionStorage.setItem(KEY, JSON.stringify(held));
   } catch {
@@ -65,7 +72,9 @@ export function notePage(href: string): void {
   }
 }
 
-/** The page Back leads to now. */
+/** The page Back leads to now. Asked for when Back is pressed: the next
+ *  page shown is then reached by Back. */
 export function backTarget(): string {
-  return backFrom(pages());
+  leadingBackTo = backFrom(pages());
+  return leadingBackTo;
 }

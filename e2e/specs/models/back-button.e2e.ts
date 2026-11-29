@@ -26,11 +26,22 @@ const open = async (path: string) => {
   await browser.url(`tauri://localhost${path}`);
   await (await $(BACK)).waitForExist({ timeout: 60_000, timeoutMsg: `${path} has no Back button` });
 };
+// Pressed a moment after the call returns, so the answer to the call is
+// not lost to the page change it starts.
 const back = async () => {
-  await browser.execute((sel: string) => (document.querySelector(sel) as HTMLElement | null)?.click(), BACK);
+  await browser.execute((sel: string) => {
+    setTimeout(() => (document.querySelector(sel) as HTMLElement | null)?.click(), 50);
+  }, BACK);
 };
-const arrive = (at: string) =>
-  browser.waitUntil(async () => (await here()) === at, { timeout: 30_000, timeoutMsg: `Back did not arrive at ${at}` });
+const arrive = async (at: string) => {
+  let seen = "";
+  try {
+    await browser.waitUntil(async () => (seen = await here()) === at, { timeout: 120_000, interval: 1_000 });
+  } catch {
+    const pages = await browser.execute(() => sessionStorage.getItem("yoai-pages-visited")).catch(() => "?");
+    throw new Error(`Back did not arrive at ${at}: the page shown is ${seen}, the pages noted are ${pages}`);
+  }
+};
 
 describe("the Back button", () => {
   before(async function () {
@@ -84,6 +95,17 @@ describe("the Back button", () => {
     await back();
     await arrive("/chat");
     expect(await (await $(BACK)).isExisting()).toBe(false);
+  });
+
+  it("from a page opened a second time goes to the page just left", async function () {
+    this.timeout(600_000);
+    await open("/your-ais/");
+    await open("/settings/");
+    await browser.url("tauri://localhost/chat/");
+    await waitForChat();
+    await open("/settings/");
+    await back();
+    await arrive("/chat");
   });
 
   it("returns to a page at the place it was left", async function () {

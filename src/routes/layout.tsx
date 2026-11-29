@@ -39,9 +39,14 @@ export default component$(() => {
   // page before it.
   const loc = useLocation();
   // eslint-disable-next-line qwik/no-use-visible-task
-  useVisibleTask$(({ track }) => {
-    const href = track(() => loc.url.pathname + loc.url.search + loc.url.hash);
-    notePage(href);
+  useVisibleTask$(({ track, cleanup }) => {
+    track(() => loc.url.href);
+    // Read from the window: the section a page is at is in its address
+    // there, also when the page was opened at one.
+    const note = () => notePage(window.location.pathname + window.location.search + window.location.hash);
+    note();
+    window.addEventListener("hashchange", note);
+    cleanup(() => window.removeEventListener("hashchange", note));
   });
 
   // Routing picks predating the Settings store-mirror live only in

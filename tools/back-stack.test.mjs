@@ -28,17 +28,25 @@ test("moving inside a page adds no page, and Back returns to where a page was le
 
 test("going back leaves the page, so Back twice goes two pages back", () => {
   let pages = walk("/chat/", "/add-ons/", "/add-ons/imports/");
-  pages = visited(pages, backFrom(pages));
+  pages = visited(pages, backFrom(pages), true);
   assert.deepEqual(pages, ["/chat/", "/add-ons/"]);
-  pages = visited(pages, backFrom(pages));
+  pages = visited(pages, backFrom(pages), true);
   assert.deepEqual(pages, ["/chat/"]);
 });
 
-test("two pages never send the person back and forth", () => {
-  // A link on the second page leads to the first again: that is going back.
-  const pages = walk("/chat/", "/add-ons/", "/add-ons/skills/", "/add-ons/");
-  assert.deepEqual(pages, ["/chat/", "/add-ons/"]);
+test("a page reached again by a link or the menu is a new visit: Back is the page just left", () => {
+  // Settings, then the chat, then Settings again from the menu.
+  const pages = walk("/your-ais/", "/settings/", "/chat/", "/settings/");
   assert.equal(backFrom(pages), "/chat/");
+  // And from there Back keeps going, one page at a time, never in a circle.
+  let left = pages;
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    const to = backFrom(left);
+    seen.push(to);
+    left = visited(left, to, true);
+  }
+  assert.deepEqual(seen, ["/chat/", "/settings/", "/your-ais/", "/chat/"]);
 });
 
 test("with nothing before, Back goes to the chat; the start and the welcome are not places to go back to", () => {
