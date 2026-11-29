@@ -104,7 +104,7 @@ export default component$(() => {
           <div class="mt-3 flex flex-col gap-3" data-testid="tool-imports">
             {store.loaded && store.tools.filter((t) => t.found).length === 0 && (
               <p class="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 text-sm text-[var(--text-secondary)]" data-testid="tool-imports-none">
-                No sessions from Claude Code were found on this computer.
+                No sessions from Claude Code, Codex, Cursor or OpenCode were found on this computer.
               </p>
             )}
             {store.tools.filter((t) => t.found).map((t) => {

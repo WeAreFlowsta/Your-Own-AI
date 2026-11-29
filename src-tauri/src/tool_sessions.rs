@@ -19,11 +19,13 @@ use std::path::{Path, PathBuf};
 /// How far one session has been taken.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub(crate) struct SessionRecord {
-    /// The program it is a session of: `claude-code`.
+    /// The program it is a session of: `claude-code`, `codex`, `cursor`,
+    /// `opencode`.
     pub tool: String,
-    /// The session's own id in that program (its file's name).
+    /// The session's own id in that program (its file's name, or its id
+    /// in the program's database).
     pub session: String,
-    /// Where its file is.
+    /// Where its file is; for a program that keeps one database, that file.
     pub path: String,
     /// The folder the session was started in, when its file says.
     #[serde(default)]
@@ -34,8 +36,8 @@ pub(crate) struct SessionRecord {
     /// The conversation it became; empty until its first message is written.
     #[serde(default)]
     pub conversation: String,
-    /// Bytes of the file read and dealt with: every message up to here is
-    /// either written or waiting in `pending`.
+    /// How far the session is read and dealt with: bytes of its file, or
+    /// for a program that keeps a database, how many of its messages.
     #[serde(default)]
     pub read_to: u64,
     /// Messages written to the conversation.
@@ -109,6 +111,9 @@ pub(crate) struct Stretch {
     pub title_generated: Option<String>,
     /// The folder the first line that names one was sent from.
     pub folder: Option<String>,
+    /// When the session began (microseconds), when its store says so apart
+    /// from its messages.
+    pub began: Option<i64>,
     /// Where the next read starts: the end of the last whole line.
     pub read_to: u64,
 }
@@ -129,11 +134,12 @@ impl From<(ImportedMessage, u64)> for Said {
     }
 }
 
-/// Read a Claude Code session file from `from` to its end. Only whole lines
-/// count: the program may be in the middle of writing the last one, and
-/// that line is read on the next look. A file shorter than `from` (it was
-/// replaced) is read from its start.
-pub(crate) fn read_claude_code(path: &Path, from: u64) -> Result<Stretch, String> {
+/// Read a session file of whole lines from `from` to its end. Only whole
+/// lines count: the program may be in the middle of writing the last one,
+/// and that line is read on the next look. A file shorter than `from` (it
+/// was replaced) is read from its start. `what` says what one line is, the
+/// folder it names and when the session began, when the line says.
+pub(crate) fn read_lines(path: &Path, from: u64, what: impl Fn(&str) -> (SessionLine, Option<String>, Option<i64>)) -> Result<Stretch, String> {
     let mut file = std::fs::File::open(path).map_err(|e| format!("Could not open {path:?}: {e}"))?;
     let len = file.metadata().map_err(|e| e.to_string())?.len();
     let from = if from > len { 0 } else { from };
@@ -146,9 +152,12 @@ pub(crate) fn read_claude_code(path: &Path, from: u64) -> Result<Stretch, String
         let line = String::from_utf8_lossy(&bytes[at..at + end]);
         at += end + 1;
         let ends_at = from + at as u64;
-        let (what, folder) = claude_code_line(line.trim_end_matches('\r'));
+        let (what, folder, began) = what(line.trim_end_matches('\r'));
         if out.folder.is_none() {
             out.folder = folder;
+        }
+        if out.began.is_none() {
+            out.began = began;
         }
         match what {
             SessionLine::Message(m) => out.messages.push((m, ends_at).into()),
@@ -159,6 +168,14 @@ pub(crate) fn read_claude_code(path: &Path, from: u64) -> Result<Stretch, String
         out.read_to = ends_at;
     }
     Ok(out)
+}
+
+/// Read a Claude Code session file from `from` to its end.
+pub(crate) fn read_claude_code(path: &Path, from: u64) -> Result<Stretch, String> {
+    read_lines(path, from, |line| {
+        let (what, folder) = claude_code_line(line);
+        (what, folder, None)
+    })
 }
 
 /// The sessions in a Claude Code projects folder: each `.jsonl` one level
@@ -239,22 +256,20 @@ pub(crate) fn folder_name(folder: &str) -> String {
     Path::new(folder).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| folder.to_string())
 }
 
-/// Take what a Claude Code session's file holds past its record into the
-/// AI's conversation: the first run makes the conversation (or goes on
+/// Take what a session holds past its record into the AI's conversation: the first run makes the conversation (or goes on
 /// with one imported by hand before, found by when it began), every run
 /// adds only what is new, in order, and the record moves with each message.
 /// `only_person`: keep what the person said and pass over the replies.
-pub(crate) async fn take_claude_code(app: &tauri::AppHandle, session: &str, path: &Path, ai_id: &str, ai_name: &str, only_person: bool) -> Result<Taken, String> {
+pub(crate) async fn take(app: &tauri::AppHandle, tool: &str, session: &str, path: &Path, ai_id: &str, ai_name: &str, only_person: bool) -> Result<Taken, String> {
     use tauri::Manager;
-    const TOOL: &str = "claude-code";
     let root = crate::profile::root(app)?;
     let hc = app.try_state::<std::sync::Arc<crate::commands_holochain::HolochainState>>().ok_or("the records are not ready")?;
     let manager = hc.get()?;
     let key = manager.data_key()?;
-    let _writing = crate::conversation_import::writing_into(&format!("session:{TOOL}:{session}"), ai_id)?;
+    let _writing = crate::conversation_import::writing_into(&format!("session:{tool}:{session}"), ai_id)?;
 
     let mut records = load(&root);
-    let mut rec = records.find(TOOL, session).cloned().unwrap_or_else(|| SessionRecord { tool: TOOL.into(), session: session.into(), ..Default::default() });
+    let mut rec = records.find(tool, session).cloned().unwrap_or_else(|| SessionRecord { tool: tool.into(), session: session.into(), ..Default::default() });
     rec.path = path.to_string_lossy().to_string();
     if rec.ai.is_empty() {
         rec.ai = ai_id.to_string();
@@ -279,9 +294,12 @@ pub(crate) async fn take_claude_code(app: &tauri::AppHandle, session: &str, path
         save(&root, &records)?;
     }
 
-    let stretch = read_claude_code(path, rec.read_to)?;
+    let stretch = crate::tool_stores::read(tool, path, session, rec.read_to)?;
     if rec.folder.is_none() {
         rec.folder = stretch.folder.clone();
+    }
+    if rec.started_at.is_none() {
+        rec.started_at = stretch.began;
     }
     if let Some(t) = stretch.title_by_person.clone() {
         rec.title = Some(t);
@@ -303,7 +321,7 @@ pub(crate) async fn take_claude_code(app: &tauri::AppHandle, session: &str, path
         };
         let started_at = rec.started_at.or_else(|| stretch.messages.iter().find_map(|m| m.at)).unwrap_or_else(now_micros);
         rec.started_at = Some(started_at);
-        let source = source_of(TOOL);
+        let source = source_of(tool);
         // Imported by hand before? The same session began at the same
         // moment: go on with that conversation, past what it holds.
         let listed = crate::commands_holochain::get_conversations(app.clone(), ai_id.clone(), app.state(), None, Some("session import".into())).await.unwrap_or_default();
@@ -413,17 +431,25 @@ fn now_micros() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0)
 }
 
-/// Development builds only: take one Claude Code session file into an AI's
-/// conversations, for the UI harness. A release answers that it is not
-/// there.
+/// Development builds only: take one session into an AI's conversations,
+/// for the UI harness: a Claude Code session file unless `tool` names
+/// another program (then `session` is its id where the program keeps a
+/// database). A release answers that it is not there.
 #[tauri::command]
-pub async fn tool_session_take_dev(app: tauri::AppHandle, path: String, ai_id: String, ai_name: String, only_person: Option<bool>) -> Result<Taken, String> {
+pub async fn tool_session_take_dev(app: tauri::AppHandle, path: String, ai_id: String, ai_name: String, only_person: Option<bool>, tool: Option<String>, session: Option<String>) -> Result<Taken, String> {
     if !cfg!(debug_assertions) {
         return Err("not found".into());
     }
     let path = PathBuf::from(path);
-    let session = path.file_stem().map(|s| s.to_string_lossy().to_string()).ok_or("a session file has a name")?;
-    take_claude_code(&app, &session, &path, &ai_id, &ai_name, only_person.unwrap_or(false)).await
+    let tool = tool.unwrap_or_else(|| crate::tool_stores::CLAUDE_CODE.to_string());
+    if !crate::tool_stores::TOOLS.contains(&tool.as_str()) {
+        return Err("not a program sessions are brought in from".into());
+    }
+    let session = match session {
+        Some(s) => s,
+        None => path.file_stem().map(|s| s.to_string_lossy().to_string()).ok_or("a session file has a name")?,
+    };
+    take(&app, &tool, &session, &path, &ai_id, &ai_name, only_person.unwrap_or(false)).await
 }
 
 #[cfg(test)]

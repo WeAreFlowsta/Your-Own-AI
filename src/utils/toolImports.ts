@@ -39,6 +39,9 @@ export interface ToolStatus {
 
 const NAMES: Record<string, string> = {
   "claude-code": "Claude Code",
+  codex: "Codex",
+  cursor: "Cursor",
+  opencode: "OpenCode",
 };
 
 export function toolName(tool: string): string {

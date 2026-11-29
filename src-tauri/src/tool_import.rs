@@ -14,13 +14,13 @@
 //! conversations.
 
 use crate::tool_sessions as sessions;
+use crate::tool_stores::{self as stores, Found};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
-pub(crate) const CLAUDE_CODE: &str = "claude-code";
 /// The work's name in the machine's list of held work.
 const JOB: &str = "bringing in conversations from other programs";
 /// How often realtime sync looks.
@@ -29,7 +29,14 @@ const LOOK_EVERY: Duration = Duration::from_secs(60);
 const QUIET_MS: i64 = 120_000;
 
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
-static RUNNING: AtomicBool = AtomicBool::new(false);
+/// The program a pass is at work on now.
+static RUNNING: Mutex<Option<String>> = Mutex::new(None);
+
+fn set_running(tool: Option<&str>) {
+    if let Ok(mut g) = RUNNING.lock() {
+        *g = tool.map(String::from);
+    }
+}
 
 /// What the person chose for one program.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -110,53 +117,46 @@ pub struct ToolStatus {
     pub running: bool,
 }
 
-/// Where Claude Code keeps its sessions.
-fn claude_code_root(app: &AppHandle) -> Option<PathBuf> {
-    let root = app.path().home_dir().ok()?.join(".claude").join("projects");
-    root.is_dir().then_some(root)
-}
-
-/// The program's folder a session's file is in ("" for one at the top).
-fn folder_key(root: &Path, file: &Path) -> String {
-    file.parent().filter(|p| *p != root).and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+/// Where a program keeps its sessions, when it is on this computer.
+fn root_of(app: &AppHandle, tool: &str) -> Option<PathBuf> {
+    let home = app.path().home_dir().ok()?;
+    let config = app.path().config_dir().ok();
+    stores::root(tool, &home, config.as_deref())
 }
 
 /// The sessions a choice covers: every session whose folder is not left out.
-fn covered(root: &Path, choice: &ToolChoice) -> Vec<(String, PathBuf)> {
-    sessions::claude_code_sessions(root).into_iter().filter(|(_, file)| !choice.folders_off.contains(&folder_key(root, file))).collect()
+fn covered(tool: &str, root: &Path, choice: &ToolChoice) -> Vec<Found> {
+    stores::sessions(tool, root).into_iter().filter(|f| !choice.folders_off.contains(&f.key)).collect()
 }
 
 fn status_of(app: &AppHandle, profile_root: &Path, choice: ToolChoice) -> ToolStatus {
-    let Some(root) = claude_code_root(app) else {
-        return ToolStatus { tool: choice.tool.clone(), found: false, sessions: 0, folders: Vec::new(), choice, taken: 0, messages: 0, behind: 0, running: false };
-    };
-    let all = sessions::claude_code_sessions(&root);
+    let tool = choice.tool.clone();
+    let all = root_of(app, &tool).map(|root| stores::sessions(&tool, &root)).unwrap_or_default();
     let records = sessions::load(profile_root);
     let mut folders: Vec<ToolFolder> = Vec::new();
     let (mut taken, mut messages, mut behind) = (0usize, 0u32, 0usize);
-    for (id, file) in &all {
-        let key = folder_key(&root, file);
-        let record = records.find(CLAUDE_CODE, id);
-        let on = !choice.folders_off.contains(&key);
-        match folders.iter_mut().find(|f| f.key == key) {
+    for found in &all {
+        let record = records.find(&tool, &found.id);
+        let on = !choice.folders_off.contains(&found.key);
+        match folders.iter_mut().find(|f| f.key == found.key) {
             Some(f) => f.sessions += 1,
             None => {
-                let folder = record.and_then(|r| r.folder.clone()).or_else(|| sessions::starting_folder(file));
-                let name = folder.as_deref().map(sessions::folder_name).unwrap_or_else(|| if key.is_empty() { "Other sessions".to_string() } else { key.clone() });
-                folders.push(ToolFolder { key, folder, name, sessions: 1, on });
+                let folder = record.and_then(|r| r.folder.clone()).or_else(|| found.folder.clone()).or_else(|| stores::starting_folder(&tool, &found.path));
+                let name = folder.as_deref().map(sessions::folder_name).unwrap_or_else(|| if found.key.is_empty() { "Other sessions".to_string() } else { found.key.clone() });
+                folders.push(ToolFolder { key: found.key.clone(), folder, name, sessions: 1, on });
             }
         }
         if let Some(r) = record.filter(|r| !r.conversation.is_empty()) {
             taken += 1;
             messages += r.written;
         }
-        let size = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
-        if on && size > record.map_or(0, |r| r.read_to) {
+        if on && found.size > record.map_or(0, |r| r.read_to) {
             behind += 1;
         }
     }
     folders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    ToolStatus { tool: choice.tool.clone(), found: !all.is_empty(), sessions: all.len(), folders, choice, taken, messages, behind, running: RUNNING.load(Ordering::SeqCst) }
+    let running = RUNNING.lock().map(|g| g.as_deref() == Some(tool.as_str())).unwrap_or(false);
+    ToolStatus { tool, found: !all.is_empty(), sessions: all.len(), folders, choice, taken, messages, behind, running }
 }
 
 /// Every program Your Own AI can bring sessions in from, with where each
@@ -165,14 +165,19 @@ fn status_of(app: &AppHandle, profile_root: &Path, choice: ToolChoice) -> ToolSt
 pub fn tool_import_status(app: AppHandle) -> Result<Vec<ToolStatus>, String> {
     let profile_root = crate::profile::root(&app)?;
     let choices = load_choices(&profile_root);
-    let choice = choices.tools.into_iter().find(|c| c.tool == CLAUDE_CODE).unwrap_or_else(|| ToolChoice { tool: CLAUDE_CODE.into(), mode: "off".into(), ..Default::default() });
-    Ok(vec![status_of(&app, &profile_root, choice)])
+    Ok(stores::TOOLS
+        .iter()
+        .map(|tool| {
+            let choice = choices.tools.iter().find(|c| c.tool == *tool).cloned().unwrap_or_else(|| ToolChoice { tool: tool.to_string(), mode: "off".into(), ..Default::default() });
+            status_of(&app, &profile_root, choice)
+        })
+        .collect())
 }
 
 /// Keep the person's choice for one program and act on it now.
 #[tauri::command]
 pub fn tool_import_set(app: AppHandle, choice: ToolChoice) -> Result<Vec<ToolStatus>, String> {
-    if choice.tool != CLAUDE_CODE {
+    if !stores::TOOLS.contains(&choice.tool.as_str()) {
         return Err("That program is not one Your Own AI brings sessions in from yet.".into());
     }
     if !matches!(choice.mode.as_str(), "off" | "once" | "realtime") {
@@ -195,23 +200,21 @@ pub fn tool_import_set(app: AppHandle, choice: ToolChoice) -> Result<Vec<ToolSta
 /// it everything there is gets taken (once). Answers whether every covered
 /// session is level.
 async fn pass(app: &AppHandle, choice: &ToolChoice, wait_for_quiet: bool) -> bool {
-    let Some(root) = claude_code_root(app) else { return true };
+    let tool = choice.tool.as_str();
+    let Some(root) = root_of(app, tool) else { return true };
     let Ok(profile_root) = crate::profile::root(app) else { return false };
-    let all = covered(&root, choice);
+    let all = covered(tool, &root, choice);
     let total = all.len();
     let mut level = true;
-    for (done, (id, file)) in all.into_iter().enumerate() {
-        let Ok(meta) = std::fs::metadata(&file) else { continue };
-        let size = meta.len();
-        let modified_ms = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
+    for (done, found) in all.into_iter().enumerate() {
         let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
         let records = sessions::load(&profile_root);
-        let record = records.find(CLAUDE_CODE, &id);
+        let record = records.find(tool, &found.id);
         let read_to = record.map_or(0, |r| r.read_to);
         let unfinished = record.is_some_and(|r| r.in_hand.is_some());
         let quiet = if wait_for_quiet { QUIET_MS } else { 0 };
-        if !unfinished && !sessions::due(size, read_to, modified_ms, now_ms, quiet) {
-            if size > read_to {
+        if !unfinished && !sessions::due(found.size, read_to, found.modified_ms, now_ms, quiet) {
+            if found.size > read_to {
                 level = false;
             }
             continue;
@@ -221,16 +224,16 @@ async fn pass(app: &AppHandle, choice: &ToolChoice, wait_for_quiet: bool) -> boo
         if !crate::machine::may_run(crate::machine::Work::Light, JOB) {
             return false;
         }
-        match sessions::take_claude_code(app, &id, &file, &choice.ai_id, &choice.ai_name, choice.only_person).await {
+        match sessions::take(app, tool, &found.id, &found.path, &choice.ai_id, &choice.ai_name, choice.only_person).await {
             Ok(taken) => {
                 if taken.added > 0 {
-                    log::info!("[tool import] {CLAUDE_CODE}: {} message(s) added to a session's conversation ({} in it now)", taken.added, taken.written);
+                    log::info!("[tool import] {tool}: {} message(s) added to a session's conversation ({} in it now)", taken.added, taken.written);
                 }
-                let _ = app.emit("tool-import-progress", serde_json::json!({ "tool": CLAUDE_CODE, "done": done + 1, "total": total }));
+                let _ = app.emit("tool-import-progress", serde_json::json!({ "tool": tool, "done": done + 1, "total": total }));
             }
             Err(e) => {
                 level = false;
-                log::warn!("[tool import] {CLAUDE_CODE}: a session was not taken: {e}");
+                log::warn!("[tool import] {tool}: a session was not taken: {e}");
                 // The records are not open yet, or closed: nothing else
                 // will be taken on this pass either.
                 if e.contains("not ready") {
@@ -252,11 +255,11 @@ pub fn start(app: &AppHandle) {
         loop {
             if let Ok(profile_root) = crate::profile::root(&app) {
                 let choices = load_choices(&profile_root);
-                for choice in choices.tools.iter().filter(|c| c.tool == CLAUDE_CODE && c.mode != "off") {
-                    RUNNING.store(true, Ordering::SeqCst);
+                for choice in choices.tools.iter().filter(|c| stores::TOOLS.contains(&c.tool.as_str()) && c.mode != "off") {
+                    set_running(Some(&choice.tool));
                     let once = choice.mode == "once";
                     let level = pass(&app, choice, !once).await;
-                    RUNNING.store(false, Ordering::SeqCst);
+                    set_running(None);
                     crate::machine::done(JOB);
                     if once && level {
                         // Everything there was is in: the choice goes back
@@ -267,7 +270,7 @@ pub fn start(app: &AppHandle) {
                         }
                         let _ = save_choices(&profile_root, &now);
                     }
-                    let _ = app.emit("tool-import-progress", serde_json::json!({ "tool": CLAUDE_CODE, "finished": level }));
+                    let _ = app.emit("tool-import-progress", serde_json::json!({ "tool": choice.tool, "finished": level }));
                 }
             }
             let _ = tokio::time::timeout(LOOK_EVERY, WAKE.notified()).await;
@@ -284,7 +287,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("yoai-tool-import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(load_choices(&dir), Choices::default());
-        let choice = ToolChoice { tool: CLAUDE_CODE.into(), mode: "realtime".into(), ai_id: "an-ai".into(), ai_name: "Reeves".into(), only_person: true, folders_off: vec!["-work-client".into()] };
+        let choice = ToolChoice { tool: stores::CLAUDE_CODE.into(), mode: "realtime".into(), ai_id: "an-ai".into(), ai_name: "Reeves".into(), only_person: true, folders_off: vec!["-work-client".into()] };
         save_choices(&dir, &Choices { tools: vec![choice.clone()] }).unwrap();
         assert_eq!(load_choices(&dir).tools, vec![choice]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -299,11 +302,11 @@ mod tests {
         std::fs::write(root.join("-work-bakery/a.jsonl"), "").unwrap();
         std::fs::write(root.join("-work-client/b.jsonl"), "").unwrap();
         std::fs::write(root.join("c.jsonl"), "").unwrap();
-        let ids = |choice: &ToolChoice| covered(&root, choice).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+        let ids = |choice: &ToolChoice| covered(stores::CLAUDE_CODE, &root, choice).into_iter().map(|f| f.id).collect::<Vec<_>>();
         assert_eq!(ids(&ToolChoice::default()), vec!["a", "b", "c"]);
         assert_eq!(ids(&ToolChoice { folders_off: vec!["-work-client".into()], ..Default::default() }), vec!["a", "c"]);
-        assert_eq!(folder_key(&root, &root.join("c.jsonl")), "");
-        assert_eq!(folder_key(&root, &root.join("-work-bakery/a.jsonl")), "-work-bakery");
+        let keys: Vec<String> = covered(stores::CLAUDE_CODE, &root, &ToolChoice::default()).into_iter().map(|f| f.key).collect();
+        assert_eq!(keys, vec!["-work-bakery", "-work-client", ""]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
