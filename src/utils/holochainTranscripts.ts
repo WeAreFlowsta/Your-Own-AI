@@ -48,6 +48,8 @@ export async function startConversation(
   model: string,
   title?: string,
   source?: string,
+  /** The project the conversation is held in, by its identity. */
+  project?: string,
 ): Promise<string | null> {
   return withTransientRetry("start conversation", () =>
     invoke<string>("start_conversation", {
@@ -56,6 +58,7 @@ export async function startConversation(
       model,
       title: title ?? null,
       source: source ?? null,
+      project: project || null,
     }),
   );
 }

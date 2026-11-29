@@ -373,6 +373,7 @@ mod tests {
             last_active_at: None,
             title: None,
             source: None,
+            project: None,
             agent_key: "agent".into(),
         }
     }

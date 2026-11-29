@@ -463,7 +463,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       // that lands late beats a conversation that never exists. This runs
       // off the turn's critical path (fire-and-forget from the bubble).
       await waitForHolochainReady(90_000);
-      const hash = await startConversation(agentKey, ai.label, model, title);
+      const hash = await startConversation(agentKey, ai.label, model, title, undefined, projectId.value || undefined);
       if (!hash) {
         console.error("[Agent] User turn NOT recorded - starting the conversation failed (see warning above)");
         return;

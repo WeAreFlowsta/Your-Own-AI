@@ -541,6 +541,8 @@ struct ClaudeCodeLine {
     /// Synthetic assistant lines carrying an API error, not a reply.
     #[serde(rename = "isApiErrorMessage", default)]
     is_api_error_message: bool,
+    /// The folder the line was sent from.
+    cwd: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -584,6 +586,62 @@ fn claude_code_text(content: &serde_json::Value) -> String {
     }
 }
 
+/// What one line of a Claude Code session file is, to an import.
+pub(crate) enum SessionLine {
+    /// Something the person or the assistant said, in words.
+    Message(ImportedMessage),
+    /// A title: the person's own (`by_person`) or the generated one.
+    Title { by_person: bool, text: String },
+    /// Anything else: tool traffic, harness notes, side conversations.
+    Other,
+}
+
+/// Read one line of a Claude Code session file: what it is, and the folder
+/// it was sent from when the line says.
+pub(crate) fn claude_code_line(line: &str) -> (SessionLine, Option<String>) {
+    let Ok(entry) = serde_json::from_str::<ClaudeCodeLine>(line) else { return (SessionLine::Other, None) };
+    let folder = entry.cwd.clone().filter(|c| !c.trim().is_empty());
+    if entry.is_sidechain || entry.is_meta || entry.is_api_error_message {
+        return (SessionLine::Other, folder);
+    }
+    if let Some(t) = entry.custom_title {
+        let t = t.trim();
+        return (if t.is_empty() { SessionLine::Other } else { SessionLine::Title { by_person: true, text: t.to_string() } }, folder);
+    }
+    if let Some(t) = entry.ai_title {
+        let t = t.trim();
+        return (if t.is_empty() { SessionLine::Other } else { SessionLine::Title { by_person: false, text: t.to_string() } }, folder);
+    }
+    let kind = entry.kind.as_deref().unwrap_or("");
+    if kind != "user" && kind != "assistant" {
+        return (SessionLine::Other, folder);
+    }
+    let Some(content) = entry.message.and_then(|m| m.content) else { return (SessionLine::Other, folder) };
+    let text = claude_code_text(&content);
+    let text = text.trim();
+    if text.is_empty() || is_harness_text(text) {
+        return (SessionLine::Other, folder);
+    }
+    let message = ImportedMessage {
+        role: if kind == "user" { "user" } else { "assistant" }.to_string(),
+        text: text.to_string(),
+        ts_us: entry.timestamp.as_deref().and_then(iso_to_micros),
+    };
+    (SessionLine::Message(message), folder)
+}
+
+/// The title a session is shown by: the person's own wins; then the
+/// generated one; then the first words the person said.
+pub(crate) fn session_title(by_person: Option<String>, generated: Option<String>, messages: &[ImportedMessage]) -> String {
+    by_person.or(generated).unwrap_or_else(|| {
+        messages
+            .iter()
+            .find(|m| m.role == "user")
+            .map(|m| m.text.chars().take(60).collect::<String>())
+            .unwrap_or_else(|| "Coding session".to_string())
+    })
+}
+
 /// Parse a Claude Code session (.jsonl lines) into one conversation. The
 /// reader form keeps a 100MB session from ever living in memory whole and
 /// lets tests feed lines directly.
@@ -593,58 +651,19 @@ fn parse_claude_code_lines(
 ) -> ImportedConversation {
     let mut ai_title: Option<String> = None;
     let mut custom_title: Option<String> = None;
-    let mut created: Option<i64> = None;
     let mut messages: Vec<ImportedMessage> = Vec::new();
-
     for line in reader.lines() {
         let Ok(line) = line else { continue };
-        let Ok(entry) = serde_json::from_str::<ClaudeCodeLine>(&line) else { continue };
-        if entry.is_sidechain || entry.is_meta || entry.is_api_error_message {
-            continue;
+        match claude_code_line(&line).0 {
+            SessionLine::Message(m) => messages.push(m),
+            SessionLine::Title { by_person: true, text } => custom_title = Some(text),
+            SessionLine::Title { by_person: false, text } => ai_title = Some(text),
+            SessionLine::Other => {}
         }
-        if let Some(t) = entry.custom_title {
-            if !t.trim().is_empty() {
-                custom_title = Some(t.trim().to_string());
-            }
-            continue;
-        }
-        if let Some(t) = entry.ai_title {
-            if !t.trim().is_empty() {
-                ai_title = Some(t.trim().to_string());
-            }
-            continue;
-        }
-        let kind = entry.kind.as_deref().unwrap_or("");
-        if kind != "user" && kind != "assistant" {
-            continue;
-        }
-        let Some(msg) = entry.message else { continue };
-        let Some(content) = msg.content else { continue };
-        let text = claude_code_text(&content);
-        let text = text.trim();
-        if text.is_empty() || is_harness_text(text) {
-            continue;
-        }
-        let ts = entry.timestamp.as_deref().and_then(iso_to_micros);
-        if created.is_none() {
-            created = ts;
-        }
-        messages.push(ImportedMessage {
-            role: if kind == "user" { "user" } else { "assistant" }.to_string(),
-            text: text.to_string(),
-            ts_us: ts,
-        });
     }
-
-    // The user's own title wins; then the generated one; then first words.
-    let title = custom_title.or(ai_title).unwrap_or_else(|| {
-        messages
-            .iter()
-            .find(|m| m.role == "user")
-            .map(|m| m.text.chars().take(60).collect::<String>())
-            .unwrap_or_else(|| "Coding session".to_string())
-    });
-
+    // The first message with a time says when the session began.
+    let created = messages.iter().find_map(|m| m.ts_us);
+    let title = session_title(custom_title, ai_title, &messages);
     ImportedConversation {
         source_id,
         title,
@@ -1824,7 +1843,7 @@ struct EncryptedEntryRaw {
 /// A rejected write would lose the message mid-adoption.
 const ADOPT_CONTENT_BUDGET: usize = 900_000;
 
-fn bounded_content(text: &str) -> String {
+pub(crate) fn bounded_content(text: &str) -> String {
     if text.len() <= ADOPT_CONTENT_BUDGET {
         return text.to_string();
     }
@@ -1920,7 +1939,7 @@ fn adoptions_in_flight(
 
 /// Removes its key on every exit path, including errors, and then wakes
 /// memory's reader: what was imported is read now, not at its next look.
-struct AdoptionGuard(String);
+pub(crate) struct AdoptionGuard(String);
 impl Drop for AdoptionGuard {
     fn drop(&mut self) {
         if let Ok(mut map) = adoptions_in_flight().lock() {
@@ -1928,6 +1947,19 @@ impl Drop for AdoptionGuard {
         }
         crate::memory_reading::note_recorded();
     }
+}
+
+/// Say that imported conversations are being written into this AI now, until
+/// the answer is dropped: memory's reader leaves them alone meanwhile and is
+/// woken after. Refused while the same work is already running.
+pub(crate) fn writing_into(work: &str, ai_id: &str) -> Result<AdoptionGuard, String> {
+    let key = format!("{work}:{ai_id}");
+    let mut map = adoptions_in_flight().lock().map_err(|_| "Import tracking unavailable".to_string())?;
+    if map.contains_key(&key) {
+        return Err("already running".to_string());
+    }
+    map.insert(key.clone(), AdoptProgressStatus { archive_id: work.to_string(), ai_id: ai_id.to_string(), done: 0, total: 0 });
+    Ok(AdoptionGuard(key))
 }
 
 /// Is an import being written into this AI's conversations right now? A
@@ -2041,6 +2073,7 @@ pub async fn import_archive_adopt(
                 last_active_at: Some(started_at),
                 title: Some(conv.title.clone()),
                 source: Some(format!("import:{}", archive.source)),
+                project: None,
                 agent_key: ai_id.clone(),
             },
         );

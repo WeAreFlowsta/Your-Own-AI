@@ -14,7 +14,6 @@ import LiquidMetalButton from "../../components/LiquidMetalButton";
 import AiKnowledge from "../../components/AiKnowledge";
 import AiKnowledgeDocuments from "../../components/AiKnowledgeDocuments";
 import { useAiData } from "../../contexts/AiDataContext";
-import ImportHistoryCard from "../../components/ImportHistoryCard";
 import MemoryOwners from "../../components/MemoryOwners";
 import { RecentlyBoard } from "../../components/memory/RecentlyBoard";
 import { MemoryMapBoard } from "../../components/memory/MemoryMapBoard";
@@ -178,10 +177,7 @@ export default component$(() => {
                   </div>
                 </section>
               ) : (
-                <>
-                  <SetAsideList />
-                  <ImportHistoryCard />
-                </>
+                <SetAsideList />
               )}
             </>
           )}

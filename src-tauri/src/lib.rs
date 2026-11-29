@@ -19,6 +19,8 @@ mod model_hash;
 mod read_speed;           // how fast each local model reads here, and what memory may give for it
 mod model_stats;         // per-machine measured tok/s + load time, shared by router + UI           // sha256 per model artifact (provenance for records)
 mod conversation_import;  // bring-your-history: parse + archive exported chats
+mod tool_sessions;  // another program's sessions, taken into an AI's conversations and kept level
+mod tool_import;    // which programs' sessions are brought in: once, or by realtime sync
 mod memory_fixture;       // dev builds: a file of made-up conversations written as ordinary records
 mod memory_prompt;        // everything memory adds to a request, built in one place
 mod secret_mask;          // passwords and keys are hidden before text leaves its conversation
@@ -991,6 +993,9 @@ pub fn run() {
             conversation_import::import_archives_list,
             conversation_import::import_archive_get,
             conversation_import::import_archive_adopt,
+            tool_sessions::tool_session_take_dev,
+            tool_import::tool_import_status,
+            tool_import::tool_import_set,
             conversation_import::import_adopt_status,
             commands_holochain::delete_conversation,
             conversation_import::import_archive_delete,
@@ -1214,6 +1219,7 @@ pub fn run() {
                 // started any more: a merge it made came back after an undo.
                 // Memory's own tidying takes its place.
                 memory_reading::start(&link_app_handle);
+                tool_import::start(&link_app_handle);
                 memory_tidying::start(&link_app_handle);
                 memory_keeping::start(&link_app_handle);
                 memory_check::start(&link_app_handle);

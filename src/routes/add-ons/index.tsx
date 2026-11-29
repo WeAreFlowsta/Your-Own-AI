@@ -7,7 +7,7 @@ import { loadedModelNow } from "../../utils/loadedModel";
 
 import { component$, useSignal, useVisibleTask$, $ } from "@builder.io/qwik";
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
-import { LuPuzzle, LuSparkles, LuWrench, LuBoxes, LuChevronRight } from "@qwikest/icons/lucide";
+import { LuPuzzle, LuSparkles, LuWrench, LuBoxes, LuChevronRight, LuDownload } from "@qwikest/icons/lucide";
 import AppHeader from "../../components/AppHeader";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
 import { listSkills } from "../../utils/skills";
@@ -18,12 +18,19 @@ export default component$(() => {
   const currentModel = useSignal<string | null>(null);
   const showModelWidget = useSignal(false);
   const skillCount = useSignal<number | null>(null);
+  /** Whether a tool's conversations are being kept in sync, for the card. */
+  const syncOn = useSignal(false);
 
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(async () => {
     loadedModelNow().then((m) => { currentModel.value = m; });
     showModelWidget.value = localStorage.getItem("showModelWidget") === "true";
     skillCount.value = (await listSkills()).length;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const tools = await invoke<{ choice: { mode: string } }[]>("tool_import_status");
+      syncOn.value = tools.some((t) => t.choice.mode === "realtime");
+    } catch { /* the card says nothing */ }
   });
 
   const handleNewQuestion = $(() => {
@@ -57,6 +64,14 @@ export default component$(() => {
       blurb: "What this computer can get: engines for your hardware, memory, vision and OCR models, and the programs tools need. Manage them in Settings.",
       meta: "For this computer",
       href: "/add-ons/components",
+    },
+    {
+      id: "imports",
+      icon: LuDownload,
+      title: "Imports",
+      blurb: "Your conversations from other AI tools. Bring them in once, or keep them in sync as you work there.",
+      meta: syncOn.value ? "Realtime sync is on" : "",
+      href: "/add-ons/imports",
     },
     {
       id: "characters",
