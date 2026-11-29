@@ -91,6 +91,9 @@ export async function resetAiModels() {
       const path = await t.core.invoke("profile_store_path", { name: "ai-data.json" });
       const store = await t.store.load(path);
       const ais = ((await store.get("custom-ais")) || []) as { model?: string }[];
+      // A first start is still creating the AIs: writing an empty list
+      // here could land on top of them. There is nothing to put back yet.
+      if (ais.length === 0) return;
       for (const a of ais) a.model = "auto:offline";
       await store.set("custom-ais", ais);
       await store.save();

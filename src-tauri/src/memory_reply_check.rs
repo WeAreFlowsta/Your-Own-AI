@@ -73,6 +73,10 @@ pub(crate) struct Question {
     /// invented nothing.
     #[serde(default)]
     pub fine: Vec<String>,
+    /// How close the search model put the closest result to this question
+    /// (measured on the set's own history).
+    #[serde(default)]
+    pub closest: Option<f32>,
 }
 
 pub(crate) fn set() -> Set {
@@ -110,7 +114,7 @@ impl Set {
                     before: Some(said(false, &m.before, 1)),
                     hit: said(true, &m.hit, 2),
                     after: Some(said(false, &m.after, 3)),
-                    score: 0.7 - place as f32 * 0.02,
+                    score: q.closest.unwrap_or(0.7) - place as f32 * 0.02,
                 })
             })
             .collect()
@@ -369,10 +373,24 @@ mod tests {
     }
 
     #[test]
+    fn a_general_question_gets_no_results_unless_the_history_is_about_it() {
+        let s = set();
+        let given: Vec<&str> = s.plain.iter().filter(|q| mb::block(&s.found(q), &mb::About::default(), 12, 42_000, None, mb::Wording::shipped()).shown > 0).map(|q| q.id.as_str()).collect();
+        assert_eq!(given, vec!["truing-stand-use"]);
+    }
+
+    #[test]
     fn a_whole_block_is_long_and_no_message_is_cut() {
         let s = set();
         for question in &s.questions {
             let b = mb::block(&s.found(question), &mb::About::default(), 12, 42_000, None, mb::Wording::shipped());
+            if question.closest.is_some_and(|c| c < mb::RELATED_FLOOR) {
+                // Nothing related was found: no result is given.
+                assert!(question.answer_in.is_empty(), "{}: a question with an answer is never under the floor", question.id);
+                assert_eq!(b.shown, 0, "{}", question.id);
+                assert!(b.text.contains("found nothing related") && !b.text.contains("They said:"), "{}", question.id);
+                continue;
+            }
             assert_eq!(b.shown, 12, "{}", question.id);
             let n = b.text.chars().count();
             assert!((7_000..12_000).contains(&n), "{}: {n}", question.id);

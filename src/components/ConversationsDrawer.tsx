@@ -1,10 +1,14 @@
-import { component$, useSignal, useVisibleTask$, $, type QRL } from "@builder.io/qwik";
+import { component$, useSignal, useTask$, useVisibleTask$, $, type QRL } from "@builder.io/qwik";
 import { LuEyeOff, LuFileCheck, LuFolderOpen, LuPencil, LuX } from "@qwikest/icons/lucide";
 import { useNavigate } from "@builder.io/qwik-city";
 import { CONV_USE_EVENT, conversationsNotUsed, setPrivate } from "../utils/memoryUse";
 import { lastActiveAt, type ConversationListItem } from "../utils/conversationResume";
 import { useTurns } from "../contexts/TurnsContext";
 import { isLive } from "../utils/turns";
+import { snippetParts, type SearchHit } from "../utils/transcriptSearch";
+
+/** How many matches from the words inside the drawer lists; the page lists them all. */
+const INSIDE_SHOWN = 5;
 
 interface ConversationsDrawerProps {
   open: boolean;
@@ -73,6 +77,35 @@ export const ConversationsDrawer = component$<ConversationsDrawerProps>(
     const drawn = useSignal(ROWS_FIRST);
     // The conversations kept out of memory, by their start.
     const keptOut = useSignal<number[]>([]);
+    // What was typed in the find box: titles narrow at once, and the
+    // words inside are searched a moment after the typing stops.
+    const find = useSignal("");
+    const insideHits = useSignal<SearchHit[]>([]);
+    useTask$(({ track, cleanup }) => {
+      const q = track(() => find.value).trim();
+      if (q.length < 3) {
+        insideHits.value = [];
+        return;
+      }
+      const t = setTimeout(async () => {
+        try {
+          const { transcriptSearchAll } = await import("../utils/transcriptSearch");
+          insideHits.value = (await transcriptSearchAll([], q, INSIDE_SHOWN)).hits;
+        } catch {
+          insideHits.value = [];
+        }
+      }, 300);
+      cleanup(() => clearTimeout(t));
+    });
+    const allConversations = $(async () => {
+      try {
+        sessionStorage.setItem("conversations-query", find.value);
+      } catch {
+        /* the page opens with nothing typed */
+      }
+      await onClose$();
+      await nav("/conversations/");
+    });
     // eslint-disable-next-line qwik/no-use-visible-task
     useVisibleTask$(({ track, cleanup }) => {
       track(() => open);
@@ -101,7 +134,10 @@ export const ConversationsDrawer = component$<ConversationsDrawerProps>(
     }
     const activeFilter = ais.some((a) => a.id === filterAiId.value) ? filterAiId.value : null;
     const activeAi = ais.find((a) => a.id === activeFilter) ?? null;
-    const shown = activeFilter ? items.filter((i) => i.aiId === activeFilter) : items;
+    const needle = find.value.trim().toLowerCase();
+    const shown = items.filter((i) => (!activeFilter || i.aiId === activeFilter) && (!needle || i.title.toLowerCase().includes(needle)));
+    // Matches inside conversations whose titles are not already listed.
+    const inside = needle.length >= 3 ? insideHits.value.filter((h) => !shown.some((i) => i.conversation.hash === h.hash)) : [];
     // ~8 avatars fit the drawer width; beyond that the strip scrolls and the
     // right edge fades until the user reaches the end.
     const mayOverflow = ais.length > 7;
@@ -120,6 +156,22 @@ export const ConversationsDrawer = component$<ConversationsDrawerProps>(
             >
               <LuX class="h-4 w-4" />
             </button>
+          </div>
+          <div class="px-4 py-2 border-b border-[var(--border-subtle)]">
+            <input
+              type="text"
+              data-testid="conversations-drawer-find"
+              value={find.value}
+              placeholder="Find a conversation"
+              onInput$={(_, el) => {
+                find.value = el.value;
+                drawn.value = ROWS_FIRST;
+              }}
+              onKeyDown$={(e) => {
+                if (e.key === "Enter") void allConversations();
+              }}
+              class="w-full bg-[var(--bg-input)] border border-[var(--border-input)] rounded-lg px-3 py-1.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            />
           </div>
           {ais.length > 1 && (
             <div class="relative border-b border-[var(--border-subtle)]">
@@ -340,7 +392,50 @@ export const ConversationsDrawer = component$<ConversationsDrawerProps>(
                 </span>
               </div>
             ))}
+            {inside.map((h) => {
+              const item = items.find((i) => i.conversation.hash === h.hash);
+              return (
+                <button
+                  key={`${h.hash}:${h.seq}`}
+                  type="button"
+                  data-testid="conversation-inside"
+                  onClick$={async () => {
+                    if (item) return onResume$(item);
+                    // Not a conversation to pick back up (another program's, through the API): its record.
+                    sessionStorage.setItem("memory-ai-id", h.ai_id);
+                    sessionStorage.setItem("memory-agent-key", "");
+                    sessionStorage.setItem("record-conversation", h.hash);
+                    sessionStorage.setItem("record-seq", String(h.seq));
+                    await onClose$();
+                    await nav("/memory/");
+                  }}
+                  class="block w-full px-4 py-2 text-left bg-transparent border-none cursor-pointer hover:bg-[var(--bg-dropdown-hover)]"
+                >
+                  <span class="block truncate text-sm text-[var(--text-primary)]">{item?.title ?? h.title ?? "Conversation"}</span>
+                  <span class="block text-xs text-[var(--text-muted)] line-clamp-2">
+                    {snippetParts(h.snippet).map(([text, marked], i) =>
+                      marked ? (
+                        <mark key={i} class="rounded bg-[var(--text-link)]/20 text-[var(--text-primary)] px-0.5">{text}</mark>
+                      ) : (
+                        <span key={i}>{text}</span>
+                      ),
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+            {needle && shown.length === 0 && inside.length === 0 && !loading && (
+              <p class="px-4 py-3 text-sm text-[var(--text-muted)]">No conversation matches.</p>
+            )}
           </div>
+          <button
+            type="button"
+            data-testid="conversations-all"
+            onClick$={allConversations}
+            class="px-4 py-3 text-left text-sm text-[var(--text-link)] hover:underline bg-transparent border-0 border-t border-solid border-[var(--border-subtle)] cursor-pointer"
+          >
+            All conversations
+          </button>
         </aside>
       </div>
     );

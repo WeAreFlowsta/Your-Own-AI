@@ -86,8 +86,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   stays No. A rule can be for one AI or for all of them, and a project's
   rules can be saved as AGENTS.md.
 - **You choose who can use what.** An item or a subject can be for all
-  your AIs, for one AI or for one project, and a conversation for all
-  your AIs or for one. A conversation can be kept out of memory, with the
+  your AIs or for one AI, what is kept in a project is for that project,
+  and a conversation can be for all your AIs or for one. A conversation can be kept out of memory, with the
   button on it or by saying so; it is listed under Not used, with Use
   again.
 - **Deleting says what goes.** Deleting a conversation or an AI says how
@@ -101,6 +101,31 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   update.
 - Memory is in your Vault backup and comes back when you restore, and it
   is the same memory on every computer of yours.
+
+### Answers from memory
+- **A general question is answered as a general question.** When nothing
+  in your conversations is related to what you asked, memory's results
+  are no longer put beside the question, so a model no longer replies
+  that it "found nothing" to a question like the capital of France. Asked
+  about your past with nothing related found, it says it searched and
+  found nothing.
+- **A question about your past goes to a model that is good at it.** Each
+  model is measured on answering from memory. When memory has something
+  for your question and the model in hand is measured poor at this, a
+  clearly better installed model answers that turn, and the reply's note
+  says so. A model nobody has measured is left as it is.
+- **Project work skips a model measured unable to do it,** when another
+  model that can is installed.
+
+### Conversations
+- **Every conversation is in one place.** Conversations is a page of its
+  own: all your AIs' conversations together, found by title or by the
+  words inside, narrowed by AI or by where they came from, selected and
+  deleted. The line that matched shows under each title. Open it from
+  the conversations drawer, which now has a find box of its own.
+- **The record is one conversation.** Opening a conversation's record
+  shows that conversation alone: every message as it was saved, and where
+  each reply came from. All conversations is one press away.
 
 ### Imports
 - **Imports has its own place in Add-ons.** The import card has moved

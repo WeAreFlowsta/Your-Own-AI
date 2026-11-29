@@ -1056,8 +1056,9 @@ export default component$(() => {
                   Memory
                 </h2>
                 <p class="text-sm text-[var(--text-secondary)] mb-4">
-                  What you keep with "Remember" is for all your AIs unless you
-                  choose otherwise on the line that appears when you keep it.
+                  What you keep with "Remember" is for all your AIs. With more
+                  memory controls on, you can change who an item is for in
+                  Memory.
                 </p>
 
                 <div class="space-y-5">

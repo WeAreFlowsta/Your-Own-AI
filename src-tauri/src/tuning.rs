@@ -1012,7 +1012,7 @@ mod tests {
         let sink = |l: String| eprintln!("[agent-probe] {l}");
         sink(format!("{} model(s): {}", models.len(), models.join(", ")));
         assert!(!models.is_empty(), "no model in {} drives projects; name some with YOAI_AGENT_PROBE_MODELS=a.gguf,b.gguf", dir.display());
-        let lines = crate::matrix::leg_agent_probe(&bin, &dir, &models, &sink).await;
+        let lines = crate::matrix::leg_agent_probe(None, &bin, &dir, &models, &sink).await;
         assert_eq!(lines.len(), models.len(), "a model did not finish the probe");
     }
 

@@ -776,6 +776,7 @@ async fn route_preview(
         model: over("prev_model"),
         vec: None,
         web_off: false,
+        memory: false,
     };
     match crate::router::route_dry(
         &app,
@@ -3677,7 +3678,7 @@ async fn mcp_post(
                 // marked as kept by this AI, not confirmed, with an undo.
                 if !matches!(kind, "command" | "location") && !agent_key.is_empty() {
                     let for_project = if scope == "project" { project_id.clone() } else { None };
-                    return match crate::memory_keeping::keep_by_tool(&app, &agent_key, text, for_project.as_deref()).await {
+                    return match crate::memory_keeping::keep_by_tool(&app, &agent_key, text, for_project.as_deref(), scope == "ai").await {
                         Ok(line) => {
                             log::info!("[mcp] {} kept an item ({})", agent_label, scope);
                             mcp_tool_text(&id, line, false)
@@ -3737,7 +3738,7 @@ async fn mcp_post(
                         let _one_at_a_time = PROJECT_MEMORY_WRITE_LOCK.lock().await;
                         let started = std::time::Instant::now();
                         let project = crate::project_identity::project_identity(std::path::Path::new(&folder2));
-                        match crate::memory_keeping::keep_by_tool(&app2, &key, &note, Some(&project)).await {
+                        match crate::memory_keeping::keep_by_tool(&app2, &key, &note, Some(&project), false).await {
                             Ok(line) => log::info!(
                                 "[mcp] {} kept a note for {} ({} ms, background): {line}",
                                 label, folder2, started.elapsed().as_millis()

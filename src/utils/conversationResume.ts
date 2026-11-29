@@ -51,6 +51,8 @@ export function sanitizeTitle(raw?: string | null): string {
 /** All conversations across every provisioned AI, most recently active first. */
 export async function listAllConversations(
   ais: SelectedAiModel[],
+  /** With the ones other programs held through the API: records, not places. */
+  everyRecord = false,
 ): Promise<ConversationListItem[]> {
   const out: ConversationListItem[] = [];
   await Promise.all(
@@ -76,7 +78,7 @@ export async function listAllConversations(
           // places - they live on the Memory page, not here. Imported
           // history is the exception: an adopted conversation IS a place -
           // the user can pick up where they left off with their old app.
-          if (conversation.source && !conversation.source.startsWith("import:") && !conversation.source.startsWith("copy:")) continue;
+          if (!everyRecord && conversation.source && !conversation.source.startsWith("import:") && !conversation.source.startsWith("copy:")) continue;
           out.push({
             conversation,
             title:
@@ -98,6 +100,7 @@ export async function listAllConversations(
  *  served while live reads are slow or the conductor is starting. */
 export async function listAllConversationsCached(
   ais: SelectedAiModel[],
+  everyRecord = false,
 ): Promise<ConversationListItem[]> {
   const out: ConversationListItem[] = [];
   await Promise.all(
@@ -106,7 +109,7 @@ export async function listAllConversationsCached(
       .map(async (ai) => {
         const conversations = await getConversationsCached(ai.aiConfig.agentPubKey!);
         for (const conversation of conversations) {
-          if (conversation.source && !conversation.source.startsWith("import:") && !conversation.source.startsWith("copy:")) continue;
+          if (!everyRecord && conversation.source && !conversation.source.startsWith("import:") && !conversation.source.startsWith("copy:")) continue;
           out.push({
             conversation,
             title:

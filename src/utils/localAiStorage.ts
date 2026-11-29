@@ -79,12 +79,26 @@ async function getStore(): Promise<Store> {
   return storeInstance;
 }
 
+/** One change to the stored list of AIs at a time. Every change reads the
+ *  list, alters it and writes it whole. Two of them under way at once (an
+ *  AI given its key while the welcome renames it) each wrote the list it
+ *  had read, and the second put back what the first had changed: one
+ *  starter AI kept its old name on a slow first launch. In line, each reads
+ *  what the one before it wrote. */
+let aisInLine: Promise<unknown> = Promise.resolve();
+export function oneAtATime<T>(change: () => Promise<T>): Promise<T> {
+  const run = aisInLine.then(change, change);
+  aisInLine = run.catch(() => undefined);
+  return run;
+}
+
 /**
  * Seed default AIs (Veebo, Teresa, Reeves) into the store on first launch.
  * Migrates any existing preferences from localStorage.
  * Idempotent — skips if already seeded or if the AIs already exist.
  */
 export async function seedDefaultAisIfNeeded(): Promise<void> {
+  return oneAtATime(async () => {
   try {
     const store = await getStore();
 
@@ -229,12 +243,14 @@ export async function seedDefaultAisIfNeeded(): Promise<void> {
   } catch (error) {
     console.error('[LocalAiStorage] Error seeding default AIs:', error);
   }
+  });
 }
 
 /**
  * Re-seed any missing default AIs (e.g. after user deleted them and wants them back)
  */
 export async function reseedMissingDefaults(): Promise<UserDefinedAI[]> {
+  return oneAtATime(async () => {
   const store = await getStore();
   const existingAis = await store.get<UserDefinedAI[]>(CUSTOM_AIS_KEY) || [];
 
@@ -278,6 +294,7 @@ export async function reseedMissingDefaults(): Promise<UserDefinedAI[]> {
   }
 
   return restored;
+  });
 }
 
 /**
@@ -291,6 +308,7 @@ export async function reseedMissingDefaults(): Promise<UserDefinedAI[]> {
  * Only writes when something actually changed (a persona update or new template).
  */
 export async function republishStoredPersonas(): Promise<void> {
+  return oneAtATime(async () => {
   try {
     const store = await getStore();
     const ais = (await store.get<UserDefinedAI[]>(CUSTOM_AIS_KEY)) || [];
@@ -318,6 +336,7 @@ export async function republishStoredPersonas(): Promise<void> {
   } catch (e) {
     console.error('[LocalAiStorage] republishStoredPersonas failed:', e);
   }
+  });
 }
 
 /** The AIs the person sees: every stored AI but a twin folded into another
@@ -391,6 +410,7 @@ function noteAiConfigsChanged(): void {
 }
 
 export async function saveLocalCustomAi(ai: Omit<UserDefinedAI, 'id' | 'status'>): Promise<UserDefinedAI> {
+  return oneAtATime(async () => {
   try {
     const store = await getStore();
     const existingAis = await getStoredCustomAis();
@@ -414,6 +434,7 @@ export async function saveLocalCustomAi(ai: Omit<UserDefinedAI, 'id' | 'status'>
     console.error('[LocalAiStorage] Error saving custom AI:', error);
     throw new Error('Failed to save custom AI locally');
   }
+  });
 }
 
 /**
@@ -423,6 +444,7 @@ export async function updateLocalCustomAi(
   id: string, 
   updates: Partial<UserDefinedAI>
 ): Promise<UserDefinedAI | null> {
+  return oneAtATime(async () => {
   try {
     const store = await getStore();
     const existingAis = await getStoredCustomAis();
@@ -454,12 +476,14 @@ export async function updateLocalCustomAi(
     console.error('[LocalAiStorage] Error updating custom AI:', error);
     throw new Error('Failed to update custom AI locally');
   }
+  });
 }
 
 /**
  * Delete a custom AI locally
  */
 export async function deleteLocalCustomAi(id: string): Promise<boolean> {
+  return oneAtATime(async () => {
   try {
     const store = await getStore();
     const existingAis = await getStoredCustomAis();
@@ -481,6 +505,7 @@ export async function deleteLocalCustomAi(id: string): Promise<boolean> {
     console.error('[LocalAiStorage] Error deleting custom AI:', error);
     throw new Error('Failed to delete custom AI locally');
   }
+  });
 }
 
 /**
@@ -579,6 +604,7 @@ export async function syncLocalAisToCloud(
  * Merge cloud AIs into local storage (called after login)
  */
 export async function mergeCloudAisToLocal(cloudAis: UserDefinedAI[]): Promise<void> {
+  return oneAtATime(async () => {
   try {
     const store = await getStore();
     const localAis = await getStoredCustomAis();
@@ -598,12 +624,14 @@ export async function mergeCloudAisToLocal(cloudAis: UserDefinedAI[]): Promise<v
     console.error('[LocalAiStorage] Error merging cloud AIs:', error);
     throw new Error('Failed to merge cloud AIs to local storage');
   }
+  });
 }
 
 /**
  * Clear all locally stored AIs (use when logging out or resetting)
  */
 export async function clearLocalAis(): Promise<void> {
+  return oneAtATime(async () => {
   try {
     const store = await getStore();
     await store.set(CUSTOM_AIS_KEY, []);
@@ -615,6 +643,7 @@ export async function clearLocalAis(): Promise<void> {
     console.error('[LocalAiStorage] Error clearing local AIs:', error);
     throw new Error('Failed to clear local AIs');
   }
+  });
 }
 
 /**

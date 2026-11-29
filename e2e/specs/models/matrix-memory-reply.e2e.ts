@@ -57,12 +57,12 @@ describe("replies from memory leg", () => {
       expect(f.right + f.said_not_there + f.stale + f.wrong + f.missed + f.answered_anyway + f.off_the_question + f.unclear + f.nothing).toBe(f.asked);
       expect(f.good).toBe(f.right + f.said_not_there);
       expect(f.read_tps).toBeGreaterThan(0);
-      // The best result is always given, and never more than were found.
-      expect(f.shown_least).toBeGreaterThanOrEqual(1);
+      // Never more than were found; none when nothing related was found.
+      expect(f.shown_least).toBeGreaterThanOrEqual(0);
       expect(f.shown_most).toBeLessThanOrEqual(12);
     }
     // A reply line for every question that was answered.
-    const replyLines = lines.filter((l) => /^memory reply: .*\| shown \d+ of 12 \|/.test(l)).length;
+    const replyLines = lines.filter((l) => /^memory reply: .*\| shown \d+ of \d+ \|/.test(l)).length;
     const asked = figures.reduce((n, f) => n + f.asked, 0);
     expect(replyLines).toBeLessThanOrEqual(asked);
     expect(replyLines).toBeGreaterThanOrEqual(asked - figures.reduce((n, f) => n + f.nothing, 0));

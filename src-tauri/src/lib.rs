@@ -10,6 +10,8 @@ mod project_identity;     // a folder's project id: git root commit / id file / 
 mod memory_delete;        // what goes with a conversation, an AI, and all of memory
 mod memory_health;        // health turns are never given to an AI that answers off this computer
 mod machine;              // the whole-machine check every background job asks
+mod project_tasks;        // how each model file did on the project tasks, as measured; read by routing
+mod memory_answers;       // how well each model file answers from memory, as measured; read by routing
 mod memory_slot;          // which local model does the memory work (the memory design §7)
 mod conversation_cache;   // last-known-good conversation lists (encrypted)
 mod ports;                 // every fixed local port, shifted together by YOAI_PORT_OFFSET
@@ -895,6 +897,7 @@ pub fn run() {
             commands_holochain::save_text_download,
             memory::get_memory_facts,
             memory_prompt::memory_for_turn,
+            memory_prompt::memory_related,
             secret_mask::mask_text,
             memory_reading::memory_reading_status,
             memory_reading::memory_read_now,
@@ -976,6 +979,7 @@ pub fn run() {
             corpus::sync::corpus_search_missing,
             corpus::sync::corpus_check_one,
             transcript_search::transcript_search,
+            transcript_search::transcript_search_all,
             transcript_search::transcript_search_build,
             transcript_search::transcript_search_status,
             transcript_search::transcript_search_cancel,

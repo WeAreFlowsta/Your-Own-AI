@@ -3,7 +3,11 @@
 // (src-tauri/src/local_model_results.json). A report holds one line per
 // graded model that begins "figure: " and carries {"kind":"model-grade"}:
 // the file, its hash, how many of the harder questions were right, and
-// the memory check's result.
+// the memory check's result. A line that carries {"kind":"memory_reply"}
+// holds how the model answered from memory where it ran (the card or the
+// processor): kept under "answers", one per place, the latest report's.
+// A line that carries {"kind":"project_tasks"} holds how it did on the
+// project tasks: kept under "project".
 //
 //   node tools/merge-model-grades.mjs <report.txt> [more reports]   what would change
 //   node tools/merge-model-grades.mjs --write <report.txt> ...      change the data file
@@ -38,6 +42,17 @@ export function gradesIn(text) {
     } catch {
       continue;
     }
+    if (f.kind === "memory_reply" && typeof f.model === "string" && !f.too_slow && f.asked > 0 && (f.place === "card" || f.place === "processor")) {
+      out.push({
+        file: f.model,
+        answers: [{ set: f.set, place: f.place, asked: f.asked, right: f.right ?? 0, bad: (f.stale ?? 0) + (f.wrong ?? 0) + (f.answered_anyway ?? 0), missed: f.missed ?? 0, refused: f.plain_refused ?? 0 }],
+      });
+      continue;
+    }
+    if (f.kind === "project_tasks" && typeof f.model === "string" && f.of > 0) {
+      out.push({ file: f.model, project: { right: f.right ?? 0, of: f.of, forced: f.forced ?? 0, forced_of: f.forced_of ?? 3 } });
+      continue;
+    }
     if (f.kind !== "model-grade" || typeof f.file !== "string") continue;
     const entry = { file: f.file };
     if (typeof f.sha256 === "string" && f.sha256.length === 64) entry.sha256 = f.sha256;
@@ -60,6 +75,30 @@ let differs = 0;
 for (const path of reports) {
   for (const g of gradesIn(readFileSync(path, "utf8"))) {
     const have = byFile.get(g.file.toLowerCase());
+    if (g.answers) {
+      // By the file's name and the place it ran; the latest report's stands.
+      const entry = have ?? { file: g.file };
+      if (!have) byFile.set(g.file.toLowerCase(), entry);
+      for (const a of g.answers) {
+        const was = (entry.answers ?? []).find((x) => x.place === a.place);
+        if (same(was, a)) continue;
+        entry.answers = [...(entry.answers ?? []).filter((x) => x.place !== a.place), a].sort((x, y) => x.place.localeCompare(y.place));
+        changed += 1;
+        console.log(`answers from memory for ${g.file} on the ${a.place}: right ${a.right}, bad ${a.bad}, missed ${a.missed} of ${a.asked}${was ? " (replaces an earlier result)" : ""}`);
+      }
+      continue;
+    }
+    if (g.project) {
+      // By the file's name; the latest report's stands.
+      const entry = have ?? { file: g.file };
+      if (!have) byFile.set(g.file.toLowerCase(), entry);
+      if (!same(entry.project, g.project)) {
+        console.log(`project tasks for ${g.file}: ${g.project.right} of ${g.project.of} right tool, ${g.project.forced} of ${g.project.forced_of} required calls${entry.project ? " (replaces an earlier result)" : ""}`);
+        entry.project = g.project;
+        changed += 1;
+      }
+      continue;
+    }
     if (!have) {
       byFile.set(g.file.toLowerCase(), g);
       added += 1;
