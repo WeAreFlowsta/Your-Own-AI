@@ -1014,7 +1014,8 @@ pub(crate) fn contains_channel_marker(text: &str) -> bool {
 /// engine does not treat as an end token can emit it as text; the stop
 /// list catches it on generation and this strips one that already sits
 /// in stored text (a portrait, a card, a recorded reply).
-pub(crate) const TURN_MARKERS: [&str; 8] = [
+pub(crate) const TURN_MARKERS: [&str; 9] = [
+    "<eos>",                            // Gemma's end token, shown as text when special tokens are surfaced
     "<turn|>", "<|turn>",               // Gemma 4
     "<end_of_turn>", "<start_of_turn>", // Gemma 2/3
     "<|im_end|>", "<|im_start|>",       // ChatML (Qwen, DeepSeek)
@@ -1040,6 +1041,16 @@ pub(crate) fn chat_stop_strings(model_name: &str) -> serde_json::Value {
 pub(crate) fn turn_end_for_current(model_name: &str) -> Option<&'static str> {
     let dir = CURRENT_MODELS_DIR.lock().ok()?.clone()?;
     crate::gguf::read_meta(&dir.join(model_name)).ok()?.turn_end_marker
+}
+
+/// The text a model's end token shows as, when the engine is told to show
+/// special tokens as text for it (`GgufMeta::surfaces_special_tokens`: the
+/// Gemma family, so its thinking has a boundary). A file of that family
+/// that ends a turn with its end token and not its turn closer handed the
+/// literal `<eos>` to the reader at the end of a reply.
+pub(crate) fn end_token_text_for_current(model_name: &str) -> Option<&'static str> {
+    let dir = CURRENT_MODELS_DIR.lock().ok()?.clone()?;
+    crate::gguf::read_meta(&dir.join(model_name)).ok()?.surfaces_special_tokens().then_some("<eos>")
 }
 
 /// The template-declared tool-call opener for a model in the models dir
@@ -1198,6 +1209,12 @@ pub(crate) fn chat_stop_strings_with(model_name: &str, tool_call_marker: Option<
     if let Some(closer) = turn_end_for_current(model_name) {
         if !stops.contains(&closer) {
             stops.push(closer);
+        }
+    }
+    // And its end token, where that shows as text.
+    if let Some(end) = end_token_text_for_current(model_name) {
+        if !stops.contains(&end) {
+            stops.push(end);
         }
     }
     serde_json::json!(stops)

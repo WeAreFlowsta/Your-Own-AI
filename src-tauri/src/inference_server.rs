@@ -2103,6 +2103,9 @@ async fn chat_completions(
         if let Some(closer) = crate::llm::turn_end_for_current(&ai.model) {
             stop_at(&mut body, closer);
         }
+        if let Some(end) = crate::llm::end_token_text_for_current(&ai.model) {
+            stop_at(&mut body, end);
+        }
     }
 
     // Recording context: the exchange is recorded to the signed transcript once
