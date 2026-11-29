@@ -44,7 +44,11 @@ describe("a question memory has something for", () => {
   it("is answered by the model measured better at it; a general question stays with the model in hand", async function () {
     if (!process.env.YOAI_E2E_LONG) this.skip();
     this.timeout(1_800_000);
+    // The AIs answer with Auto (a spec before this one may have pinned a
+    // model); on a first start they are created first.
+    await waitForChat();
     await resetAiModels();
+    await browser.url("tauri://localhost/chat/");
     await waitForChat();
     const installed = (await invoke<{ name: string }[]>("list_local_models")).map((m) => m.name);
     expect(installed).toContain(POOR);
