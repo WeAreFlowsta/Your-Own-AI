@@ -8,7 +8,7 @@ import {
   useVisibleTask$,
   type Signal,
 } from "@builder.io/qwik";
-import { useNavigate } from "@builder.io/qwik-city";
+import { useLocation, useNavigate } from "@builder.io/qwik-city";
 import { ModeProvider } from "../contexts/ModeContext";
 import { AiDataProvider } from "../contexts/AiDataContext";
 import { VisionDownloadProvider } from "../contexts/VisionDownloadContext";
@@ -24,6 +24,7 @@ import { prefetchModels } from "../utils/modelCache";
 import { mirrorPausedModels } from "../utils/modelPrefs";
 import { runPartsJob } from "../utils/partsJob";
 import { runUpdateInBackground } from "../utils/memoryUpdate";
+import { notePage } from "../utils/backStack";
 
 export type AppTheme = "light" | "dark";
 
@@ -33,6 +34,15 @@ export const ThemeContext = createContextId<{
 
 export default component$(() => {
   const theme = useSignal<AppTheme>("dark");
+
+  // Every page shown is noted, so a page's Back button returns to the
+  // page before it.
+  const loc = useLocation();
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(({ track }) => {
+    const href = track(() => loc.url.pathname + loc.url.search + loc.url.hash);
+    notePage(href);
+  });
 
   // Routing picks predating the Settings store-mirror live only in
   // localStorage, which HTTP-path routing (agent sessions) can't see.

@@ -15,7 +15,9 @@ import {
   type Signal,
 } from "@builder.io/qwik";
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
-import { LuArrowLeft, LuMessageSquare, LuInfo, LuDownload, LuPencil, LuShieldCheck, LuUser, LuTrash2 } from "@qwikest/icons/lucide";
+import { BackButton } from "../../components/BackButton";
+import { backTarget } from "../../utils/backStack";
+import { LuMessageSquare, LuInfo, LuDownload, LuPencil, LuShieldCheck, LuUser, LuTrash2 } from "@qwikest/icons/lucide";
 import ConfirmModal from "../../components/ConfirmModal";
 import AppHeader from "../../components/AppHeader";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
@@ -33,7 +35,6 @@ import type {
   HolochainConversation,
   HolochainTranscriptEntry,
 } from "../../types";
-import LiquidMetalButton from "../../components/LiquidMetalButton";
 import { renderMarkdown } from "../../utils/renderMarkdown";
 import { exportConversation, describeSignError, type ExportOptions } from "../../utils/exportConversation";
 import { ExportConversationModal } from "../../components/ExportConversationModal";
@@ -326,12 +327,7 @@ export default component$(() => {
         <div class="max-w-5xl mx-auto px-5 py-8">
           {/* Header */}
           <div class="flex items-center gap-3 mb-6">
-            <LiquidMetalButton
-              onClick$={() => history.back()}
-              class="p-2"
-            >
-              <LuArrowLeft class="w-5 h-5" />
-            </LiquidMetalButton>
+            <BackButton />
 
             {thumbUrl.value && thumbUrl.value !== "error" ? (
               <img
@@ -810,7 +806,7 @@ export default component$(() => {
             );
             sessionStorage.removeItem("record-shown");
             // Its record is gone: back to where the person came from.
-            history.back();
+            await nav(backTarget());
           } catch (e) {
             console.warn("[Memory] delete conversation failed:", e);
             deleteError.value =

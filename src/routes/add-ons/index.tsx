@@ -7,6 +7,7 @@ import { loadedModelNow } from "../../utils/loadedModel";
 
 import { component$, useSignal, useVisibleTask$, $ } from "@builder.io/qwik";
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
+import { BackButton } from "../../components/BackButton";
 import { LuPuzzle, LuSparkles, LuWrench, LuBoxes, LuChevronRight, LuDownload } from "@qwikest/icons/lucide";
 import AppHeader from "../../components/AppHeader";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
@@ -105,7 +106,10 @@ export default component$(() => {
 
       <div class="flex-1 overflow-y-auto">
         <div class="max-w-4xl mx-auto px-4 py-8">
-          <h1 class="text-2xl font-semibold text-[var(--text-primary)]">Add-ons</h1>
+          <div class="flex items-center gap-3">
+            <BackButton />
+            <h1 class="text-2xl font-semibold text-[var(--text-primary)]">Add-ons</h1>
+          </div>
           <p class="mt-1 text-[var(--text-secondary)]">
             The optional things you add to your AIs. Each kind lives here; your AIs are where you use them.
           </p>

@@ -11,6 +11,7 @@
  * via utils/modelPrefs, so paused models drop out of every model chooser).
  */
 
+import { BackButton } from "./BackButton";
 import { component$, useStore, useVisibleTask$, $ } from '@builder.io/qwik';
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -319,9 +320,12 @@ export const OnlineModels = component$(() => {
     <div class="max-w-7xl mx-auto px-6">
       {/* Header */}
       <div class="mb-6">
-        <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela mb-1">
-          Online Models
-        </h2>
+        <div class="flex items-center gap-3 mb-1">
+          <BackButton />
+          <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela">
+            Online Models
+          </h2>
+        </div>
         <p class="text-sm text-[var(--text-secondary)] mb-4">
           Cloud models you reach through Flowsta, for tasks beyond what your own computer can run.
         </p>

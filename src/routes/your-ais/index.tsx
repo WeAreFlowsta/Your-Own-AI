@@ -15,6 +15,7 @@ import {
   $,
 } from "@builder.io/qwik";
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
+import { BackButton } from "../../components/BackButton";
 import { invoke } from "@tauri-apps/api/core";
 import { useAiData, useAiDataActions, canDeactivate } from "../../contexts/AiDataContext";
 import type { UserDefinedAI } from "../../types";
@@ -489,10 +490,13 @@ export default component$(() => {
       <div class="flex-1 overflow-y-auto p-6">
         <div class="max-w-7xl mx-auto">
           {/* Section Header */}
-          <div class="flex justify-between items-baseline mb-8">
-            <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela">
-              Your AIs
-            </h2>
+          <div class="flex justify-between items-center mb-8">
+            <div class="flex items-center gap-3">
+              <BackButton />
+              <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela">
+                Your AIs
+              </h2>
+            </div>
             <div class="flex items-center gap-2">
               <label class="cursor-pointer">
                 <input
