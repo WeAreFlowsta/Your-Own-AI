@@ -9,7 +9,7 @@ import { useMoreMemoryControls } from '../../utils/memoryMore';
 import { component$, useSignal, useVisibleTask$, $, noSerialize, type NoSerialize, type QRL } from '@builder.io/qwik';
 import { useNavigate } from '@builder.io/qwik-city';
 import LiquidMetalButton from '../LiquidMetalButton';
-import { ago, audienceWords, countWords, loadMap, renameSubject, type MapSubject, type MemoryMapData } from '../../utils/memoryMap';
+import { ago, audienceWords, countWords, groupWords, loadGroupConversations, loadMap, renameSubject, subjectWords, type MapConversation, type MapSubject, type MemoryMapData } from '../../utils/memoryMap';
 import type { MapHandle } from '../../utils/memoryMapDraw';
 import type { KeptItem } from '../../utils/memoryKeep';
 import { dayOf } from '../../utils/memoryKeep';
@@ -25,6 +25,59 @@ const LIVE = ['current', 'open', 'done'];
 /** About you, as it stands before memory has been read. */
 const ABOUT_YOU_FIRST: MapSubject = { id: 'sub-about-you', ids: ['sub-about-you'], name: 'About you', nameAccepted: true, kind: 'about_you', project: null, items: 0, open: 0, audience: 'all', lastKept: 0, lastCameUp: null, title: null, first: null, last: null };
 const PANEL_ITEMS = 6;
+/** A group's circle is named by the group's id behind this. */
+const GROUP = 'group:';
+const GROUP_CONVERSATIONS = 30;
+
+/** The conversations a pressed group stands for: each opens in the record. */
+const GroupConversations = component$<{ name: string; words: string; list: MapConversation[] | null; all: boolean; onAll$: QRL<() => void> }>((props) => {
+  const nav = useNavigate();
+  const trouble = useSignal('');
+  const open = $(async (c: MapConversation) => {
+    trouble.value = '';
+    try {
+      const { getLocalCustomAis } = await import('../../utils/localAiStorage');
+      const ai = (await getLocalCustomAis().catch(() => [])).find((a) => a.agentPubKey === c.agentKey);
+      sessionStorage.setItem('memory-ai-id', ai?.id ?? '');
+      sessionStorage.setItem('memory-agent-key', c.agentKey);
+      sessionStorage.setItem('record-conversation', c.hash);
+      sessionStorage.removeItem('record-seq');
+      await nav('/memory/');
+    } catch (e) {
+      trouble.value = `The record could not be opened just now. ${String(e)}`;
+    }
+  });
+  const list = props.list ?? [];
+  const shown = props.all ? list : list.slice(0, GROUP_CONVERSATIONS);
+  return (
+    <>
+      <h3 class="text-lg font-varela text-[var(--text-primary)]" data-testid="map-group-name">{props.name}</h3>
+      <p class="text-sm text-[var(--text-secondary)]" data-testid="map-group-words">{props.words}. Your AIs can find what was said in them.</p>
+      <div class="flex flex-col" data-testid="map-group-conversations">
+        {props.list === null && <p class="text-sm text-[var(--text-secondary)]">Reading...</p>}
+        {shown.map((c) => (
+          <button
+            key={c.hash}
+            type="button"
+            data-testid="map-group-conversation"
+            data-hash={c.hash}
+            onClick$={() => open(c)}
+            class="w-full bg-transparent border-none border-b border-[var(--border-subtle)] px-0 py-2 text-left cursor-pointer hover:text-[var(--text-primary)]"
+          >
+            <span class="block text-sm text-[var(--text-primary)] break-words">{c.title?.trim() || 'A conversation'}</span>
+            <span class="block text-xs text-[var(--text-secondary)]">{dayOf(c.startedAt / 1000)}{c.aiName ? ` · ${c.aiName}` : ''}</span>
+          </button>
+        ))}
+      </div>
+      {!props.all && list.length > shown.length && (
+        <button type="button" data-testid="map-group-all" onClick$={props.onAll$} class="self-start bg-transparent border-none p-0 text-sm text-[var(--text-secondary)] underline underline-offset-2 cursor-pointer hover:text-[var(--text-primary)]">
+          Show all {list.length.toLocaleString('en-US')}
+        </button>
+      )}
+      {trouble.value && <p class="text-sm text-[var(--text-secondary)]">{trouble.value}</p>}
+    </>
+  );
+});
 
 /** `aiId`: the AI whose view is shown (its id on this device), chosen with
  *  the faces above the Map; absent or "you" for all the person's AIs. */
@@ -34,6 +87,14 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
   const ais = useSignal<Ai[]>([]);
   const viewAi = useSignal('');
   const viewProject = useSignal('');
+  /** The subjects gathered under "Earlier" are the ones shown. */
+  const viewEarlier = useSignal(false);
+  /** A project opened from its circle, with the name its circle had: a
+   *  project known only by its conversations has no other name here. */
+  const entered = useSignal<{ id: string; name: string } | null>(null);
+  /** The conversations of the group that is pressed. */
+  const groupConvs = useSignal<MapConversation[] | null>(null);
+  const groupAll = useSignal(false);
   /** Documents the AI in view was given (every document, for all the AIs). */
   const documents = useSignal(0);
   // eslint-disable-next-line qwik/no-use-visible-task
@@ -88,7 +149,7 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
     const mine = ++asked.value;
     for (let attempt = 0; attempt < 20; attempt++) {
       try {
-        const map = await loadMap({ ai: viewAi.value, project: viewProject.value });
+        const map = await loadMap({ ai: viewAi.value, project: viewProject.value, earlier: viewEarlier.value && !viewProject.value });
         if (mine !== asked.value) return;
         data.value = map;
         failed.value = '';
@@ -160,9 +221,39 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
     if (!h) return;
     // About you is on the map from the first moment, before anything is read.
     const d = read ?? { subjects: [ABOUT_YOU_FIRST], links: [], projects: [], unplaced: 0 };
-    const center = d.projects.find((p) => p.id === viewProject.value) ?? (props.project && props.project.id === viewProject.value ? props.project : undefined);
-    h.setData({ subjects: d.subjects, links: d.links, projects: d.projects, centerProject: center ? { id: center.id, name: center.name } : null });
-    if (selected.value && !d.subjects.some((s) => s.id === selected.value)) selected.value = null;
+    const center = d.projects.find((p) => p.id === viewProject.value) ?? (props.project && props.project.id === viewProject.value ? props.project : undefined) ?? (entered.value && entered.value.id === viewProject.value ? entered.value : undefined);
+    h.setData({ subjects: d.subjects, links: d.links, projects: d.projects, groups: d.groups ?? [], centerProject: center ? { id: center.id, name: center.name } : null });
+    if (selected.value && !d.subjects.some((s) => s.id === selected.value) && !(d.groups ?? []).some((g) => GROUP + g.id === selected.value)) selected.value = null;
+  });
+
+  // A circle that opens: a project opens into that project, "Earlier" into
+  // the subjects it gathers, and a group of conversations lists them. At
+  // the top a project's own subject opens the project too.
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(async ({ track }) => {
+    const id = track(() => selected.value);
+    const d = data.value;
+    groupAll.value = false;
+    if (!id || !d) return void (groupConvs.value = null);
+    const group = (d.groups ?? []).find((g) => GROUP + g.id === id);
+    const project = group?.kind === 'project' ? group.project : !viewProject.value ? d.subjects.find((s) => s.id === id && s.kind === 'project')?.project : null;
+    if (project) {
+      entered.value = { id: project, name: group?.name ?? d.subjects.find((s) => s.id === id)?.name ?? 'A project' };
+      selected.value = null;
+      viewProject.value = project;
+      viewEarlier.value = false;
+      props.onProject$?.(project);
+      return void load();
+    }
+    if (group?.kind === 'earlier') {
+      selected.value = null;
+      viewEarlier.value = true;
+      return void load();
+    }
+    if (group?.kind !== 'conversations') return void (groupConvs.value = null);
+    groupConvs.value = null;
+    const list = await loadGroupConversations({ ai: viewAi.value, project: viewProject.value }, group.id).catch(() => [] as MapConversation[]);
+    if (selected.value === id) groupConvs.value = list;
   });
 
   // What the pressed subject holds.
@@ -207,16 +298,21 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
 
   const d = data.value;
   const subjects = d?.subjects ?? [];
+  const groups = d?.groups ?? [];
   const subject = subjects.find((s) => s.id === selected.value) ?? null;
-  const items = subjects.reduce((n, s) => n + s.items, 0);
+  const pressedGroup = groups.find((g) => GROUP + g.id === selected.value) ?? null;
+  const items = subjects.reduce((n, s) => n + s.items, 0) + groups.reduce((n, g) => n + g.kept, 0);
+  const conversations = subjects.reduce((n, s) => n + (s.conversations ?? 0), 0) + groups.reduce((n, g) => n + g.conversations, 0);
+  const subjectCount = subjects.length + groups.reduce((n, g) => n + g.subjects, 0);
   const aiName = ais.value.find((a) => a.founding === viewAi.value)?.name;
   // The projects to choose from: those with something kept, and the one opened from its own menu.
-  const known = (d?.projects ?? []).map((p) => ({ id: p.id, name: p.name }));
-  const projects = props.project && !known.some((p) => p.id === props.project!.id) ? [...known, { id: props.project.id, name: props.project.name }] : known;
+  const known = [...(d?.projects ?? []).map((p) => ({ id: p.id, name: p.name })), ...groups.filter((g) => g.kind === 'project' && g.project).map((g) => ({ id: g.project as string, name: g.name }))].filter((p, i, all) => all.findIndex((x) => x.id === p.id) === i);
+  const withGiven = props.project && !known.some((p) => p.id === props.project!.id) ? [...known, { id: props.project.id, name: props.project.name }] : known;
+  const projects = entered.value && !withGiven.some((p) => p.id === entered.value!.id) ? [...withGiven, { id: entered.value.id, name: entered.value.name }] : withGiven;
   const projectName = projects.find((p) => p.id === viewProject.value)?.name;
   const who = aiName ? `What ${aiName} can use` : 'What your AIs can use';
   const docs = documents.value;
-  const sentence = `${who}${projectName ? ` in ${projectName}` : ''}: ${countWords(subjects.length, 'subject', 'subjects')}, ${countWords(items, 'item', 'items')}${docs > 0 ? `, ${countWords(docs, 'document', 'documents')}` : ''}.`;
+  const sentence = `${who}${projectName ? ` in ${projectName}` : ''}: ${countWords(subjectCount, 'subject', 'subjects')}, ${countWords(items, 'item', 'items')}${conversations > 0 ? `, ${countWords(conversations, 'conversation', 'conversations')}` : ''}${docs > 0 ? `, ${countWords(docs, 'document', 'documents')}` : ''}.`;
   const together = subject && d ? d.links.filter((l) => l.a === subject.id || l.b === subject.id).map((l) => subjects.find((s) => s.id === (l.a === subject.id ? l.b : l.a))?.name).filter(Boolean) : [];
 
   const pill = (on: boolean) =>
@@ -228,17 +324,22 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
   return (
     <section data-testid="memory-map" data-subjects={subjects.length}>
       {/* Whose view is chosen with the faces above. The row of projects stays hidden until there is one. */}
-      {projects.length > 0 && (
+      {(projects.length > 0 || viewEarlier.value) && (
         <div class="flex flex-col gap-2 mb-3">
           {(
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-xs text-[var(--text-secondary)]">Show</span>
               <div class={group}>
-                <button type="button" class={pill(!viewProject.value)} data-testid="map-view-project" data-project="" onClick$={() => ((viewProject.value = ''), props.onProject$?.(''), load())}>
+                <button type="button" class={pill(!viewProject.value && !viewEarlier.value)} data-testid="map-view-project" data-project="" onClick$={() => ((viewProject.value = ''), (viewEarlier.value = false), props.onProject$?.(''), load())}>
                   Everywhere
                 </button>
+                {viewEarlier.value && !viewProject.value && (
+                  <button type="button" class={pill(true)} data-testid="map-view-earlier">
+                    Earlier
+                  </button>
+                )}
                 {projects.map((p) => (
-                  <button key={p.id} type="button" class={pill(viewProject.value === p.id)} data-testid="map-view-project" data-project={p.id} onClick$={() => ((viewProject.value = p.id), props.onProject$?.(p.id), load())}>
+                  <button key={p.id} type="button" class={pill(viewProject.value === p.id)} data-testid="map-view-project" data-project={p.id} onClick$={() => ((viewProject.value = p.id), (viewEarlier.value = false), props.onProject$?.(p.id), load())}>
                     {p.name}
                   </button>
                 ))}
@@ -363,16 +464,32 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
               >
                 <span class="font-medium text-[var(--text-primary)]">{s.name}</span>
                 <span class="text-sm text-[var(--text-secondary)]">
-                  {countWords(s.items, 'item', 'items')} · {audienceWords(s.audience)}
+                  {subjectWords(s)} · {audienceWords(s.audience)}
                   {s.lastCameUp ? ` · last came up ${ago(s.lastCameUp)}` : ''}
                 </span>
+              </button>
+            ))}
+            {groups.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                data-testid="map-group-row"
+                data-id={g.id}
+                data-kind={g.kind}
+                onClick$={() => (selected.value = GROUP + g.id)}
+                class={`w-full flex flex-wrap justify-between gap-x-4 gap-y-1 px-4 py-3 text-left border-b border-[var(--border-subtle)] last:border-b-0 hover:bg-[var(--bg-card)] ${selected.value === GROUP + g.id ? 'bg-[var(--bg-card)]' : ''}`}
+              >
+                <span class="font-medium text-[var(--text-primary)]">{g.name}</span>
+                <span class="text-sm text-[var(--text-secondary)]">{groupWords(g)}</span>
               </button>
             ))}
           </div>
         )}
 
         <aside class="min-w-0 self-start rounded-2xl bg-[var(--bg-card)] p-4 flex flex-col gap-3" data-testid="map-panel" data-subject={subject?.id ?? ''}>
-          {!subject ? (
+          {pressedGroup ? (
+            <GroupConversations name={pressedGroup.name} words={groupWords(pressedGroup)} list={groupConvs.value} all={groupAll.value} onAll$={() => (groupAll.value = true)} />
+          ) : !subject ? (
             <>
               <h3 class="text-lg font-varela text-[var(--text-primary)]">Your map</h3>
               <p class="text-sm text-[var(--text-secondary)]">Each circle is a subject. Bigger means more is kept. A line joins subjects that come up together.</p>
@@ -389,6 +506,10 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
                 <div class="flex items-center gap-2">
                   <span class="w-4 h-4 rounded-full border-[1.5px] border-dotted border-[var(--text-secondary)]" />
                   For one project
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="w-4 h-4 rounded-full border-[3px] border-double border-[var(--text-secondary)]" />
+                  Opens: a project, or conversations
                 </div>
               </div>
               {(d?.unplaced ?? 0) > 0 && <p class="text-xs text-[var(--text-muted)]">{countWords(d!.unplaced, 'kept item is', 'kept items are')} not in a subject yet.</p>}

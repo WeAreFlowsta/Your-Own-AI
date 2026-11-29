@@ -54,6 +54,13 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **An AI can keep what you settle.** When you state a decision, the AI
   may keep it. What an AI kept is marked as its own until you confirm it,
   and it is listed in Recently with Undo. You can turn this off.
+- **The Map shows your conversations too.** Conversations held in a
+  project are counted on the project's circle; the rest are one circle
+  for each place they came from, such as "In Your Own AI" or "From Claude
+  Code". Press one to see the conversations and open any of them. A
+  circle with a second ring opens: a project opens into its own map.
+  When there are many subjects, the most recent twenty are shown and the
+  rest are under Earlier. The List holds the same.
 - **The Memory page has four boards.** Map shows what is kept, by
   subject: press a subject to see what it holds, name it, correct an item,
   move it, forget it, or see where it came from. Recent lists every

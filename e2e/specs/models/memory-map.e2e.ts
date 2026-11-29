@@ -2,15 +2,25 @@
 // with the line that says the map grows; what is kept from a conversation
 // becomes a subject with its own circle; pressing a circle shows what the
 // subject holds; a subject can be named; the List shows the same content.
-import { waitForChat, ask, waitForReplyDone, invoke, shot } from "./_helpers";
+// Conversations are on it too, as circles that open: one for where they
+// came from, and one for a project that is known only by its conversations.
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { waitForChat, ask, waitForReplyDone, invoke, invokeLong, shot } from "./_helpers";
 
 type Subject = { id: string; ids: string[]; name: string; nameAccepted: boolean; kind: string; items: number };
-type MapData = { subjects: Subject[]; links: unknown[]; projects: unknown[]; unplaced: number };
+type Group = { id: string; kind: string; name: string; project: string | null; conversations: number; subjects: number; kept: number };
+type MapData = { subjects: Subject[]; links: unknown[]; projects: unknown[]; unplaced: number; groups: Group[] };
 type Placed = { id: string; name: string; x: number; y: number };
 type Item = { id: string; text: string; item: { state: string; subject?: string | null } };
 
 const map = () => invoke<MapData>("memory_map", { view: null });
-const placed = async () => ((await browser.execute(() => (window as any).__yoaiMap?.placed?.() ?? [])) as Placed[]);
+/** Every circle, and the subjects' circles (a group's circle is named `group:`). */
+const circles = async () => ((await browser.execute(() => (window as any).__yoaiMap?.placed?.() ?? [])) as Placed[]);
+const placed = async () => (await circles()).filter((p) => !p.id.startsWith("group:"));
+/** The Map's sentence without the conversations it counts, which arrive as memory reads them. */
+const sentence = async () => (await textOf('[data-testid="map-sentence"]')).replace(/, \d[\d,]* conversations?/, "");
 const press = async (el: WebdriverIO.Element) => {
   await el.waitForExist({ timeout: 20_000 });
   await browser.execute((e) => (e as HTMLElement).click(), el);
@@ -31,7 +41,7 @@ describe("the Map", () => {
     expect(only.name).toBe("About you");
     expect((await map()).subjects.map((s) => [s.name, s.kind, s.items])).toEqual([["About you", "about_you", 0]]);
     expect(await textOf('[data-testid="map-grow-line"]')).toBe("Your map grows as memory learns more.");
-    expect(await textOf('[data-testid="map-sentence"]')).toBe("What your AIs can use: 1 subject, 0 items.");
+    expect(await sentence()).toBe("What your AIs can use: 1 subject, 0 items.");
     // The canvas is drawn on: its middle is not the page's ground.
     const drawn = (await browser.execute(() => {
       const c = document.querySelector('[data-testid="memory-map-stage"] canvas') as HTMLCanvasElement | null;
@@ -69,7 +79,7 @@ describe("the Map", () => {
     console.log(`e2e: shown as ${JSON.stringify(shown)}`);
     const today = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric" });
     expect(shown.endsWith(`, ${today}`)).toBe(true);
-    expect(await textOf('[data-testid="map-sentence"]')).toBe("What your AIs can use: 2 subjects, 1 item.");
+    expect(await sentence()).toBe("What your AIs can use: 2 subjects, 1 item.");
 
     // A real press on the circle, where it is drawn.
     await browser.pause(4_000); // the circles settle
@@ -149,7 +159,7 @@ describe("the Map", () => {
     this.timeout(300_000);
     await invoke("memory_keep_words", { text: "I bake on Saturdays." });
     await browser.execute(() => window.dispatchEvent(new CustomEvent("yoai-memory-changed")));
-    await browser.waitUntil(async () => (await textOf('[data-testid="map-sentence"]')) === "What your AIs can use: 2 subjects, 2 items.", { timeout: 30_000, timeoutMsg: "the map did not follow what was kept" });
+    await browser.waitUntil(async () => (await sentence()) === "What your AIs can use: 2 subjects, 2 items.", { timeout: 30_000, timeoutMsg: "the map did not follow what was kept" });
     await press(await $('[data-testid="map-mode-list"]'));
     await (await $('[data-testid="map-list"]')).waitForExist({ timeout: 20_000 });
     const rows = (await browser.execute(() => Array.from(document.querySelectorAll('[data-testid="map-subject-row"]')).map((r) => (r as HTMLElement).innerText.replace(/\s+/g, " ")))) as string[];
@@ -246,4 +256,64 @@ describe("the Map", () => {
     await shot("memory-map-settled");
   });
 
+  it("holds conversations as circles that open: where they came from, and a project known by its conversations", async function () {
+    this.timeout(900_000);
+    // A made-up session of another program, started in a project folder.
+    const dir = mkdtempSync(join(tmpdir(), "yoai-map-session-"));
+    const file = join(dir, "dddddddd-4444-4555-8666-00000000000d.jsonl");
+    const said = ["Which oven did we choose for the bakery?", "The deck oven, for its even heat.", "And the mixer?", "The twenty quart one."];
+    writeFileSync(file, said.map((text, i) => JSON.stringify({ type: i % 2 === 0 ? "user" : "assistant", cwd: "/scratch/corner-bakery", timestamp: new Date(Date.UTC(2026, 1, 2, 9, i)).toISOString(), message: { content: [{ type: "text", text }] } })).join("\n") + "\n");
+    const ai = await browser.execute(async () => {
+      const t = (window as any).__TAURI__;
+      const store = await t.store.load(await t.core.invoke("profile_store_path", { name: "ai-data.json" }));
+      const ais = ((await store.get("custom-ais")) || []) as { name?: string; agentPubKey?: string }[];
+      return { name: ais[0]?.name ?? "", agent: ais[0]?.agentPubKey ?? "" };
+    });
+    await invokeLong("tool_session_take_dev", { path: file, aiId: ai.agent, aiName: ai.name, onlyPerson: false }, 300_000);
+    await invoke("memory_read_now", { on: true });
+
+    await openMemory();
+    let groups: Group[] = [];
+    await browser.waitUntil(async () => {
+      groups = (await map()).groups ?? [];
+      return groups.some((g) => g.id === "conversations:app" && g.conversations >= 1) && groups.some((g) => g.kind === "project" && g.name === "corner-bakery");
+    }, { timeout: 300_000, interval: 3_000, timeoutMsg: `the conversations are not on the map: ${JSON.stringify(groups)}` });
+    console.log(`e2e: the map's groups: ${JSON.stringify(groups.map((g) => [g.id.slice(0, 40), g.kind, g.name, g.conversations]))}`);
+    const project = groups.find((g) => g.kind === "project" && g.name === "corner-bakery")!;
+    expect(project.conversations).toBe(1);
+
+    // Their circles are drawn, and the sentence counts the conversations.
+    await openMemory();
+    await browser.waitUntil(async () => (await circles()).some((c) => c.id === "group:conversations:app") && (await circles()).some((c) => c.id === `group:${project.id}`), { timeout: 60_000, timeoutMsg: "the groups have no circles" });
+    expect(await textOf('[data-testid="map-sentence"]')).toMatch(/, \d+ conversations\.$/);
+    await shot("memory-map-groups");
+
+    // Pressing where they came from lists them; one opens in the record.
+    await browser.execute(() => (window as any).__yoaiMap.select("group:conversations:app"));
+    await (await $('[data-testid="map-group-conversation"]')).waitForExist({ timeout: 30_000 });
+    expect(await textOf('[data-testid="map-group-name"]')).toBe("In Your Own AI");
+    expect(await textOf('[data-testid="map-group-words"]')).toMatch(/^\d+ conversations?\. Your AIs can find what was said in them\.$/);
+    await shot("memory-map-group-panel");
+
+    // The List holds the same groups.
+    await press(await $('[data-testid="map-mode-list"]'));
+    const rows = (await browser.execute(() => Array.from(document.querySelectorAll('[data-testid="map-group-row"]')).map((r) => (r as HTMLElement).innerText.replace(/\s+/g, " ")))) as string[];
+    console.log(`e2e: the list's groups: ${JSON.stringify(rows)}`);
+    expect(rows.some((r) => r.startsWith("In Your Own AI"))).toBe(true);
+    expect(rows.some((r) => r.startsWith("corner-bakery") && r.includes("1 conversation"))).toBe(true);
+    await press(await $('[data-testid="map-mode-map"]'));
+
+    // Pressing the project opens into it: its conversations are one circle there.
+    await browser.execute((id: string) => (window as any).__yoaiMap.select(id), `group:${project.id}`);
+    await browser.waitUntil(async () => (await textOf('[data-testid="map-sentence"]')).includes(" in corner-bakery:"), { timeout: 30_000, timeoutMsg: "the project did not open" });
+    await browser.waitUntil(async () => (await circles()).some((c) => c.id === `group:conversations:${project.id}`), { timeout: 30_000, timeoutMsg: "the project's conversations have no circle" });
+    await browser.execute((id: string) => (window as any).__yoaiMap.select(id), `group:conversations:${project.id}`);
+    await (await $('[data-testid="map-group-conversation"]')).waitForExist({ timeout: 30_000 });
+    expect(await textOf('[data-testid="map-group-conversation"]')).toContain("Which oven did we choose for the bakery?");
+    await shot("memory-map-project-opened");
+
+    // The conversation opens in the record.
+    await press(await $('[data-testid="map-group-conversation"]'));
+    await browser.waitUntil(async () => (await browser.getUrl()).includes("/memory"), { timeout: 30_000, timeoutMsg: "the record did not open" });
+  });
 });
