@@ -31,25 +31,26 @@ export function hadOlderMemory(r: UpdateReport | null): boolean {
   return !!r && (r.keptByYou + r.setAside + r.projectLines > 0 || r.name || r.portraitRetired);
 }
 
-/** How long the line stays when nobody presses anything. */
-export const UPDATE_LINE_DAYS = 7;
 const FIRST_SHOWN_KEY = `${DISMISSED_KEY}-first-shown`;
+/** Kept for this run of the app only: the line has been on screen in it. */
+const SHOWN_THIS_RUN_KEY = `${DISMISSED_KEY}-shown-this-run`;
 
-/** The line is over: dismissed, "See what changed" was opened, or it has
- *  been showing for a week. `now` is given by tests. */
-export function updateLineDismissed(now: number = Date.now()): boolean {
+/** The line is over: dismissed, "See what changed" was opened, or it was
+ *  on screen in an earlier run of the app. It is told once. */
+export function updateLineDismissed(): boolean {
   try {
     if (localStorage.getItem(DISMISSED_KEY) === "1") return true;
-    const first = Number(localStorage.getItem(FIRST_SHOWN_KEY) ?? "");
-    return first > 0 && now - first > UPDATE_LINE_DAYS * 86_400_000;
+    return !!localStorage.getItem(FIRST_SHOWN_KEY) && sessionStorage.getItem(SHOWN_THIS_RUN_KEY) !== "1";
   } catch {
     return false;
   }
 }
 
-/** The line is on screen: the week it may stay starts the first time. */
+/** The line is on screen: it stays for this run of the app, and the next
+ *  start does not show it again. */
 export function updateLineShown(now: number = Date.now()): void {
   try {
+    sessionStorage.setItem(SHOWN_THIS_RUN_KEY, "1");
     if (!localStorage.getItem(FIRST_SHOWN_KEY)) localStorage.setItem(FIRST_SHOWN_KEY, String(now));
   } catch {
     /* it stays until dismissed */
