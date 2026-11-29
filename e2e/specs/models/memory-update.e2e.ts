@@ -126,6 +126,17 @@ describe("the update from the older memory", () => {
     await waitForChat();
     await browser.pause(3000);
     expect(await (await $('[data-testid="memory-update-line"]')).isExisting()).toBe(false);
+
+    // Left alone instead of dismissed, it is still told once: the next
+    // start of the app (what is kept for one run is gone) does not show it.
+    await browser.execute(() => {
+      localStorage.removeItem("yoai-memory-update-line-dismissed");
+      sessionStorage.clear();
+    });
+    await browser.url("tauri://localhost/chat/");
+    await waitForChat();
+    await browser.pause(3000);
+    expect(await (await $('[data-testid="memory-update-line"]')).isExisting()).toBe(false);
   });
 
   it("'What changed in the update' says where each thing went", async () => {

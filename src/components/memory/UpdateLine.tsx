@@ -1,7 +1,9 @@
 /**
  * The one line shown after the update, once: memory has been rebuilt.
  * It can be dismissed or left alone; nothing waits for it. It goes by
- * itself once "See what changed" is opened, or after a week on screen.
+ * itself once "See what changed" is opened, and the next start of the
+ * app does not show it again; what changed stays one step away, from
+ * the Memory page.
  */
 import { component$, useSignal, useVisibleTask$, $ } from "@builder.io/qwik";
 import { useNavigate } from "@builder.io/qwik-city";
