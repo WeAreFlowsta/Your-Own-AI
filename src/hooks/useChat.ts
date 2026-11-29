@@ -46,6 +46,7 @@ import { getArchetypeById } from "../data/bundled-archetypes";
 import { MISSION_CORE } from "../data/missionCore";
 import { extractOnlineError, providerErrorCode, providerErrorText, FALLBACK_CODES } from "../utils/onlineErrors";
 import { canAnswerOnline } from "../utils/memorySent";
+import { personaForTurn } from "../utils/personaGreeting";
 import {
   getMedicalModel,
   isOnlineMedicalChoice,
@@ -207,7 +208,10 @@ export function buildSystemPrompt(
   hasImages: boolean = false,
   /** The turn's model thinks natively (report mode turns that on per
    *  request): the report prompt then skips the <think> ceremony. */
-  nativeThinking: boolean = false
+  nativeThinking: boolean = false,
+  /** What the person said: a personality's line on answering a greeting is
+   *  given only when this is one. Absent (warming the prompt): without it. */
+  userMessage: string = ""
 ): string {
   // Assemble the shared mission-core + the AI's CURRENT persona template, looked
   // up live by personality rather than a copy baked at creation - so changing the
@@ -217,9 +221,10 @@ export function buildSystemPrompt(
   // which is already the materialized core+persona (kept current by
   // republishStoredPersonas, which the inference API also relies on).
   const archetype = getArchetypeById(ai.aiConfig.baseArchetypeId);
-  let systemPrompt = archetype
-    ? `${MISSION_CORE}\n\n${archetype.systemPromptTemplate}`
-    : ai.aiConfig.systemPrompt || "";
+  let systemPrompt = personaForTurn(
+    archetype ? `${MISSION_CORE}\n\n${archetype.systemPromptTemplate}` : ai.aiConfig.systemPrompt || "",
+    userMessage,
+  );
 
   // Phase A memory: the user profile is injected into the {{userNameInfo}}
   // slot (it sits in the prompt's "User Information" block). Empty memory
@@ -1670,7 +1675,8 @@ export function useChat(props: UseChatProps) {
           turnMode,
           userMemory,
           needsVision,
-          nativeThinking
+          nativeThinking,
+          userInput
         );
         // Skills: the ones chosen for this AI. Chat has no tool use, so the
         // Rust side picks the skill whose description matches the question

@@ -390,6 +390,12 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   PDFs. Each release lists the fingerprints of the programs it ships.
 
 ### Fixed
+- A small model no longer answers a greeting nobody gave. Each
+  personality says how it answers "how are you", and some models acted on
+  that line in front of the reply to a question about something else
+  ("How are you? I am functioning as expected."). The line is now given
+  to the model only when your message is a greeting.
+- Replies from some Gemma 4 files no longer end with `<eos>`.
 - An import is found whole by memory and by the search in The record.
   When Your Own AI happened to read your conversations while an import
   was still being written, it kept only the part written so far. It now
