@@ -43,7 +43,7 @@ export interface MapProject {
 export interface MapGroup {
   /** `conversations:<where from>`, `conversations:project:<id>`, `project:<id>` or `earlier`. */
   id: string;
-  kind: "conversations" | "project" | "earlier";
+  kind: "conversations" | "project" | "earlier" | "folder" | "skill";
   name: string;
   project: string | null;
   conversations: number;
@@ -51,6 +51,14 @@ export interface MapGroup {
   /** Kept items in the subjects it gathers. */
   kept: number;
   color: number | null;
+  /** A folder: the documents read from it. */
+  documents?: number;
+  /** Not every AI has it (a folder or a skill given to some). */
+  audience?: "all" | "ai";
+  /** A line about it for the panel: a folder's place, a skill's description. */
+  detail?: string;
+  /** The AIs that have it, by name. */
+  who?: string[];
 }
 
 export interface MemoryMapData {
@@ -90,7 +98,43 @@ export function subjectWords(s: MapSubject): string {
 /** What a group's circle says under its name. */
 export function groupWords(g: MapGroup): string {
   if (g.kind === "earlier") return `${many(g.subjects, "subject", "subjects")} · ${many(g.kept, "item", "items")}`;
+  if (g.kind === "folder") return many(g.documents ?? 0, "document", "documents");
+  if (g.kind === "skill") return "Skill";
   return many(g.conversations, "conversation", "conversations");
+}
+
+/** An AI as the Map needs it for what it was given. */
+export interface MapAi {
+  id: string;
+  name: string;
+  skills: string[];
+}
+
+/** The folders of documents and the skills a view's AIs were given, as
+ *  circles: on one AI's map only what that AI has; on the map of all the
+ *  AIs everything, marked when not every AI has it. A skill no AI has is
+ *  not on the map. */
+export function givenGroups(
+  folders: { folder_id: string; documents: number; meta: { path: string; ai_ids: string[] } }[],
+  skills: { name: string; description: string }[],
+  ais: MapAi[],
+  viewAi: string | null,
+): MapGroup[] {
+  const base = { project: null, conversations: 0, subjects: 0, kept: 0, color: null };
+  const names = (ids: string[]) => ais.filter((a) => ids.includes(a.id)).map((a) => a.name);
+  const reach = (ids: string[]): "all" | "ai" => (ais.length > 0 && ais.every((a) => ids.includes(a.id)) ? "all" : "ai");
+  const out: MapGroup[] = [];
+  for (const f of folders) {
+    if (viewAi && !f.meta.ai_ids.includes(viewAi)) continue;
+    const name = f.meta.path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || f.meta.path;
+    out.push({ ...base, id: `folder:${f.folder_id}`, kind: "folder", name, documents: f.documents, audience: reach(f.meta.ai_ids), detail: f.meta.path, who: names(f.meta.ai_ids) });
+  }
+  for (const s of skills) {
+    const has = ais.filter((a) => a.skills.includes(s.name)).map((a) => a.id);
+    if (has.length === 0 || (viewAi && !has.includes(viewAi))) continue;
+    out.push({ ...base, id: `skill:${s.name}`, kind: "skill", name: s.name, audience: reach(has), detail: s.description, who: names(has) });
+  }
+  return out;
 }
 
 /** The conversations a group stands for in this view, newest first. */

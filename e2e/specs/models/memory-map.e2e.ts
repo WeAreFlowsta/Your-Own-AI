@@ -4,9 +4,9 @@
 // subject holds; a subject can be named; the List shows the same content.
 // Conversations are on it too, as circles that open: one for where they
 // came from, and one for a project that is known only by its conversations.
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { waitForChat, ask, waitForReplyDone, invoke, invokeLong, shot } from "./_helpers";
 
 type Subject = { id: string; ids: string[]; name: string; nameAccepted: boolean; kind: string; items: number };
@@ -17,7 +17,8 @@ type Item = { id: string; text: string; item: { state: string; subject?: string 
 
 const map = () => invoke<MapData>("memory_map", { view: null });
 /** Every circle, and the subjects' circles (a group's circle is named `group:`). */
-const circles = async () => ((await browser.execute(() => (window as any).__yoaiMap?.placed?.() ?? [])) as Placed[]);
+// (A page that is changing answers nothing at all: that is no circles yet.)
+const circles = async () => (((await browser.execute(() => (window as any).__yoaiMap?.placed?.() ?? [])) ?? []) as Placed[]);
 const placed = async () => (await circles()).filter((p) => !p.id.startsWith("group:"));
 /** The Map's sentence without the conversations it counts, which arrive as memory reads them. */
 const sentence = async () => (await textOf('[data-testid="map-sentence"]')).replace(/, \d[\d,]* conversations?/, "");
@@ -315,5 +316,65 @@ describe("the Map", () => {
     // The conversation opens in the record.
     await press(await $('[data-testid="map-group-conversation"]'));
     await browser.waitUntil(async () => (await browser.getUrl()).includes("/memory"), { timeout: 30_000, timeoutMsg: "the record did not open" });
+  });
+  it("holds what an AI was given: a folder of documents and a skill, on that AI's map and marked on everyone's", async function () {
+    this.timeout(600_000);
+    // A folder with two notes, given to the first AI only; a skill, chosen for the same AI only.
+    const folder = mkdtempSync(join(tmpdir(), "yoai-map-folder-"));
+    writeFileSync(join(folder, "ovens.md"), "# Ovens\n\nThe deck oven bakes evenly.\n");
+    writeFileSync(join(folder, "mixers.md"), "# Mixers\n\nThe twenty quart mixer is enough.\n");
+    const home = process.env.YOAI_E2E_HOME ?? resolve(process.cwd(), "e2e/profile");
+    const skill = join(home, ".your-own-ai-build", "skills", "bread-schedule");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "---\nname: bread-schedule\ndescription: Plans a day of baking from the orders.\n---\n\nList the orders, then the bakes in order.\n");
+    await browser.url("tauri://localhost/chat/");
+    await waitForChat();
+    const ais = await browser.execute(async (name: string) => {
+      const t = (window as any).__TAURI__;
+      const store = await t.store.load(await t.core.invoke("profile_store_path", { name: "ai-data.json" }));
+      const list = ((await store.get("custom-ais")) || []) as { id: string; name: string; skills?: string[] }[];
+      list[0].skills = [name];
+      await store.set("custom-ais", list);
+      await store.save();
+      return list.map((a) => ({ id: a.id, name: a.name }));
+    }, "bread-schedule");
+    expect(ais.length).toBeGreaterThan(1);
+    await invoke("corpus_folder_add", { path: folder, aiId: ais[0].id, kind: null });
+    await invokeLong("corpus_folder_sync", { folderId: null }, 300_000).catch(() => null);
+    const name = folder.split("/").pop()!;
+
+    // On everyone's map: both are there, marked as not for every AI.
+    await openMemory();
+    await browser.waitUntil(async () => (await circles()).some((c) => c.id.startsWith("group:folder:")) && (await circles()).some((c) => c.id === "group:skill:bread-schedule"), { timeout: 60_000, timeoutMsg: `the folder and the skill have no circles: ${JSON.stringify((await circles()).map((c) => c.id))}` });
+    await shot("memory-map-given");
+    const folderCircle = (await circles()).find((c) => c.id.startsWith("group:folder:"))!;
+    expect(folderCircle.name).toBe(name);
+    await browser.execute((id: string) => (window as any).__yoaiMap.select(id), folderCircle.id);
+    await (await $('[data-testid="map-given-name"]')).waitForExist({ timeout: 20_000 });
+    expect(await textOf('[data-testid="map-given-name"]')).toBe(name);
+    expect(await textOf('[data-testid="map-given-who"]')).toBe(`Only ${ais[0].name} has it.`);
+    console.log(`e2e: the folder's panel: ${await textOf('[data-testid="map-given-words"]')} | ${await textOf('[data-testid="map-given-who"]')}`);
+    await browser.execute(() => (window as any).__yoaiMap.select("group:skill:bread-schedule"));
+    await browser.waitUntil(async () => (await textOf('[data-testid="map-given-name"]')) === "bread-schedule", { timeout: 20_000, timeoutMsg: "the skill's panel did not show" });
+    expect(await textOf('[data-testid="map-given-detail"]')).toBe("Plans a day of baking from the orders.");
+    expect(await textOf('[data-testid="map-given-who"]')).toBe(`Only ${ais[0].name} has it.`);
+    await shot("memory-map-skill-panel");
+
+    // The List holds them too.
+    await press(await $('[data-testid="map-mode-list"]'));
+    const rows = (await browser.execute(() => Array.from(document.querySelectorAll('[data-testid="map-group-row"]')).map((r) => `${(r as HTMLElement).dataset.kind}: ${(r as HTMLElement).innerText.replace(/\s+/g, " ")}`))) as string[];
+    console.log(`e2e: the list's rows for what was given: ${JSON.stringify(rows.filter((r) => /^(folder|skill)/.test(r)))}`);
+    expect(rows.some((r) => r.startsWith(`folder: ${name}`))).toBe(true);
+    expect(rows.some((r) => r.startsWith("skill: bread-schedule"))).toBe(true);
+    await press(await $('[data-testid="map-mode-map"]'));
+
+    // On the map of an AI that was not given them, neither is there.
+    await press(await $(`[data-testid="memory-owner-ai"][data-ai-id="${ais[1].id}"]`));
+    await browser.waitUntil(async () => (await textOf('[data-testid="map-sentence"]')).startsWith(`What ${ais[1].name} can use`), { timeout: 30_000, timeoutMsg: "the other AI's map did not show" });
+    await browser.pause(3_000);
+    expect((await circles()).some((c) => c.id.startsWith("group:folder:") || c.id.startsWith("group:skill:"))).toBe(false);
+    // And on the map of the AI that has them, both are.
+    await press(await $(`[data-testid="memory-owner-ai"][data-ai-id="${ais[0].id}"]`));
+    await browser.waitUntil(async () => (await circles()).some((c) => c.id.startsWith("group:folder:")) && (await circles()).some((c) => c.id === "group:skill:bread-schedule"), { timeout: 30_000, timeoutMsg: "the AI that has them does not show them" });
   });
 });

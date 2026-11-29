@@ -145,7 +145,20 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
     body.addColorStop(1, mix(col, C.bg, 0.3));
     ctx.fillStyle = body;
     ctx.beginPath();
-    ctx.arc(n.x, n.y, r, 0, TAU);
+    // What it is, by shape as well as color: a folder of documents is a
+    // rounded square, a skill a diamond, everything else a circle.
+    if (n.group === "folder") {
+      const side = r * 1.7;
+      ctx.roundRect(n.x - side / 2, n.y - side / 2, side, side, r * 0.35);
+    } else if (n.group === "skill") {
+      ctx.moveTo(n.x, n.y - r * 1.15);
+      ctx.lineTo(n.x + r * 1.15, n.y);
+      ctx.lineTo(n.x, n.y + r * 1.15);
+      ctx.lineTo(n.x - r * 1.15, n.y);
+      ctx.closePath();
+    } else {
+      ctx.arc(n.x, n.y, r, 0, TAU);
+    }
     ctx.fill();
     // The ring says who can use it, by pattern as well as color.
     ctx.setLineDash(n.audience === "ai" || n.audience === "local" ? [6 / k, 4 / k] : n.audience === "project" ? [1.5 / k, 4 / k] : n.audience === "mixed" ? [10 / k, 3 / k, 1.5 / k, 3 / k] : []);
@@ -157,7 +170,7 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
     ctx.stroke();
     ctx.setLineDash([]);
     // A circle that stands for many things has a second ring: it opens.
-    if (n.group) {
+    if (n.group && n.group !== "skill") {
       ctx.lineWidth = 1 / k;
       ctx.strokeStyle = rgba(col, 0.5);
       ctx.beginPath();
@@ -377,13 +390,13 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
           id: GROUP_ID + g.id,
           name: g.name,
           items: g.kept,
-          weight: g.conversations + g.subjects + g.kept,
+          weight: g.conversations + g.subjects + g.kept + (g.documents ?? 0),
           words: groupWords(g),
           group: g.kind,
-          audience: "all",
+          audience: g.audience ?? "all",
           you: false,
           suggested: false,
-          color: g.kind === "project" ? pick(g.project) : () => C.quiet,
+          color: g.kind === "project" ? pick(g.project) : g.kind === "folder" ? () => C.second : g.kind === "skill" ? () => C.primary : () => C.quiet,
         });
       if (data.centerProject) want.unshift({ id: center, name: data.centerProject.name, items: 0, weight: 0, words: "", group: null, audience: "project", you: false, suggested: false, color: pick(data.centerProject.id) });
       const ids = new Set(want.map((w) => w.id));
