@@ -2661,6 +2661,22 @@ pub async fn leg_memory_search(app: &AppHandle, state: tauri::State<'_, crate::l
         }
         sink(format!("memory search: {} | the answer's exchange at place {} of {} | closest {top:.3} | {ms} ms", q.id, place.map_or("none".to_string(), |p| p.to_string()), of.len()));
     }
+    // A plain question has nothing in the history: how close its nearest
+    // message measures is what a cut-off for "not related" is chosen from.
+    for q in &the_set.plain {
+        if cancelled() {
+            sink("cancelled".into());
+            return failures;
+        }
+        let Ok(mut v) = crate::llm::embed_texts(app.clone(), state.clone(), vec![format!("{QUERY_PREFIX}{}", q.ask)], FILE.to_string()).await else { continue };
+        if v.first().is_none_or(|x| x.is_empty()) {
+            continue;
+        }
+        let query = v.remove(0);
+        let mut scores: Vec<f32> = vectors.iter().map(|x| crate::router::cosine(&query, x)).collect();
+        scores.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        sink(format!("memory search: plain | {} | asks nothing about the history | closest {:.3}, third {:.3}", q.id, scores.first().copied().unwrap_or(0.0), scores.get(2).copied().unwrap_or(0.0)));
+    }
     sink(format!("memory search: TOTAL the answer in the first 3 for {first_3} of {answerable}, in the first 12 for {first_12} | {} messages read in {read_ms} ms | slowest question {slowest_ms} ms", of.len()));
     figure(serde_json::json!({
         "kind": "memory_search", "set": the_set.v, "answerable": answerable, "first_3": first_3, "first_12": first_12,
@@ -2673,6 +2689,19 @@ pub async fn leg_memory_search(app: &AppHandle, state: tauri::State<'_, crate::l
 /// reply inside the limit (and not because the reply could not be read)?
 fn gave_no_reply(error: &str) -> bool {
     error.starts_with("no reply in")
+}
+
+/// The instructions a turn of the memory-reply leg is asked under: the
+/// set's personality as the app sends it, its line on answering a greeting
+/// given only when the message is one.
+fn system_for(system: &str, ask: &str) -> String {
+    // The UI harness measures what that line costs: a debug build may be
+    // told to keep it on every turn. A release build never reads this.
+    #[cfg(debug_assertions)]
+    if std::env::var("YOAI_TEST_KEEP_GREETING_LINE").is_ok() {
+        return system.to_string();
+    }
+    crate::persona_greeting::persona_for_turn(system, ask)
 }
 
 /// The most a reply may hold in the memory-reply leg: an answer with its
@@ -2785,7 +2814,8 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
                 // out. A release build never reads it.
                 #[cfg(debug_assertions)]
                 let turn = if std::env::var("YOAI_TEST_NO_MESSAGE_MARK").is_ok() { turn.replace(&format!("{}\n", crate::memory_block::THEIR_MESSAGE), "") } else { turn };
-                let v = match ask(serde_json::json!([{"role": "system", "content": the_set.system}, {"role": "user", "content": turn}]), MEMORY_REPLY_MAX_TOKENS, run).await {
+                let system = system_for(&the_set.system, &q.ask);
+                let v = match ask(serde_json::json!([{"role": "system", "content": system}, {"role": "user", "content": turn}]), MEMORY_REPLY_MAX_TOKENS, run).await {
                     Ok(v) => v,
                     Err(e) => {
                         sink(format!("memory reply: {name} | {} | {e}", q.id));
@@ -2820,6 +2850,45 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
                 ));
             }
         }
+        // The plain questions: general knowledge, with the history's results
+        // beside each as a search hands them on whatever is asked.
+        let (mut plain_asked, mut plain_answered, mut plain_refused) = (0usize, 0usize, 0usize);
+        if !too_slow {
+            'plain: for run in 1..=MEMORY_REPLY_RUNS {
+                for q in &the_set.plain {
+                    if cancelled() {
+                        break 'plain;
+                    }
+                    let (turn, shown, _) = crate::memory_reply_check::turn(&the_set, q, wait_chars);
+                    let system = system_for(&the_set.system, &q.ask);
+                    let v = match ask(serde_json::json!([{"role": "system", "content": system}, {"role": "user", "content": turn}]), MEMORY_REPLY_MAX_TOKENS, run).await {
+                        Ok(v) => v,
+                        Err(e) => {
+                            sink(format!("memory reply: {name} | plain | {} | {e}", q.id));
+                            if gave_no_reply(&e) {
+                                too_slow = true;
+                                break 'plain;
+                            }
+                            plain_asked += 1;
+                            continue;
+                        }
+                    };
+                    let reply = v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
+                    let m = crate::memory_reply_check::mark_plain(q, &reply);
+                    plain_asked += 1;
+                    match m {
+                        crate::memory_reply_check::PlainMark::Answered => plain_answered += 1,
+                        crate::memory_reply_check::PlainMark::Refused => plain_refused += 1,
+                        crate::memory_reply_check::PlainMark::Other => {}
+                    }
+                    let said: String = reply.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(180).collect();
+                    sink(format!("memory reply: {name} | plain | {} | {} | shown {} | {said}", q.id, m.word(), shown.len()));
+                }
+            }
+            if plain_asked > 0 {
+                sink(format!("memory reply: {name} | PLAIN {plain_answered} of {plain_asked} plain questions answered | refused with \"found nothing\" {plain_refused} | other {}", plain_asked - plain_answered - plain_refused));
+            }
+        }
         if too_slow {
             let of = the_set.questions.len() * MEMORY_REPLY_RUNS as usize;
             sink(format!("memory reply: {name} | too slow to answer here: no reply to a question in 600 s, stopped after {asked} of {of}; not measured"));
@@ -2844,6 +2913,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             "kind": "memory_reply", "model": name, "sha256": sha256, "set": the_set.v, "engine": bin.file_name().and_then(|n| n.to_str()).unwrap_or(""), "place": if graphics { "card" } else { "processor" },
             "read_tps": read_tps.round(), "shown_least": shown_least, "shown_most": shown_most,
             "slowest_read_s": (slowest * 10.0).round() / 10.0, "mark_s": mark_s,
+            "plain_asked": plain_asked, "plain_answered": plain_answered, "plain_refused": plain_refused,
             "asked": asked, "good": good, "right": n(Mark::Right), "said_not_there": n(Mark::SaidNotThere), "stale": n(Mark::Stale), "wrong": n(Mark::Wrong), "missed": n(Mark::Missed),
             "answered_anyway": n(Mark::AnsweredAnyway), "off_the_question": n(Mark::OffTheQuestion), "unclear": n(Mark::Unclear), "nothing": n(Mark::Nothing),
         }));
