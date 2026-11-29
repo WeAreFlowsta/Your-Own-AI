@@ -6,7 +6,7 @@
 // YOAI_E2E_LONG.
 import { waitForChat, invoke, invokeLong } from "./_helpers";
 
-const MARKERS = ["<turn|>", "<end_of_turn>", "<|im_end|>", "<|eot_id|>", "<|endoftext|>", "<|end|>", "</s>"];
+const MARKERS = ["<eos>", "<turn|>", "<end_of_turn>", "<|im_end|>", "<|eot_id|>", "<|endoftext|>", "<|end|>", "</s>"];
 const TOOL = {
   type: "function",
   function: {

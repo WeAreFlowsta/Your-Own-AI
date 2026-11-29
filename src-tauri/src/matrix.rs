@@ -360,6 +360,27 @@ pub async fn leg_memory_grade(app: &AppHandle, bin: &Path, dir: &Path, loaded: O
 
 /// Spawn a server binary on the bench port and wait for /health. Works for
 /// llama-server and the MLX server alike (same probe).
+/// The arguments a bench engine is started with: the caller's, and for the
+/// llama.cpp engine the one that keeps no states of past prompts. The MLX
+/// engine does not know that argument and refuses to start when given it
+/// (every MLX model "exited during load: exit status: 64" on a Mac).
+fn bench_engine_args(bin: &Path, mut args: Vec<String>) -> Vec<String> {
+    let mlx = bin.file_name().is_some_and(|n| n == "SwiftLM");
+    if !mlx && !args.iter().any(|a| a == "--cache-ram") {
+        args.extend(["--cache-ram".to_string(), "0".to_string()]);
+    }
+    args
+}
+
+/// Does a model run on this computer's graphics hardware, as the app's own
+/// chat puts it? A separate card with room, or an Apple Silicon Mac, whose
+/// one memory is its card: the engine's device list names no card there,
+/// and a leg that read that as "no graphics" measured a Mac on its
+/// processor alone, several times slower than its chat is.
+fn on_graphics(card: Option<f64>) -> bool {
+    card.is_some() || cfg!(all(target_os = "macos", target_arch = "aarch64"))
+}
+
 async fn spawn_bench_server(
     bin: &Path,
     work_dir: &Path,
@@ -371,10 +392,7 @@ async fn spawn_bench_server(
     // the engine keeps the states of past prompts in memory, up to 8 GB of
     // them: a long leg (36 questions of a model that writes at length) grew
     // past 6 GB and was stopped for memory. It keeps none here.
-    let mut args = args;
-    if !args.iter().any(|a| a == "--cache-ram") {
-        args.extend(["--cache-ram".to_string(), "0".to_string()]);
-    }
+    let args = bench_engine_args(bin, args);
     let child = bench_command(bin, &args)
         .current_dir(work_dir)
         .stdout(Stdio::null())
@@ -896,6 +914,9 @@ fn chat_models_in(dir: &Path) -> Vec<String> {
             rd.flatten()
                 .filter_map(|e| e.file_name().to_str().map(String::from))
                 .filter(|n| n.ends_with(".gguf") && !n.to_lowercase().contains("mmproj") && !crate::doc_reader::is_reader_file(n))
+                // A speed-up file belongs to a chat model and is not one:
+                // asked to chat by itself it does not load.
+                .filter(|n| !crate::llm::is_draft_file(dir, n))
                 .filter(|n| crate::gguf::read_meta(&dir.join(n)).map(|m| !m.is_embedding()).unwrap_or(false))
                 .collect()
         })
@@ -2500,7 +2521,7 @@ pub async fn leg_first_reply(bin: &Path, dir: &Path, sink: Sink<'_>) -> Vec<Stri
         }
         let ctx = 8192u64;
         let mut places: Vec<(&str, Vec<String>)> = Vec::new();
-        if card.is_some() {
+        if on_graphics(card) {
             let mut a: Vec<String> = Vec::new();
             if let Some(n) = moe_decision(&meta, size, ctx, card).filter(|n| *n > 0) {
                 if (n as usize) < meta.expert_bytes_per_layer.len() {
@@ -2680,7 +2701,8 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
     let card = free_vram_gb(bin);
     let the_set = set();
     // The wait the block is held to, and the mark it is read against.
-    let mark_s = if card.is_some() { 10.0 } else { 30.0 };
+    let graphics = on_graphics(card);
+    let mark_s = if graphics { 10.0 } else { 30.0 };
     for name in chat_models_in(dir) {
         if cancelled() {
             sink("cancelled".into());
@@ -2701,7 +2723,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             "--ctx-size".into(), ctx.to_string(), "--fit".into(), "off".into(),
             "--model".into(), name.clone(),
         ];
-        if card.is_some() {
+        if graphics {
             if let Some(n) = moe_decision(&meta, size, ctx, card).filter(|n| *n > 0) {
                 if (n as usize) < meta.expert_bytes_per_layer.len() {
                     args.extend(["--n-cpu-moe".to_string(), n.to_string()]);
@@ -2803,7 +2825,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             sink(format!("memory reply: {name} | too slow to answer here: no reply to a question in 600 s, stopped after {asked} of {of}; not measured"));
             let sha256 = crate::model_hash::ensure(app, &name).await;
             figure(serde_json::json!({
-                "kind": "memory_reply", "model": name, "sha256": sha256, "set": the_set.v, "engine": bin.file_name().and_then(|n| n.to_str()).unwrap_or(""), "place": if card.is_some() { "card" } else { "processor" },
+                "kind": "memory_reply", "model": name, "sha256": sha256, "set": the_set.v, "engine": bin.file_name().and_then(|n| n.to_str()).unwrap_or(""), "place": if graphics { "card" } else { "processor" },
                 "read_tps": read_tps.round(), "too_slow": true, "asked": asked, "good": good,
             }));
             continue;
@@ -2819,7 +2841,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
         ));
         let sha256 = crate::model_hash::ensure(app, &name).await;
         figure(serde_json::json!({
-            "kind": "memory_reply", "model": name, "sha256": sha256, "set": the_set.v, "engine": bin.file_name().and_then(|n| n.to_str()).unwrap_or(""), "place": if card.is_some() { "card" } else { "processor" },
+            "kind": "memory_reply", "model": name, "sha256": sha256, "set": the_set.v, "engine": bin.file_name().and_then(|n| n.to_str()).unwrap_or(""), "place": if graphics { "card" } else { "processor" },
             "read_tps": read_tps.round(), "shown_least": shown_least, "shown_most": shown_most,
             "slowest_read_s": (slowest * 10.0).round() / 10.0, "mark_s": mark_s,
             "asked": asked, "good": good, "right": n(Mark::Right), "said_not_there": n(Mark::SaidNotThere), "stale": n(Mark::Stale), "wrong": n(Mark::Wrong), "missed": n(Mark::Missed),
@@ -3796,6 +3818,15 @@ mod mode_leg_tests {
 #[cfg(test)]
 mod memory_grade_tests {
     use super::*;
+
+    #[test]
+    fn the_mlx_engine_is_not_given_an_argument_it_does_not_know() {
+        let ours = vec!["--model".to_string(), "m".to_string()];
+        assert_eq!(bench_engine_args(Path::new("/engines/mlx-b700/SwiftLM"), ours.clone()), ours);
+        assert_eq!(bench_engine_args(Path::new("/bin/yourowai-llama-server"), ours.clone()), vec!["--model", "m", "--cache-ram", "0"]);
+        let set = vec!["--cache-ram".to_string(), "512".to_string()];
+        assert_eq!(bench_engine_args(Path::new("llama-server.exe"), set.clone()), set);
+    }
 
     #[test]
     fn a_question_with_no_reply_ends_the_model_and_an_unreadable_reply_does_not() {
