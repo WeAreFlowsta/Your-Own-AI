@@ -75,6 +75,12 @@ async function untilOffered(): Promise<{ question: string; given: number; found:
     const s = await lastSearch(1);
     console.log(`e2e: LOOK FURTHER "${question}": given ${s.given} of ${s.found}, closest only ${s.closest_only === true}`);
     expect(s.ran).toBe(true);
+    // Nothing related to this one was found, so nothing was given and
+    // there is nothing further to look through: the next question.
+    if (s.found === 0) {
+      expect(await (await offer()).isExisting()).toBe(false);
+      continue;
+    }
     expect(s.closest_only).toBe(true);
     expect(s.given!).toBeLessThan(s.found!);
     if (await (await offer()).isExisting()) return { question, given: s.given!, found: s.found! };
