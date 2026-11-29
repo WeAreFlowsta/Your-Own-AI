@@ -2825,7 +2825,8 @@ fn others_took_card(free_after_load: u64, helpers_mib: u64, free_now: u64) -> bo
 /// Give the graphics card and the memory back: after 15 minutes with our app idle, when another program
 /// is using the card or memory is short, the chat model unloads. The next
 /// reply loads it again ("Loading ..." on its bubble). Never during a reply,
-/// a load, or a turn of the person's.
+/// a load, a turn of the person's, or a measurement run; and never on a
+/// figure from before the model now loaded.
 pub fn start_idle_unload(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -2833,6 +2834,11 @@ pub fn start_idle_unload(app: &AppHandle) {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
             let idle = crate::machine::own_idle_secs();
             if idle < IDLE_UNLOAD_SECS {
+                continue;
+            }
+            // A measurement run loads and uses models with nobody at the
+            // keyboard: that is use, not idleness.
+            if crate::matrix::matrix_running() {
                 continue;
             }
             let st = app.state::<LLMState>();
@@ -6369,6 +6375,10 @@ async fn load_model_inner(
     // Mark the load in flight so routing sees an incumbent for the whole
     // load window (cleared at the single exit below).
     *state.loading_model.lock().await = Some(filename.clone());
+    // The figure kept from the last load says nothing about this one: until
+    // this load is measured, its own fill of the card must not read as
+    // another program's.
+    FREE_AFTER_LOAD_MIB.store(0, std::sync::atomic::Ordering::SeqCst);
 
     // Stop existing server if running - and the helpers leave the card
     // first: the incoming model gets all of it.
