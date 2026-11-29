@@ -231,17 +231,8 @@ pub async fn leg_memory_grade(app: &AppHandle, bin: &Path, dir: &Path, loaded: O
     // model, not a projector) - the fit verdict is for the chat server's
     // context; the bench serves one model at a time with the chat model
     // unloaded, and a load that fails is reported, not fatal.
-    let mut models: Vec<String> = std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten()
-                .filter_map(|e| e.file_name().to_str().map(String::from))
-                .filter(|n| n.ends_with(".gguf") && !n.to_lowercase().contains("mmproj") && !crate::doc_reader::is_reader_file(n))
-                .filter(|n| crate::gguf::read_meta(&dir.join(n)).map(|m| !m.is_embedding()).unwrap_or(false))
-                .collect()
-        })
-        .unwrap_or_default();
-    models.sort();
-    models.dedup();
+    // A speed-up file is not a chat model: left out, as everywhere.
+    let models = chat_models_in(dir);
     if models.is_empty() {
         sink("no chat model to grade".into());
         return failures;
@@ -972,8 +963,7 @@ pub async fn leg_grade(app: &AppHandle, bin: &Path, dir: &Path, redo: bool, sink
         .iter()
         .filter(|m| {
             let hash = hashes.get(*m).cloned().flatten();
-            let have = crate::local_results::for_file(m);
-            let has_questions = have.and_then(|r| r.questions.as_ref()).is_some_and(|q| q.set == QUALITY_HARD_SET);
+            let has_questions = crate::local_results::questions_for(m).is_some_and(|q| q.set == QUALITY_HARD_SET);
             let has_memory = crate::local_results::memory_for(m, hash.as_deref(), memory_set).is_some();
             redo || !(has_questions && has_memory)
         })
@@ -1062,17 +1052,8 @@ pub async fn leg_grade(app: &AppHandle, bin: &Path, dir: &Path, redo: bool, sink
 pub async fn leg_quality(bin: &Path, dir: &Path, loaded: Option<&str>, sink: Sink<'_>) -> Vec<String> {
     use std::time::Duration;
     let mut failures = Vec::new();
-    let mut models: Vec<String> = std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten()
-                .filter_map(|e| e.file_name().to_str().map(String::from))
-                .filter(|n| n.ends_with(".gguf") && !n.to_lowercase().contains("mmproj") && !crate::doc_reader::is_reader_file(n))
-                .filter(|n| crate::gguf::read_meta(&dir.join(n)).map(|m| !m.is_embedding()).unwrap_or(false))
-                .collect()
-        })
-        .unwrap_or_default();
-    models.sort();
-    models.dedup();
+    // A speed-up file is not a chat model: left out, as everywhere.
+    let models = chat_models_in(dir);
     if models.is_empty() {
         sink("no chat model to grade".into());
         return failures;
@@ -1298,17 +1279,8 @@ const MODE_GOLD: &[(&str, &str)] = &[
 pub async fn leg_turn_mode(bin: &Path, dir: &Path, loaded: Option<&str>, sink: Sink<'_>) -> Vec<String> {
     use std::time::Duration;
     let mut failures = Vec::new();
-    let mut models: Vec<String> = std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten()
-                .filter_map(|e| e.file_name().to_str().map(String::from))
-                .filter(|n| n.ends_with(".gguf") && !n.to_lowercase().contains("mmproj") && !crate::doc_reader::is_reader_file(n))
-                .filter(|n| crate::gguf::read_meta(&dir.join(n)).map(|m| !m.is_embedding()).unwrap_or(false))
-                .collect()
-        })
-        .unwrap_or_default();
-    models.sort();
-    models.dedup();
+    // A speed-up file is not a chat model: left out, as everywhere.
+    let models = chat_models_in(dir);
     if models.is_empty() {
         sink("no chat model to grade".into());
         return failures;
@@ -2894,7 +2866,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             sink(format!("memory reply: {name} | too slow to answer here: no reply to a question in 600 s, stopped after {asked} of {of}; not measured"));
             let sha256 = crate::model_hash::ensure(app, &name).await;
             figure(serde_json::json!({
-                "kind": "memory_reply", "model": name, "sha256": sha256, "set": the_set.v, "engine": bin.file_name().and_then(|n| n.to_str()).unwrap_or(""), "place": if graphics { "card" } else { "processor" },
+                "kind": "memory_reply", "model": name, "sha256": sha256, "set": the_set.v, "engine": bin.file_name().and_then(|n| n.to_str()).unwrap_or(""), "place": crate::memory_answers::place_word(graphics),
                 "read_tps": read_tps.round(), "too_slow": true, "asked": asked, "good": good,
             }));
             continue;
@@ -2910,7 +2882,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
         ));
         let sha256 = crate::model_hash::ensure(app, &name).await;
         figure(serde_json::json!({
-            "kind": "memory_reply", "model": name, "sha256": sha256, "set": the_set.v, "engine": bin.file_name().and_then(|n| n.to_str()).unwrap_or(""), "place": if graphics { "card" } else { "processor" },
+            "kind": "memory_reply", "model": name, "sha256": sha256, "set": the_set.v, "engine": bin.file_name().and_then(|n| n.to_str()).unwrap_or(""), "place": crate::memory_answers::place_word(graphics),
             "read_tps": read_tps.round(), "shown_least": shown_least, "shown_most": shown_most,
             "slowest_read_s": (slowest * 10.0).round() / 10.0, "mark_s": mark_s,
             "plain_asked": plain_asked, "plain_answered": plain_answered, "plain_refused": plain_refused,
@@ -2920,7 +2892,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
         // Kept on this computer: routing reads it for questions memory has something for.
         crate::memory_answers::note(app, &name, sha256, crate::memory_answers::Answers {
             set: the_set.v,
-            place: if graphics { "card" } else { "processor" }.to_string(),
+            place: crate::memory_answers::place_word(graphics).to_string(),
             asked: asked as u32,
             right: n(Mark::Right) as u32,
             bad: (n(Mark::Stale) + n(Mark::Wrong) + n(Mark::AnsweredAnyway)) as u32,
@@ -3647,8 +3619,15 @@ pub async fn matrix_run(
                                 }
                             }
                         }
+                        // Where models share the computer's own memory (an
+                        // Apple Silicon Mac, a computer with no card), a
+                        // loaded model leaves less for the next: the
+                        // grades are right to move.
+                        let shared = cfg!(all(target_os = "macos", target_arch = "aarch64")) || crate::llm::available_vram_mib(&app).await.is_none();
                         if drift == 0 {
                             sink(format!("  {} models graded the same with {} loaded - OK", baseline.len(), name));
+                        } else if shared {
+                            sink(format!("  {drift} grade(s) moved while {name} was loaded - expected here: models share the computer's memory"));
                         } else {
                             failures.push(format!("grade drift: {drift} grade(s) changed while {name} was loaded"));
                         }

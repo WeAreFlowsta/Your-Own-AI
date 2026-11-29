@@ -113,7 +113,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   model is measured on answering from memory. When memory has something
   for your question and the model in hand is measured poor at this, a
   clearly better installed model answers that turn, and the reply's note
-  says so. A model nobody has measured is left as it is.
+  says so. A model nobody has measured is left as it is. A Mac goes by
+  results measured on a Mac where there are some.
 - **Project work skips a model measured unable to do it,** when another
   model that can is installed.
 
