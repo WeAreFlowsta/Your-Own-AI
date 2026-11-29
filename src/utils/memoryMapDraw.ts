@@ -4,12 +4,16 @@
  * by the force-graph library; every color is read from the app's own theme
  * variables, so a theme needs no drawing code of its own.
  */
-import type { MapLink, MapProject, MapSubject } from "./memoryMap";
+import type { MapGroup, MapLink, MapProject, MapSubject } from "./memoryMap";
+import { groupWords, subjectWords } from "./memoryMap";
 
 export interface MapData {
   subjects: MapSubject[];
   links: MapLink[];
   projects: MapProject[];
+  /** Circles that stand for many things and open: conversations by where
+   *  they came from, a project known by its conversations, "Earlier". */
+  groups?: MapGroup[];
   /** The project whose name stands at the center; About you otherwise. */
   centerProject?: { id: string; name: string } | null;
 }
@@ -31,6 +35,12 @@ interface Node {
   id: string;
   name: string;
   items: number;
+  /** What its size comes from: everything it holds or stands for. */
+  weight: number;
+  /** The count said under its name. */
+  words: string;
+  /** A circle that stands for many things, and which kind. */
+  group: MapGroup["kind"] | null;
   audience: MapSubject["audience"];
   color: string;
   you: boolean;
@@ -48,6 +58,8 @@ type Link = { source: string | Node; target: string | Node; w: number };
 
 const TAU = Math.PI * 2;
 const PROJECT_ID = "project:";
+/** The id of a group's circle: never a subject's id. */
+export const GROUP_ID = "group:";
 
 function rgb(color: string): [number, number, number] {
   let h = color.trim().replace("#", "");
@@ -64,10 +76,17 @@ const mix = (a: string, b: string, t: number) => {
   return `rgb(${[0, 1, 2].map((i) => Math.round(x[i] + (y[i] - x[i]) * t)).join(",")})`;
 };
 
-/** A circle's size from how much it holds. */
+/** A circle's size from how much it holds, on a gentle scale: up to 80
+ *  things it grows as before, past that only a little for every ten times
+ *  more, so a folder of thousands is clearly the bigger circle and does
+ *  not fill the frame. */
+export function sizeOf(weight: number): number {
+  const w = Math.max(weight, 1);
+  return 7 + Math.sqrt(Math.min(w, 80)) * 4.3 + (w > 80 ? Math.log10(w / 80) * 9 : 0);
+}
 function radius(n: Node): number {
   if (n.center && !n.you) return 30;
-  const r = 7 + Math.sqrt(Math.max(n.items, 1)) * 4.3;
+  const r = sizeOf(n.weight);
   return n.you && !n.center ? r * 0.7 : r;
 }
 
@@ -137,8 +156,16 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
     ctx.arc(n.x, n.y, r + 5 / k, 0, TAU);
     ctx.stroke();
     ctx.setLineDash([]);
+    // A circle that stands for many things has a second ring: it opens.
+    if (n.group) {
+      ctx.lineWidth = 1 / k;
+      ctx.strokeStyle = rgba(col, 0.5);
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r + 10 / k, 0, TAU);
+      ctx.stroke();
+    }
     // The name, the same size on screen at every zoom; a small subject shows its name once zoomed in.
-    if (grow > 0.6 && (sel || hov || r * k > 13 || n.center || n.you)) {
+    if (grow > 0.6 && (sel || hov || r * k > 13 || n.center || n.you || n.group)) {
       const fs = 12 / k;
       const y = n.y + r + 9 / k + fs * 0.8;
       ctx.font = `${sel || n.center || n.you ? 600 : 500} ${fs}px 'Plus Jakarta Sans', system-ui, sans-serif`;
@@ -150,9 +177,9 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
       ctx.strokeText(n.name, n.x, y);
       ctx.fillStyle = n.suggested ? C.muted : C.text;
       ctx.fillText(n.name, n.x, y);
-      if (!(n.center && !n.you) && (sel || hov || k > 1.5)) {
+      if (!(n.center && !n.you) && (sel || hov || k > 1.5 || n.group)) {
         ctx.font = `400 ${fs * 0.86}px 'Plus Jakarta Sans', system-ui, sans-serif`;
-        const words = `${n.items} ${n.items === 1 ? "item" : "items"}`;
+        const words = n.words;
         ctx.strokeText(words, n.x, y + fs * 1.25);
         ctx.fillStyle = C.second;
         ctx.fillText(words, n.x, y + fs * 1.25);
@@ -333,19 +360,35 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
         return s == null ? C.quiet : (C.projects[s] ?? C.quiet);
       };
       const center = data.centerProject ? PROJECT_ID + data.centerProject.id : (data.subjects.find((s) => s.kind === "about_you")?.id ?? "");
-      const want: { id: string; name: string; items: number; audience: MapSubject["audience"]; you: boolean; suggested: boolean; color: () => string }[] = data.subjects.map((s) => ({
+      const want: { id: string; name: string; items: number; weight: number; words: string; group: MapGroup["kind"] | null; audience: MapSubject["audience"]; you: boolean; suggested: boolean; color: () => string }[] = data.subjects.map((s) => ({
         id: s.id,
         name: s.name,
         items: s.items,
+        weight: s.items + (s.conversations ?? 0),
+        words: subjectWords(s),
+        group: null,
         audience: s.audience,
         you: s.kind === "about_you",
         suggested: !s.nameAccepted && s.kind === "conversation",
         color: pick(s.project),
       }));
-      if (data.centerProject) want.unshift({ id: center, name: data.centerProject.name, items: 0, audience: "project", you: false, suggested: false, color: pick(data.centerProject.id) });
+      for (const g of data.groups ?? [])
+        want.push({
+          id: GROUP_ID + g.id,
+          name: g.name,
+          items: g.kept,
+          weight: g.conversations + g.subjects + g.kept,
+          words: groupWords(g),
+          group: g.kind,
+          audience: "all",
+          you: false,
+          suggested: false,
+          color: g.kind === "project" ? pick(g.project) : () => C.quiet,
+        });
+      if (data.centerProject) want.unshift({ id: center, name: data.centerProject.name, items: 0, weight: 0, words: "", group: null, audience: "project", you: false, suggested: false, color: pick(data.centerProject.id) });
       const ids = new Set(want.map((w) => w.id));
       const links: Link[] = data.links.filter((l) => ids.has(l.a) && ids.has(l.b)).map((l) => ({ source: l.a, target: l.b, w: l.times }));
-      const now = JSON.stringify([center, want.map((w) => [w.id, w.items]), links.map((l) => [l.source, l.target, l.w])]);
+      const now = JSON.stringify([center, want.map((w) => [w.id, w.items, w.weight]), links.map((l) => [l.source, l.target, l.w])]);
       const same = now === drawn;
       drawn = now;
       const added = want.filter((w) => !nodes.has(w.id)).length;
@@ -355,10 +398,10 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
         let n = nodes.get(w.id);
         if (!n) {
           const a = Math.random() * TAU;
-          n = { id: w.id, name: w.name, items: w.items, audience: w.audience, color: w.color(), you: w.you, center: false, suggested: w.suggested, born: performance.now(), x: Math.cos(a) * 60, y: Math.sin(a) * 60 };
+          n = { id: w.id, name: w.name, items: w.items, weight: w.weight, words: w.words, group: w.group, audience: w.audience, color: w.color(), you: w.you, center: false, suggested: w.suggested, born: performance.now(), x: Math.cos(a) * 60, y: Math.sin(a) * 60 };
           nodes.set(w.id, n);
         }
-        Object.assign(n, { name: w.name, items: w.items, audience: w.audience, color: w.color(), you: w.you, suggested: w.suggested, center: w.id === center });
+        Object.assign(n, { name: w.name, items: w.items, weight: w.weight, words: w.words, group: w.group, audience: w.audience, color: w.color(), you: w.you, suggested: w.suggested, center: w.id === center });
         [n.fx, n.fy] = w.id === center ? [0, 0] : [undefined, undefined];
         colorOf.set(w.id, w.color);
         return n;

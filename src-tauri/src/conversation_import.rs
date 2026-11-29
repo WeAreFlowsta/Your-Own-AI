@@ -2074,6 +2074,7 @@ pub async fn import_archive_adopt(
                 title: Some(conv.title.clone()),
                 source: Some(format!("import:{}", archive.source)),
                 project: None,
+                project_name: None,
                 agent_key: ai_id.clone(),
             },
         );

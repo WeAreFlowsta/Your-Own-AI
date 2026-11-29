@@ -401,6 +401,10 @@ pub struct MapView {
     /// One project, by its identity: its subjects, and About you.
     #[serde(default)]
     pub project: Option<String>,
+    /// The subjects gathered under "Earlier": those not among the most
+    /// recent that the top of the Map shows one by one.
+    #[serde(default)]
+    pub earlier: bool,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -418,6 +422,9 @@ pub struct MapSubject {
     pub project: Option<String>,
     pub items: usize,
     pub open: usize,
+    /// A project's subject: the conversations held in that project that
+    /// this view may draw on.
+    pub conversations: usize,
     /// `all` | `ai` | `project` | `local` | `mixed`: who its items are for.
     pub audience: &'static str,
     /// When something was last kept in it (ms).
@@ -461,6 +468,161 @@ pub struct MemoryMap {
     pub projects: Vec<MapProject>,
     /// Kept items that sit in no subject.
     pub unplaced: usize,
+    /// What the Map shows as one circle that opens: conversations by where
+    /// they came from, a project known only by its conversations, and the
+    /// subjects gathered under "Earlier".
+    #[serde(default)]
+    pub groups: Vec<MapGroup>,
+}
+
+/// One circle that stands for many things and opens.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MapGroup {
+    /// `conversations:<where from>`, `conversations:project:<id>`,
+    /// `project:<id>` or `earlier`.
+    pub id: String,
+    /// `conversations` | `project` | `earlier`.
+    pub kind: &'static str,
+    pub name: String,
+    pub project: Option<String>,
+    pub conversations: usize,
+    pub subjects: usize,
+    /// Kept items in the subjects it gathers.
+    pub kept: usize,
+    pub color: Option<u8>,
+}
+
+/// A conversation as the Map counts it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MapConv {
+    pub started_at: i64,
+    pub source: Option<String>,
+    pub project: Option<String>,
+    pub project_name: Option<String>,
+    /// The founding key of the AI whose record holds it.
+    pub ai: String,
+}
+
+/// How many loose subjects (a stretch of a conversation, or made by hand)
+/// the top of the Map shows one by one; the rest are under "Earlier".
+pub(crate) const LOOSE_SHOWN: usize = 20;
+
+/// Where a conversation with no project came from, as (id, name).
+pub(crate) fn came_from(source: Option<&str>) -> (String, String) {
+    let Some(source) = source.filter(|s| !s.starts_with("copy:")) else { return ("app".into(), "In Your Own AI".into()) };
+    let Some(tool) = source.strip_prefix("import:") else { return ("programs".into(), "From other programs".into()) };
+    let name = match tool {
+        "claude-code" => "Claude Code",
+        "claude" => "Claude",
+        "chatgpt" => "ChatGPT",
+        "perplexity" => "Perplexity",
+        "codex" => "Codex",
+        "cursor" => "Cursor",
+        "opencode" => "OpenCode",
+        "aider" => "Aider",
+        other => other,
+    };
+    (format!("import:{tool}"), format!("From {name}"))
+}
+
+/// May this view draw on the conversation? What memory searches for it: a
+/// conversation not kept out, from a source that is searched (or one the
+/// person said to use), and for an AI's view, not one kept for another AI.
+pub(crate) fn conv_counted(c: &MapConv, uses: &[crate::memory_use::ConvUse], view_ai: Option<&str>) -> bool {
+    use crate::memory_items::Audience;
+    if !crate::memory_index::source_is_indexed(c.source.as_deref()) {
+        return false;
+    }
+    let decided = uses.iter().find(|u| u.started_at == c.started_at);
+    if decided.is_some_and(|u| u.private) {
+        return false;
+    }
+    match decided.and_then(|u| u.audience.as_ref()) {
+        None => crate::memory_index::source_is_searched_by_default(c.source.as_deref()),
+        Some(Audience::None) => false,
+        Some(Audience::Ai { ai }) => view_ai.is_none_or(|v| v == ai),
+        Some(_) => true,
+    }
+}
+
+/// The conversations a group stands for, in this view.
+pub(crate) fn convs_of<'a>(group: &str, convs: &'a [MapConv], uses: &[crate::memory_use::ConvUse], view_ai: Option<&str>) -> Vec<&'a MapConv> {
+    let counted = convs.iter().filter(|c| conv_counted(c, uses, view_ai));
+    if let Some(project) = group.strip_prefix("conversations:project:").or_else(|| group.strip_prefix("project:")) {
+        return counted.filter(|c| c.project.as_deref() == Some(project)).collect();
+    }
+    let Some(from) = group.strip_prefix("conversations:") else { return Vec::new() };
+    counted.filter(|c| c.project.is_none() && came_from(c.source.as_deref()).0 == from).collect()
+}
+
+/// The Map with its conversations and its groups: what `map_of` drew from
+/// kept items, plus what the view's AIs can draw on that was never kept.
+/// At the top (no project chosen) a project's conversations are counted on
+/// its subject, a project with conversations and nothing kept gets a circle
+/// of its own, conversations with no project are one circle per place they
+/// came from, and loose subjects beyond the most recent are gathered under
+/// "Earlier". In a project, its conversations are one circle. `named`
+/// answers a project's name where the conversations do not carry one.
+pub(crate) fn grouped(mut map: MemoryMap, convs: &[MapConv], uses: &[crate::memory_use::ConvUse], view: &MapView, colors: &std::collections::BTreeMap<String, u8>, named: &dyn Fn(&str) -> String) -> MemoryMap {
+    let view_ai = view.ai.as_deref();
+    let counted: Vec<&MapConv> = convs.iter().filter(|c| conv_counted(c, uses, view_ai)).collect();
+    let loose = |s: &MapSubject| matches!(s.kind, "conversation" | "by_hand");
+
+    if let Some(project) = &view.project {
+        let n = counted.iter().filter(|c| c.project.as_deref() == Some(project.as_str())).count();
+        if n > 0 {
+            map.groups.push(MapGroup { id: format!("conversations:project:{project}"), kind: "conversations", name: "Conversations".into(), project: Some(project.clone()), conversations: n, subjects: 0, kept: 0, color: colors.get(project).copied() });
+        }
+        return map;
+    }
+
+    // The loose subjects, most recently kept first: the first are shown,
+    // the rest are "Earlier".
+    let mut recent: Vec<(i64, String)> = map.subjects.iter().filter(|s| loose(s)).map(|s| (s.last_kept, s.id.clone())).collect();
+    recent.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let earlier: std::collections::HashSet<String> = recent.iter().skip(LOOSE_SHOWN).map(|(_, id)| id.clone()).collect();
+    if view.earlier {
+        map.subjects.retain(|s| s.kind == "about_you" || earlier.contains(&s.id));
+        map.links.retain(|l| map.subjects.iter().any(|s| s.id == l.a) && map.subjects.iter().any(|s| s.id == l.b));
+        return map;
+    }
+    if !earlier.is_empty() {
+        let kept = map.subjects.iter().filter(|s| earlier.contains(&s.id)).map(|s| s.items).sum();
+        map.subjects.retain(|s| !earlier.contains(&s.id));
+        map.links.retain(|l| !earlier.contains(&l.a) && !earlier.contains(&l.b));
+        map.groups.push(MapGroup { id: "earlier".into(), kind: "earlier", name: "Earlier".into(), project: None, conversations: 0, subjects: earlier.len(), kept, color: None });
+    }
+
+    // Conversations held in a project: on the project's subject where it
+    // has one, else a circle for the project.
+    let mut by_project: std::collections::BTreeMap<String, (usize, Option<String>)> = std::collections::BTreeMap::new();
+    let mut by_source: std::collections::BTreeMap<String, (usize, String)> = std::collections::BTreeMap::new();
+    for c in &counted {
+        match &c.project {
+            Some(p) => {
+                let e = by_project.entry(p.clone()).or_insert((0, None));
+                e.0 += 1;
+                if e.1.is_none() {
+                    e.1 = c.project_name.clone().filter(|n| !n.trim().is_empty());
+                }
+            }
+            None => {
+                let (id, name) = came_from(c.source.as_deref());
+                by_source.entry(id).or_insert((0, name)).0 += 1;
+            }
+        }
+    }
+    for (project, (n, name)) in by_project {
+        match map.subjects.iter_mut().find(|s| s.kind == "project" && s.project.as_deref() == Some(project.as_str())) {
+            Some(subject) => subject.conversations = n,
+            None => map.groups.push(MapGroup { id: format!("project:{project}"), kind: "project", name: name.unwrap_or_else(|| named(&project)), color: colors.get(&project).copied(), project: Some(project), conversations: n, subjects: 0, kept: 0 }),
+        }
+    }
+    for (from, (n, name)) in by_source {
+        map.groups.push(MapGroup { id: format!("conversations:{from}"), kind: "conversations", name, project: None, conversations: n, subjects: 0, kept: 0, color: None });
+    }
+    map
 }
 
 /// How many projects have a color of their own on the Map.
@@ -559,6 +721,7 @@ pub(crate) fn map_of(all: &[Subject], items: &[crate::memory_items::Item], view:
             project: project_of(s),
             items: mine.len(),
             open: mine.iter().filter(|i| i.meta.state == ItemState::Open).count(),
+            conversations: 0,
             audience,
             last_kept: mine.iter().map(|i| i.row.as_of).max().unwrap_or(0),
             last_came_up: ids.iter().filter_map(|id| came.last.get(id).copied()).max(),
@@ -604,7 +767,7 @@ pub(crate) fn map_of(all: &[Subject], items: &[crate::memory_items::Item], view:
         .collect();
     projects.sort_by(|a, b| b.items.cmp(&a.items).then(a.name.cmp(&b.name)));
     let unplaced = items.iter().filter(|i| live(&i.meta) && i.meta.subject.as_deref().and_then(|id| stands(id)).is_none()).count();
-    MemoryMap { subjects: subjects_out, links, projects, unplaced }
+    MemoryMap { subjects: subjects_out, links, projects, unplaced, groups: Vec::new() }
 }
 
 fn data_key(app: &tauri::AppHandle) -> Result<[u8; 32], String> {
@@ -633,7 +796,50 @@ pub async fn memory_map(app: tauri::AppHandle, view: Option<MapView>) -> Result<
             log::warn!("[memory] the Map's project colors could not be saved: {e}");
         }
     }
-    Ok(map_of(&all, &items, &view, &came, &now_colors, &titles))
+    let map = map_of(&all, &items, &view, &came, &now_colors, &titles);
+    let convs = map_convs(&app);
+    let uses = crate::memory_use::conv_uses(&rows);
+    Ok(grouped(map, &convs, &uses, &view, &now_colors, &|project| project_name(&app, project)))
+}
+
+/// Every conversation this device holds the words of, as the Map counts
+/// them.
+fn map_convs(app: &tauri::AppHandle) -> Vec<MapConv> {
+    crate::transcript_search::cached_conversations(app)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| MapConv { started_at: c.started_at, source: c.source, project: c.project, project_name: c.project_name, ai: crate::commands_holochain::founding_key_for(app, &c.agent_key) })
+        .collect()
+}
+
+/// One conversation of a group, for the list a group opens into.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MapConversation {
+    pub hash: String,
+    pub agent_key: String,
+    pub ai_name: String,
+    pub title: Option<String>,
+    pub started_at: i64,
+}
+
+/// The conversations a group on the Map stands for, newest first.
+#[tauri::command]
+pub fn memory_map_conversations(app: tauri::AppHandle, view: Option<MapView>, group: String) -> Result<Vec<MapConversation>, String> {
+    let key = data_key(&app)?;
+    let rows = crate::memory_rows::read_cache(&app, &key, crate::memory_items::SCOPE);
+    let uses = crate::memory_use::conv_uses(&rows);
+    let view = view.unwrap_or_default();
+    let cached = crate::transcript_search::cached_conversations(&app)?;
+    let convs: Vec<MapConv> = cached.iter().map(|c| MapConv { started_at: c.started_at, source: c.source.clone(), project: c.project.clone(), project_name: c.project_name.clone(), ai: crate::commands_holochain::founding_key_for(&app, &c.agent_key) }).collect();
+    let wanted: std::collections::HashSet<i64> = convs_of(&group, &convs, &uses, view.ai.as_deref()).into_iter().map(|c| c.started_at).collect();
+    let mut out: Vec<MapConversation> = cached
+        .into_iter()
+        .filter(|c| wanted.contains(&c.started_at))
+        .map(|c| MapConversation { hash: c.hash, agent_key: c.agent_key, ai_name: c.ai_name, title: c.title, started_at: c.started_at })
+        .collect();
+    out.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    Ok(out)
 }
 
 /// The person names a subject: the name is theirs from now on and never
@@ -850,10 +1056,10 @@ mod tests {
             item("t", Some("s-trip"), Audience::Ai { ai: "atlas".into() }, 3),
         ];
         let ids = |v: &MapView| map_of(&all, &items, v, &CameUp::default(), &Default::default(), &Default::default()).subjects.into_iter().map(|s| s.id).collect::<Vec<_>>();
-        assert_eq!(ids(&MapView { ai: Some("juno".into()), project: None }), vec![ABOUT_YOU.to_string()], "Juno may use neither Atlas's item nor the project's outside the project");
-        assert_eq!(ids(&MapView { ai: Some("atlas".into()), project: None }), vec![ABOUT_YOU.to_string(), "s-trip".to_string()]);
-        assert_eq!(ids(&MapView { ai: None, project: Some("p1".into()) }), vec![ABOUT_YOU.to_string(), "s-bakery".to_string()]);
-        let projects = map_of(&all, &items, &MapView { ai: Some("juno".into()), project: None }, &CameUp::default(), &Default::default(), &Default::default()).projects;
+        assert_eq!(ids(&MapView { ai: Some("juno".into()), project: None, earlier: false }), vec![ABOUT_YOU.to_string()], "Juno may use neither Atlas's item nor the project's outside the project");
+        assert_eq!(ids(&MapView { ai: Some("atlas".into()), project: None, earlier: false }), vec![ABOUT_YOU.to_string(), "s-trip".to_string()]);
+        assert_eq!(ids(&MapView { ai: None, project: Some("p1".into()), earlier: false }), vec![ABOUT_YOU.to_string(), "s-bakery".to_string()]);
+        let projects = map_of(&all, &items, &MapView { ai: Some("juno".into()), project: None, earlier: false }, &CameUp::default(), &Default::default(), &Default::default()).projects;
         assert_eq!(projects.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.items)).collect::<Vec<_>>(), vec![("p1", "Bakery site", 1)], "the list of projects does not change with the view");
     }
 
@@ -893,5 +1099,92 @@ mod tests {
         assert_eq!(conversation_subject_id(777, 1_000), conversation_subject_id(777, 1_000));
         assert_ne!(conversation_subject_id(777, 1_000), conversation_subject_id(777, 2_000));
         assert!(conversation_subject_id(777, 1_000).starts_with("sub-conv-"));
+    }
+
+    fn subject(id: &str, kind: &'static str, project: Option<&str>, items: usize, last_kept: i64) -> MapSubject {
+        MapSubject { id: id.into(), ids: vec![id.into()], name: id.into(), name_accepted: true, kind, project: project.map(String::from), items, open: 0, conversations: 0, audience: "all", last_kept, last_came_up: None, title: None, first: None, last: None }
+    }
+
+    fn conv(started_at: i64, source: Option<&str>, project: Option<&str>) -> MapConv {
+        MapConv { started_at, source: source.map(String::from), project: project.map(String::from), project_name: project.map(|p| format!("{p}-folder")), ai: "juno".into() }
+    }
+
+    fn map(subjects: Vec<MapSubject>, links: Vec<MapLink>) -> MemoryMap {
+        MemoryMap { subjects, links, projects: Vec::new(), unplaced: 0, groups: Vec::new() }
+    }
+
+    #[test]
+    fn conversations_are_on_the_map_by_project_and_by_where_they_came_from() {
+        let drawn = map(vec![subject(ABOUT_YOU, "about_you", None, 2, 0), subject("s-bakery", "project", Some("p-bakery"), 5, 10)], Vec::new());
+        let convs = vec![
+            conv(1, None, None),
+            conv(2, None, None),
+            conv(3, Some("copy:laptop"), None),
+            conv(4, Some("import:claude-code"), None),
+            conv(5, Some("import:claude-code"), Some("p-bakery")),
+            conv(6, None, Some("p-bakery")),
+            conv(7, Some("import:claude-code"), Some("p-client")),
+            conv(8, Some("Some Editor"), None),
+            conv(9, Some("workspace-memory"), None),
+        ];
+        let out = grouped(drawn, &convs, &[], &MapView::default(), &Default::default(), &|_| "A project".into());
+        // The project that has a subject counts its conversations on it.
+        assert_eq!(out.subjects.iter().find(|s| s.id == "s-bakery").map(|s| s.conversations), Some(2));
+        let group = |id: &str| out.groups.iter().find(|g| g.id == id).map(|g| (g.kind, g.name.as_str(), g.conversations));
+        // A project known only by its conversations has a circle, named as the conversations name it.
+        assert_eq!(group("project:p-client"), Some(("project", "p-client-folder", 1)));
+        // No project: one circle per place they came from. A copy from another device is the app's own.
+        assert_eq!(group("conversations:app"), Some(("conversations", "In Your Own AI", 3)));
+        assert_eq!(group("conversations:import:claude-code"), Some(("conversations", "From Claude Code", 1)));
+        // What another program sent through the port is not searched unless the person says so; the project's own notes never.
+        assert_eq!(group("conversations:programs"), None);
+        assert_eq!(out.groups.len(), 3);
+        // The same counting answers which conversations a circle opens to.
+        assert_eq!(convs_of("conversations:app", &convs, &[], None).iter().map(|c| c.started_at).collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert_eq!(convs_of("project:p-client", &convs, &[], None).len(), 1);
+        assert_eq!(convs_of("conversations:project:p-bakery", &convs, &[], None).len(), 2);
+    }
+
+    #[test]
+    fn a_conversation_kept_out_or_kept_for_another_ai_is_not_counted() {
+        use crate::memory_items::Audience;
+        use crate::memory_use::ConvUse;
+        let convs = vec![conv(1, None, None), conv(2, None, None), conv(3, None, None), conv(4, Some("Some Editor"), None)];
+        let uses = vec![
+            ConvUse { started_at: 1, private: true, ..Default::default() },
+            ConvUse { started_at: 2, audience: Some(Audience::Ai { ai: "atlas".into() }), ..Default::default() },
+            ConvUse { started_at: 4, audience: Some(Audience::All), ..Default::default() },
+        ];
+        let count = |ai: Option<&str>| convs.iter().filter(|c| conv_counted(c, &uses, ai)).map(|c| c.started_at).collect::<Vec<_>>();
+        // Everything the person has: the one kept for one AI is theirs too.
+        assert_eq!(count(None), vec![2, 3, 4]);
+        assert_eq!(count(Some("atlas")), vec![2, 3, 4]);
+        assert_eq!(count(Some("juno")), vec![3, 4]);
+    }
+
+    #[test]
+    fn loose_subjects_beyond_the_most_recent_are_gathered_under_earlier() {
+        let mut subjects = vec![subject(ABOUT_YOU, "about_you", None, 1, 0), subject("s-project", "project", Some("p1"), 3, 1)];
+        for i in 0..(LOOSE_SHOWN as i64 + 3) {
+            subjects.push(subject(&format!("loose-{i:02}"), "conversation", None, 2, 100 + i));
+        }
+        let links = vec![MapLink { a: "loose-00".into(), b: "loose-22".into(), times: 1 }, MapLink { a: "loose-21".into(), b: "loose-22".into(), times: 2 }];
+        let top = grouped(map(subjects.clone(), links.clone()), &[], &[], &MapView::default(), &Default::default(), &|_| String::new());
+        // The three kept longest ago are gathered; a project's subject never is.
+        assert_eq!(top.subjects.len(), 2 + LOOSE_SHOWN);
+        assert!(top.subjects.iter().any(|s| s.id == "s-project") && !top.subjects.iter().any(|s| s.id == "loose-00"));
+        assert_eq!(top.groups, vec![MapGroup { id: "earlier".into(), kind: "earlier", name: "Earlier".into(), project: None, conversations: 0, subjects: 3, kept: 6, color: None }]);
+        assert_eq!(top.links, vec![MapLink { a: "loose-21".into(), b: "loose-22".into(), times: 2 }]);
+        // Opened, "Earlier" shows those three with About you.
+        let opened = grouped(map(subjects, links), &[], &[], &MapView { earlier: true, ..Default::default() }, &Default::default(), &|_| String::new());
+        assert_eq!(opened.subjects.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), vec![ABOUT_YOU, "loose-00", "loose-01", "loose-02"]);
+        assert!(opened.groups.is_empty() && opened.links.is_empty());
+    }
+
+    #[test]
+    fn a_project_view_has_its_conversations_as_one_circle() {
+        let convs = vec![conv(1, None, Some("p1")), conv(2, Some("import:claude-code"), Some("p1")), conv(3, None, Some("p2")), conv(4, None, None)];
+        let out = grouped(map(vec![subject(ABOUT_YOU, "about_you", None, 1, 0)], Vec::new()), &convs, &[], &MapView { project: Some("p1".into()), ..Default::default() }, &Default::default(), &|_| String::new());
+        assert_eq!(out.groups.iter().map(|g| (g.id.as_str(), g.conversations)).collect::<Vec<_>>(), vec![("conversations:project:p1", 2)]);
     }
 }

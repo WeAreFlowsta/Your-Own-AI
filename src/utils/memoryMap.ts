@@ -14,6 +14,8 @@ export interface MapSubject {
   project: string | null;
   items: number;
   open: number;
+  /** A project's subject: the conversations held in that project. */
+  conversations?: number;
   audience: "all" | "ai" | "project" | "local" | "mixed";
   lastKept: number;
   lastCameUp: number | null;
@@ -37,11 +39,26 @@ export interface MapProject {
   color: number | null;
 }
 
+/** One circle that stands for many things and opens. */
+export interface MapGroup {
+  /** `conversations:<where from>`, `conversations:project:<id>`, `project:<id>` or `earlier`. */
+  id: string;
+  kind: "conversations" | "project" | "earlier";
+  name: string;
+  project: string | null;
+  conversations: number;
+  subjects: number;
+  /** Kept items in the subjects it gathers. */
+  kept: number;
+  color: number | null;
+}
+
 export interface MemoryMapData {
   subjects: MapSubject[];
   links: MapLink[];
   projects: MapProject[];
   unplaced: number;
+  groups?: MapGroup[];
 }
 
 export interface MapView {
@@ -49,6 +66,36 @@ export interface MapView {
   ai?: string | null;
   /** One project, by its identity. */
   project?: string | null;
+  /** The subjects gathered under "Earlier". */
+  earlier?: boolean;
+}
+
+/** One conversation of a group. */
+export interface MapConversation {
+  hash: string;
+  agentKey: string;
+  aiName: string;
+  title: string | null;
+  startedAt: number;
+}
+
+const many = (n: number, one: string, more: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
+
+/** What a subject's circle says under its name. */
+export function subjectWords(s: MapSubject): string {
+  const kept = many(s.items, "item", "items");
+  return s.conversations ? `${kept} · ${many(s.conversations, "conversation", "conversations")}` : kept;
+}
+
+/** What a group's circle says under its name. */
+export function groupWords(g: MapGroup): string {
+  if (g.kind === "earlier") return `${many(g.subjects, "subject", "subjects")} · ${many(g.kept, "item", "items")}`;
+  return many(g.conversations, "conversation", "conversations");
+}
+
+/** The conversations a group stands for in this view, newest first. */
+export function loadGroupConversations(view: MapView, group: string): Promise<MapConversation[]> {
+  return invoke<MapConversation[]>("memory_map_conversations", { view: { ai: view.ai || null, project: view.project || null, earlier: false }, group });
 }
 
 const MONTH_DAY: Intl.DateTimeFormatOptions = { month: "long", day: "numeric" };
@@ -82,7 +129,7 @@ export function shownName(s: MapSubject): string {
 }
 
 export async function loadMap(view: MapView): Promise<MemoryMapData> {
-  const map = await invoke<MemoryMapData>("memory_map", { view: { ai: view.ai || null, project: view.project || null } });
+  const map = await invoke<MemoryMapData>("memory_map", { view: { ai: view.ai || null, project: view.project || null, earlier: !!view.earlier } });
   return { ...map, subjects: map.subjects.map((s) => ({ ...s, name: shownName(s) })) };
 }
 

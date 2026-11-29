@@ -56,6 +56,10 @@ pub struct ConversationInfo {
     /// a project folder here, or another program's session that ran in one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// The name that project is known by where the conversation was held
+    /// (its folder's last part), for a project not opened on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
     /// The agent (generation) whose chain holds this conversation —
     /// transcript reads must be routed to this agent, not the AI's
     /// current one (see HolochainManager::agent_lineage).
@@ -538,6 +542,7 @@ pub async fn start_conversation(
             title: title.clone(),
             source: source.clone(),
             project: project.clone(),
+            project_name: None,
             agent_key: agent_key.clone(),
         },
     );
@@ -1650,6 +1655,7 @@ pub async fn get_conversations(
                         title: conv["title"].as_str().map(|s| s.to_string()),
                         source: conv["source"].as_str().map(|s| s.to_string()),
                         project: conv["project"].as_str().map(|s| s.to_string()),
+                        project_name: conv["project_name"].as_str().map(|s| s.to_string()),
                         // The live agent that reads and appends to it on this device.
                         agent_key: reader.clone(),
                     });
@@ -1696,6 +1702,7 @@ pub async fn get_conversations(
                             title: conv["title"].as_str().map(|s| s.to_string()),
                             source: conv["source"].as_str().map(|s| s.to_string()),
                         project: conv["project"].as_str().map(|s| s.to_string()),
+                        project_name: conv["project_name"].as_str().map(|s| s.to_string()),
                             agent_key: reader.clone(),
                         });
                     }
@@ -1736,6 +1743,7 @@ pub async fn get_conversations(
             title: c.title.clone(),
             source: Some(format!("copy:{}", c.device)),
             project: None,
+            project_name: None,
             agent_key: reader.clone(),
         });
     }
