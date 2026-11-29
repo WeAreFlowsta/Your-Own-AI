@@ -423,6 +423,15 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   PDFs. Each release lists the fingerprints of the programs it ships.
 
 ### Fixed
+- **A model switch waits for the reply being written, whoever asked for
+  it.** Before, only a reply you were watching in the app was waited for:
+  a reply to another program through the local endpoint, a project's
+  agent, or memory's own work could have the engine ended under it by a
+  switch to another model. A reply also checks it still has its model when
+  its turn comes, so two programs asking for different models no longer
+  get each other's.
+- After the engine is stopped or ends by itself, the app no longer names
+  the old model as loaded.
 - A small model no longer answers a greeting nobody gave. Each
   personality says how it answers "how are you", and some models acted on
   that line in front of the reply to a question about something else
