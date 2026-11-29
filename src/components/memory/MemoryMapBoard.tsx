@@ -9,7 +9,7 @@ import { useMoreMemoryControls } from '../../utils/memoryMore';
 import { component$, useSignal, useVisibleTask$, $, noSerialize, type NoSerialize, type QRL } from '@builder.io/qwik';
 import { useNavigate } from '@builder.io/qwik-city';
 import LiquidMetalButton from '../LiquidMetalButton';
-import { ago, audienceWords, countWords, givenGroups, groupWords, loadGroupConversations, loadMap, renameSubject, subjectWords, type MapConversation, type MapGroup, type MapSubject, type MemoryMapData } from '../../utils/memoryMap';
+import { ago, audienceWords, countWords, findFolderNotes, givenGroups, groupWords, linkWords, loadFolderMap, loadGroupConversations, loadMap, noteSubjects, NOTE, renameSubject, subjectWords, type FolderMapData, type FolderNote, type MapConversation, type MapGroup, type MapSubject, type MemoryMapData } from '../../utils/memoryMap';
 import type { MapHandle } from '../../utils/memoryMapDraw';
 import type { KeptItem } from '../../utils/memoryKeep';
 import { dayOf } from '../../utils/memoryKeep';
@@ -128,6 +128,25 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
     const [folders, skills, all] = await Promise.all([corpusFolders().catch(() => []), listSkills(), getLocalCustomAis().catch(() => [])]);
     const active = all.filter((a) => a.status === 'active').map((a) => ({ id: a.id, name: a.name, skills: Array.isArray(a.skills) ? a.skills : [] }));
     given.value = givenGroups(folders, skills, active, view);
+  });
+  /** A folder of documents opened into its own map: the folder, the note
+   *  at its center (none: its most-linked notes), and what was read. */
+  const viewFolder = useSignal<MapGroup | null>(null);
+  const folderCenter = useSignal<string | null>(null);
+  const folderMap = useSignal<FolderMapData | null>(null);
+  const noteQuery = useSignal('');
+  const noteFound = useSignal<FolderNote[]>([]);
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(async ({ track }) => {
+    const folder = track(() => viewFolder.value);
+    const center = track(() => folderCenter.value);
+    if (!folder) return void (folderMap.value = null);
+    try {
+      const map = await loadFolderMap(folder.id.slice('folder:'.length), center);
+      if (viewFolder.value?.id === folder.id && folderCenter.value === center) folderMap.value = map;
+    } catch (e) {
+      failed.value = String(e);
+    }
   });
   /** The conversations of the group that is pressed. */
   const groupConvs = useSignal<MapConversation[] | null>(null);
@@ -256,6 +275,16 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
   useVisibleTask$(({ track }) => {
     const [read, h] = [track(() => data.value), track(() => handle.value)];
     if (!h) return;
+    // Inside a folder: its notes and the links among them, the folder's name
+    // in the middle until a note is chosen.
+    const [folder, notes] = [track(() => viewFolder.value), track(() => folderMap.value)];
+    if (folder) {
+      if (!notes) return;
+      const drawn = noteSubjects(notes);
+      const middle = notes.notes.find((n) => n.center);
+      h.setData({ subjects: drawn.subjects, links: drawn.links, projects: [], groups: [], centerProject: middle ? null : { id: folder.id, name: folder.name }, center: middle ? NOTE + middle.id : null });
+      return;
+    }
     // About you is on the map from the first moment, before anything is read.
     const d = read ?? { subjects: [ABOUT_YOU_FIRST], links: [], projects: [], unplaced: 0 };
     const center = d.projects.find((p) => p.id === viewProject.value) ?? (props.project && props.project.id === viewProject.value ? props.project : undefined) ?? (entered.value && entered.value.id === viewProject.value ? entered.value : undefined);
@@ -274,6 +303,12 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
     const id = track(() => selected.value);
     const d = data.value;
     groupAll.value = false;
+    // Inside a folder, a pressed note becomes the center.
+    if (id && viewFolder.value) {
+      if (id.startsWith(NOTE)) folderCenter.value = id.slice(NOTE.length);
+      selected.value = null;
+      return;
+    }
     if (!id || !d) return void (groupConvs.value = null);
     const group = [...(d.groups ?? []), ...given.value].find((g) => GROUP + g.id === id);
     const project = group?.kind === 'project' ? group.project : !viewProject.value ? d.subjects.find((s) => s.id === id && s.kind === 'project')?.project : null;
@@ -284,6 +319,14 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
       viewEarlier.value = false;
       props.onProject$?.(project);
       return void load();
+    }
+    if (group?.kind === 'folder' && (group.documents ?? 0) > 0) {
+      selected.value = null;
+      folderCenter.value = null;
+      noteQuery.value = '';
+      noteFound.value = [];
+      viewFolder.value = group;
+      return;
     }
     if (group?.kind === 'earlier') {
       selected.value = null;
@@ -337,8 +380,10 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
   });
 
   const d = data.value;
-  const subjects = d?.subjects ?? [];
-  const groups = [...(d?.groups ?? []), ...(viewProject.value || viewEarlier.value ? [] : given.value)];
+  const inFolder = viewFolder.value && folderMap.value ? { folder: viewFolder.value, map: folderMap.value } : null;
+  const subjects = inFolder ? noteSubjects(inFolder.map).subjects : (d?.subjects ?? []);
+  const groups = inFolder ? [] : [...(d?.groups ?? []), ...(viewProject.value || viewEarlier.value ? [] : given.value)];
+  const centerNote = inFolder?.map.notes.find((n) => n.center) ?? null;
   const subject = subjects.find((s) => s.id === selected.value) ?? null;
   const pressedGroup = groups.find((g) => GROUP + g.id === selected.value) ?? null;
   const items = subjects.reduce((n, s) => n + s.items, 0) + groups.reduce((n, g) => n + g.kept, 0);
@@ -364,22 +409,27 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
   return (
     <section data-testid="memory-map" data-subjects={subjects.length}>
       {/* Whose view is chosen with the faces above. The row of projects stays hidden until there is one. */}
-      {(projects.length > 0 || viewEarlier.value) && (
+      {(projects.length > 0 || viewEarlier.value || viewFolder.value) && (
         <div class="flex flex-col gap-2 mb-3">
           {(
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-xs text-[var(--text-secondary)]">Show</span>
               <div class={group}>
-                <button type="button" class={pill(!viewProject.value && !viewEarlier.value)} data-testid="map-view-project" data-project="" onClick$={() => ((viewProject.value = ''), (viewEarlier.value = false), props.onProject$?.(''), load())}>
+                <button type="button" class={pill(!viewProject.value && !viewEarlier.value && !viewFolder.value)} data-testid="map-view-project" data-project="" onClick$={() => ((viewProject.value = ''), (viewEarlier.value = false), (viewFolder.value = null), (folderCenter.value = null), props.onProject$?.(''), load())}>
                   Everywhere
                 </button>
-                {viewEarlier.value && !viewProject.value && (
+                {viewFolder.value && (
+                  <button type="button" class={pill(true)} data-testid="map-view-folder" onClick$={() => (folderCenter.value = null)}>
+                    {viewFolder.value.name}
+                  </button>
+                )}
+                {viewEarlier.value && !viewProject.value && !viewFolder.value && (
                   <button type="button" class={pill(true)} data-testid="map-view-earlier">
                     Earlier
                   </button>
                 )}
                 {projects.map((p) => (
-                  <button key={p.id} type="button" class={pill(viewProject.value === p.id)} data-testid="map-view-project" data-project={p.id} onClick$={() => ((viewProject.value = p.id), (viewEarlier.value = false), props.onProject$?.(p.id), load())}>
+                  <button key={p.id} type="button" class={pill(viewProject.value === p.id)} data-testid="map-view-project" data-project={p.id} onClick$={() => ((viewProject.value = p.id), (viewEarlier.value = false), (viewFolder.value = null), props.onProject$?.(p.id), load())}>
                     {p.name}
                   </button>
                 ))}
@@ -393,7 +443,11 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
         <p class="text-sm text-[var(--text-secondary)] max-w-2xl">
           Everything your AIs can draw on: what memory has kept, your conversations, your documents and skills.{' '}
           <span class="font-semibold text-[var(--text-primary)]" data-testid="map-sentence">
-            {d ? sentence : ''}
+            {inFolder
+              ? `In ${inFolder.folder.name}: ${countWords(inFolder.map.total, 'note', 'notes')}, ${inFolder.map.linked.toLocaleString('en-US')} linked with another${inFolder.map.total > inFolder.map.notes.length ? `. Showing ${inFolder.map.notes.length}` : ''}.`
+              : d
+                ? sentence
+                : ''}
           </span>
         </p>
         {moreControls.value && (
@@ -470,7 +524,7 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
         <div class={mode.value === 'map' ? 'min-w-0' : 'hidden'}>
           <div class="relative rounded-2xl border border-[var(--border-subtle)] overflow-hidden bg-[var(--bg-main)]" style={{ height: 'min(64vh, 560px)', minHeight: '360px' }}>
             <div ref={stage} class="absolute inset-0" data-testid="memory-map-stage" />
-            {d && subjects.length <= 3 && (
+            {d && !viewFolder.value && subjects.length <= 3 && (
               <div class="absolute inset-x-0 bottom-4 px-4 text-center text-sm text-[var(--text-secondary)] pointer-events-none" data-testid="map-grow-line">
                 {deletedAll.value && items === 0
                   ? `Memory is empty. You deleted all memory on ${dayOf(deletedAll.value)}. Your conversations and rules are still here.`
@@ -504,7 +558,8 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
               >
                 <span class="font-medium text-[var(--text-primary)]">{s.name}</span>
                 <span class="text-sm text-[var(--text-secondary)]">
-                  {subjectWords(s)} · {audienceWords(s.audience)}
+                  {subjectWords(s)}
+                  {s.id.startsWith(NOTE) ? '' : ` · ${audienceWords(s.audience)}`}
                   {s.lastCameUp ? ` · last came up ${ago(s.lastCameUp)}` : ''}
                 </span>
               </button>
@@ -527,7 +582,53 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
         )}
 
         <aside class="min-w-0 self-start rounded-2xl bg-[var(--bg-card)] p-4 flex flex-col gap-3" data-testid="map-panel" data-subject={subject?.id ?? ''}>
-          {pressedGroup && (pressedGroup.kind === 'folder' || pressedGroup.kind === 'skill') ? (
+          {inFolder ? (
+            <>
+              <GivenAbout group={inFolder.folder} />
+              <p class="text-sm text-[var(--text-secondary)]" data-testid="map-folder-how">
+                {inFolder.map.linked === 0 ? 'These documents do not link to each other, so there are no lines to draw.' : 'Press a note to see what it links to.'}
+              </p>
+              {centerNote && (
+                <div data-testid="map-note" data-id={centerNote.id}>
+                  <h4 class="text-base font-semibold text-[var(--text-primary)] break-words" data-testid="map-note-name">{centerNote.name}</h4>
+                  <p class="text-sm text-[var(--text-secondary)]" data-testid="map-note-links">{linkWords(centerNote.links)}</p>
+                </div>
+              )}
+              <input
+                type="search"
+                class="min-w-0 px-3 py-1.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-input)] text-sm text-[var(--text-primary)]"
+                placeholder="Find a note"
+                aria-label="Find a note"
+                data-testid="map-note-search"
+                value={noteQuery.value}
+                onInput$={async (_, el) => {
+                  noteQuery.value = el.value;
+                  const folder = viewFolder.value;
+                  noteFound.value = folder && el.value.trim().length >= 2 ? await findFolderNotes(folder.id.slice('folder:'.length), el.value).catch(() => []) : [];
+                }}
+              />
+              {noteFound.value.length > 0 && (
+                <div class="flex flex-col" data-testid="map-note-found">
+                  {noteFound.value.map((n) => (
+                    <button
+                      key={n.id}
+                      type="button"
+                      data-testid="map-note-result"
+                      data-id={n.id}
+                      onClick$={() => {
+                        folderCenter.value = n.id;
+                        noteQuery.value = '';
+                        noteFound.value = [];
+                      }}
+                      class="w-full bg-transparent border-none px-0 py-1.5 text-left text-sm text-[var(--text-primary)] cursor-pointer hover:underline break-words"
+                    >
+                      {n.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : pressedGroup && (pressedGroup.kind === 'folder' || pressedGroup.kind === 'skill') ? (
             <GivenAbout group={pressedGroup} />
           ) : pressedGroup ? (
             <GroupConversations name={pressedGroup.name} words={groupWords(pressedGroup)} list={groupConvs.value} all={groupAll.value} onAll$={() => (groupAll.value = true)} />

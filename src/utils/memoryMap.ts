@@ -16,6 +16,8 @@ export interface MapSubject {
   open: number;
   /** A project's subject: the conversations held in that project. */
   conversations?: number;
+  /** What its circle says under its name, when that is not its kept items (a note in a folder's map). */
+  words?: string;
   audience: "all" | "ai" | "project" | "local" | "mixed";
   lastKept: number;
   lastCameUp: number | null;
@@ -91,6 +93,7 @@ const many = (n: number, one: string, more: string) => `${n.toLocaleString("en-U
 
 /** What a subject's circle says under its name. */
 export function subjectWords(s: MapSubject): string {
+  if (s.words != null) return s.words;
   const kept = many(s.items, "item", "items");
   return s.conversations ? `${kept} · ${many(s.conversations, "conversation", "conversations")}` : kept;
 }
@@ -101,6 +104,64 @@ export function groupWords(g: MapGroup): string {
   if (g.kind === "folder") return many(g.documents ?? 0, "document", "documents");
   if (g.kind === "skill") return "Skill";
   return many(g.conversations, "conversation", "conversations");
+}
+
+/** One note on the map inside a folder. */
+export interface FolderNote {
+  id: string;
+  name: string;
+  /** How many notes it is linked with, in the whole folder. */
+  links: number;
+  center: boolean;
+}
+
+/** The map inside a folder of notes: the notes shown and the links among them. */
+export interface FolderMapData {
+  notes: FolderNote[];
+  links: { a: string; b: string }[];
+  /** Notes in the folder, and how many are linked with another. */
+  total: number;
+  linked: number;
+}
+
+/** A note's circle is named by the note's id behind this. */
+export const NOTE = "note:";
+
+export function loadFolderMap(folderId: string, center: string | null): Promise<FolderMapData> {
+  return invoke<FolderMapData>("corpus_folder_map", { folderId, center });
+}
+
+export function findFolderNotes(folderId: string, words: string): Promise<FolderNote[]> {
+  return invoke<FolderNote[]>("corpus_folder_notes_find", { folderId, words });
+}
+
+/** "Linked with 3 notes", "No links". */
+export function linkWords(n: number): string {
+  return n === 0 ? "No links" : `Linked with ${many(n, "note", "notes")}`;
+}
+
+/** A folder's notes as the Map draws them: a circle each, sized by its links. */
+export function noteSubjects(map: FolderMapData): { subjects: MapSubject[]; links: MapLink[] } {
+  return {
+    subjects: map.notes.map((n) => ({
+      id: NOTE + n.id,
+      ids: [NOTE + n.id],
+      name: n.name,
+      nameAccepted: true,
+      kind: "by_hand" as const,
+      project: null,
+      items: n.links + 1,
+      open: 0,
+      audience: "all" as const,
+      lastKept: 0,
+      lastCameUp: null,
+      title: null,
+      first: null,
+      last: null,
+      words: linkWords(n.links),
+    })),
+    links: map.links.map((l) => ({ a: NOTE + l.a, b: NOTE + l.b, times: 1 })),
+  };
 }
 
 /** An AI as the Map needs it for what it was given. */

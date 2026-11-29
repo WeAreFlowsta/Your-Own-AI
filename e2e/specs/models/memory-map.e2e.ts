@@ -357,6 +357,9 @@ describe("the Map", () => {
     expect(await textOf('[data-testid="map-given-name"]')).toBe(name);
     expect(await textOf('[data-testid="map-given-who"]')).toBe(`Only ${ais[0].name} has it.`);
     console.log(`e2e: the folder's panel: ${await textOf('[data-testid="map-given-words"]')} | ${await textOf('[data-testid="map-given-who"]')}`);
+    // Pressing the folder opened into it: back to the whole map for the skill.
+    await press(await $('[data-testid="map-view-project"][data-project=""]'));
+    await browser.waitUntil(async () => (await circles()).some((c) => c.id === "group:skill:bread-schedule"), { timeout: 30_000, timeoutMsg: "the whole map did not come back" });
     await browser.execute(() => (window as any).__yoaiMap.select("group:skill:bread-schedule"));
     await browser.waitUntil(async () => (await textOf('[data-testid="map-given-name"]')) === "bread-schedule", { timeout: 20_000, timeoutMsg: "the skill's panel did not show" });
     expect(await textOf('[data-testid="map-given-detail"]')).toBe("Plans a day of baking from the orders.");
@@ -379,5 +382,61 @@ describe("the Map", () => {
     // And on the map of the AI that has them, both are.
     await press(await $(`[data-testid="memory-owner-ai"][data-ai-id="${ais[0].id}"]`));
     await browser.waitUntil(async () => (await circles()).some((c) => c.id.startsWith("group:folder:")) && (await circles()).some((c) => c.id === "group:skill:bread-schedule"), { timeout: 30_000, timeoutMsg: "the AI that has them does not show them" });
+  });
+  it("opens a folder of notes into its own map: the most linked notes, a pressed note with what it links to, and any note found by name", async function () {
+    this.timeout(600_000);
+    const folder = mkdtempSync(join(tmpdir(), "yoai-map-notes-"));
+    const notes: Record<string, string> = {
+      Ovens: "The deck oven. See [[Bread]] and [[Suppliers]].",
+      Bread: "Baked in [[Ovens]] from [[Flour]].",
+      Flour: "Bought from [[Suppliers]].",
+      Suppliers: "Mill and Sons deliver on Tuesdays.",
+      "Holiday hours": "Closed on the first of January.",
+    };
+    for (const [name, text] of Object.entries(notes)) writeFileSync(join(folder, `${name}.md`), `# ${name}\n\n${text}\n`);
+    await browser.url("tauri://localhost/chat/");
+    await waitForChat();
+    const ai = await browser.execute(async () => {
+      const t = (window as any).__TAURI__;
+      const store = await t.store.load(await t.core.invoke("profile_store_path", { name: "ai-data.json" }));
+      return (((await store.get("custom-ais")) || []) as { id: string }[])[0].id;
+    });
+    const folderId = await invoke<string>("corpus_folder_add", { path: folder, aiId: ai, kind: null });
+    await invokeLong("corpus_folder_sync", { folderId: null }, 300_000).catch(() => null);
+    const name = folder.split("/").pop()!;
+
+    await openMemory();
+    const circle = `group:folder:${folderId}`;
+    await browser.waitUntil(async () => (await circles()).some((c) => c.id === circle), { timeout: 60_000, timeoutMsg: "the folder has no circle" });
+    await browser.execute((id: string) => (window as any).__yoaiMap.select(id), circle);
+    await (await $('[data-testid="map-view-folder"]')).waitForExist({ timeout: 30_000 });
+    await browser.waitUntil(async () => (await textOf('[data-testid="map-sentence"]')) === `In ${name}: 5 notes, 4 linked with another.`, { timeout: 30_000, timeoutMsg: `the folder's sentence: ${await textOf('[data-testid="map-sentence"]')}` });
+    await browser.waitUntil(async () => (await circles()).filter((c) => c.id.startsWith("note:")).length === 5, { timeout: 30_000, timeoutMsg: "the notes have no circles" });
+    expect(await textOf('[data-testid="map-folder-how"]')).toBe("Press a note to see what it links to.");
+    await shot("memory-map-folder");
+
+    // A pressed note is shown with the notes it is linked with: Suppliers wrote no link, two notes link to it.
+    const suppliers = (await circles()).find((c) => c.name === "Suppliers")!;
+    await browser.execute((id: string) => (window as any).__yoaiMap.select(id), suppliers.id);
+    await browser.waitUntil(async () => (await textOf('[data-testid="map-note-name"]')) === "Suppliers", { timeout: 30_000, timeoutMsg: "the pressed note is not at the center" });
+    expect(await textOf('[data-testid="map-note-links"]')).toBe("Linked with 2 notes");
+    await browser.waitUntil(async () => (await circles()).filter((c) => c.id.startsWith("note:")).map((c) => c.name).sort().join() === "Flour,Ovens,Suppliers", { timeout: 30_000, timeoutMsg: `not the pressed note's neighbors: ${JSON.stringify((await circles()).map((c) => c.name))}` });
+    await shot("memory-map-folder-note");
+
+    // Any note is reached by its name, also one that is not shown now.
+    await browser.execute(() => {
+      const box = document.querySelector('[data-testid="map-note-search"]') as HTMLInputElement;
+      box.value = "holiday";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press(await $('[data-testid="map-note-result"]'));
+    await browser.waitUntil(async () => (await textOf('[data-testid="map-note-name"]')) === "Holiday hours", { timeout: 30_000, timeoutMsg: "the found note is not at the center" });
+    expect(await textOf('[data-testid="map-note-links"]')).toBe("No links");
+
+    // The folder's name goes back to its most linked notes; Everywhere goes back to the Map.
+    await press(await $('[data-testid="map-view-folder"]'));
+    await browser.waitUntil(async () => (await circles()).filter((c) => c.id.startsWith("note:")).length === 5, { timeout: 30_000, timeoutMsg: "the folder's map did not come back" });
+    await press(await $('[data-testid="map-view-project"][data-project=""]'));
+    await browser.waitUntil(async () => (await circles()).some((c) => c.id === circle), { timeout: 30_000, timeoutMsg: "the Map did not come back" });
   });
 });

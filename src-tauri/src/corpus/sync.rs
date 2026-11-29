@@ -1032,6 +1032,84 @@ pub fn corpus_folders(app: AppHandle, hc_state: State<'_, Arc<HolochainState>>) 
     list_folders(&open(&app)?, &key)
 }
 
+/// The most notes the map inside a folder shows at once.
+const FOLDER_MAP_NOTES: usize = 60;
+/// A note longer than this is not read for its links (a note is a note).
+const NOTE_READ_MOST: u64 = 2 * 1024 * 1024;
+
+/// A folder's notes with their links, as last read, with the folder and
+/// the scan they were read for: reading thousands of files again for
+/// every press would make the map slow.
+static FOLDER_NOTES: std::sync::Mutex<Option<(String, Option<i64>, std::sync::Arc<Vec<graph::Note>>)>> = std::sync::Mutex::new(None);
+
+/// The map inside a folder: the notes to show and the links among them.
+/// With no `center`, the notes linked with the most others; with one, that
+/// note and the notes it is linked with. The links are read from the
+/// notes' own files; a note whose file is not on this computer now is on
+/// the map with no links of its own.
+#[tauri::command]
+pub async fn corpus_folder_map(app: AppHandle, hc_state: State<'_, Arc<HolochainState>>, folder_id: String, center: Option<String>) -> Result<graph::FolderMap, String> {
+    let key = data_key(&hc_state)?;
+    let (scanned, docs): (Option<i64>, Vec<(String, DocMeta)>) = {
+        let conn = open(&app)?;
+        let scanned = conn.query_row("SELECT last_scan_at FROM folders WHERE folder_id = ?1", params![folder_id], |r| r.get::<_, Option<i64>>(0)).map_err(|_| "That folder is not kept in step any more.".to_string())?;
+        let mut stmt = conn.prepare("SELECT doc_id, meta_enc FROM documents WHERE folder_id = ?1").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map(params![folder_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))).map_err(|e| e.to_string())?;
+        let docs = rows.flatten().filter_map(|(id, blob)| dec(&key, &blob).ok().and_then(|p| serde_json::from_slice::<DocMeta>(&p).ok()).map(|m| (id, m))).collect();
+        (scanned, docs)
+    };
+    let held = FOLDER_NOTES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(f, s, _)| *f == folder_id && *s == scanned).map(|(_, _, n)| n.clone());
+    let notes = match held {
+        Some(n) => n,
+        None => {
+            let read = tauri::async_runtime::spawn_blocking(move || {
+                docs.into_iter()
+                    .map(|(id, meta)| {
+                        let stem = Path::new(&meta.filename).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| meta.filename.clone());
+                        let is_note = Path::new(&meta.filename).extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"));
+                        let targets = meta
+                            .path
+                            .as_deref()
+                            .filter(|_| is_note)
+                            .map(Path::new)
+                            .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() <= NOTE_READ_MOST))
+                            .and_then(|p| std::fs::read(p).ok())
+                            .map(|raw| notes::link_targets(&String::from_utf8_lossy(&raw)))
+                            .unwrap_or_default();
+                        let mut keys = vec![stem.to_lowercase()];
+                        if let Some(t) = meta.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                            keys.push(t.to_lowercase());
+                        }
+                        graph::Note { id, name: stem, keys, targets }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            let read = std::sync::Arc::new(read);
+            *FOLDER_NOTES.lock().unwrap_or_else(|e| e.into_inner()) = Some((folder_id.clone(), scanned, read.clone()));
+            read
+        }
+    };
+    Ok(graph::folder_map(&notes, center.as_deref(), FOLDER_MAP_NOTES))
+}
+
+/// The notes of a folder whose names hold every one of these words, thirty
+/// at most: how any one note is reached when the map shows only some. Reads
+/// what the folder's map last read.
+#[tauri::command]
+pub fn corpus_folder_notes_find(folder_id: String, words: String) -> Vec<graph::MapNote> {
+    let wanted: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let held = FOLDER_NOTES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(f, _, _)| *f == folder_id).map(|(_, _, n)| n.clone());
+    let Some(notes) = held else { return Vec::new() };
+    let mut found: Vec<&graph::Note> = notes.iter().filter(|n| wanted.iter().all(|w| n.name.to_lowercase().contains(w))).collect();
+    found.sort_by_key(|n| n.name.to_lowercase());
+    found.into_iter().take(30).map(|n| graph::MapNote { id: n.id.clone(), name: n.name.clone(), links: 0, center: false }).collect()
+}
+
 /// Stop keeping a folder in sync. Its documents stay in the library as
 /// ordinary documents unless `remove_documents` is set.
 #[tauri::command]

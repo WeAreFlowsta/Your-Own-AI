@@ -964,6 +964,8 @@ pub fn run() {
             corpus::corpus_delete,
             corpus::sync::corpus_folder_add,
             corpus::sync::corpus_folders,
+            corpus::sync::corpus_folder_map,
+            corpus::sync::corpus_folder_notes_find,
             corpus::sync::corpus_folder_remove,
             corpus::sync::corpus_folder_sync,
             corpus::sync::corpus_folder_sync_cancel,

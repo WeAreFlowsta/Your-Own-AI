@@ -16,6 +16,8 @@ export interface MapData {
   groups?: MapGroup[];
   /** The project whose name stands at the center; About you otherwise. */
   centerProject?: { id: string; name: string } | null;
+  /** The circle that stands at the center, when it is neither (a note in a folder's map). */
+  center?: string | null;
 }
 
 export interface MapHandle {
@@ -372,7 +374,7 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
         const s = slot.get(project);
         return s == null ? C.quiet : (C.projects[s] ?? C.quiet);
       };
-      const center = data.centerProject ? PROJECT_ID + data.centerProject.id : (data.subjects.find((s) => s.kind === "about_you")?.id ?? "");
+      const center = data.centerProject ? PROJECT_ID + data.centerProject.id : (data.center ?? data.subjects.find((s) => s.kind === "about_you")?.id ?? "");
       const want: { id: string; name: string; items: number; weight: number; words: string; group: MapGroup["kind"] | null; audience: MapSubject["audience"]; you: boolean; suggested: boolean; color: () => string }[] = data.subjects.map((s) => ({
         id: s.id,
         name: s.name,
