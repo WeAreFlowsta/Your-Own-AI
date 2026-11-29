@@ -251,7 +251,7 @@ struct PerplexityMsg {
 
 // ── Parsing ────────────────────────────────────────────────────────────
 
-fn normalize_role(raw: &str) -> Option<&'static str> {
+pub(crate) fn normalize_role(raw: &str) -> Option<&'static str> {
     match raw.to_ascii_lowercase().as_str() {
         "user" | "human" => Some("user"),
         "assistant" | "ai" | "model" => Some("assistant"),
@@ -551,7 +551,7 @@ struct ClaudeCodeMessage {
 }
 
 /// Synthetic / harness text a human never typed - skipped on import.
-fn is_harness_text(t: &str) -> bool {
+pub(crate) fn is_harness_text(t: &str) -> bool {
     let t = t.trim_start();
     t.starts_with("<system-reminder")
         || t.starts_with("<local-command")
@@ -840,7 +840,7 @@ struct OpenCodePartData {
 /// stores reach many GB - a real Cursor db is 7.1GB) and never write-locks
 /// the owning app; a busy timeout rides out short write bursts, and the
 /// friendly error tells the user what to close if the db stays locked.
-fn open_sqlite_readonly(
+pub(crate) fn open_sqlite_readonly(
     path: &std::path::Path,
     app_name: &str,
 ) -> Result<rusqlite::Connection, String> {
@@ -1031,6 +1031,30 @@ fn codex_item_to_message(item: &serde_json::Value, ts_us: Option<i64>) -> Option
         text: text.to_string(),
         ts_us,
     })
+}
+
+/// Read one line of a Codex rollout file: what it is, the folder the
+/// session runs in when the line says, and when the session began when the
+/// line says that.
+pub(crate) fn codex_line(line: &str) -> (SessionLine, Option<String>, Option<i64>) {
+    if line.trim().is_empty() {
+        return (SessionLine::Other, None, None);
+    }
+    if let Ok(entry) = serde_json::from_str::<CodexLine>(line) {
+        if let Some(payload) = &entry.payload {
+            let ts = entry.timestamp.as_deref().and_then(iso_to_micros);
+            let folder = payload["cwd"].as_str().filter(|c| !c.trim().is_empty()).map(String::from);
+            return match entry.kind.as_deref() {
+                Some("session_meta") => (SessionLine::Other, folder, ts.or_else(|| payload["timestamp"].as_str().and_then(iso_to_micros))),
+                Some("turn_context") => (SessionLine::Other, folder, None),
+                Some("response_item") => (codex_item_to_message(payload, ts).map_or(SessionLine::Other, SessionLine::Message), None, None),
+                _ => (SessionLine::Other, None, None),
+            };
+        }
+    }
+    // An older rollout: the line is the bare item.
+    let message = serde_json::from_str::<serde_json::Value>(line).ok().and_then(|item| codex_item_to_message(&item, None));
+    (message.map_or(SessionLine::Other, SessionLine::Message), None, None)
 }
 
 /// Parse one Codex rollout .jsonl into one conversation.

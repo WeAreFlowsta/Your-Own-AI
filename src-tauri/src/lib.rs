@@ -23,6 +23,7 @@ mod model_stats;         // per-machine measured tok/s + load time, shared by ro
 mod conversation_import;  // bring-your-history: parse + archive exported chats
 mod tool_sessions;  // another program's sessions, taken into an AI's conversations and kept level
 mod tool_import;    // which programs' sessions are brought in: once, or by realtime sync
+mod tool_stores;    // where other programs keep their sessions, and how each is read
 mod persona_greeting; // a personality's greeting line, given only when greeted
 mod memory_fixture;       // dev builds: a file of made-up conversations written as ordinary records
 mod memory_prompt;        // everything memory adds to a request, built in one place

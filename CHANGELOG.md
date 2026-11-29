@@ -130,9 +130,10 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 ### Imports
 - **Imports has its own place in Add-ons.** The import card has moved
   there from the Memory page.
-- **Realtime sync for Claude Code.** Your Own AI can bring in your Claude
-  Code sessions and keep them in sync as you work there: when a session
-  has paused for two minutes, what it added is brought in. The
+- **Realtime sync for Claude Code, Codex, Cursor and OpenCode.** Your
+  Own AI can bring in your sessions from these tools and keep them in
+  sync as you work there: when a session has paused for two minutes,
+  what it added is brought in. The other tool is only read. The
   conversations go to the AI you pick, all your AIs can find them in
   memory, and they follow you to your other devices. Nothing is read
   until you turn it on.
