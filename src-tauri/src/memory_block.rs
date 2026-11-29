@@ -32,26 +32,11 @@ const RULE_CLOSEST: &str = "\nRule for questions about their past work: answer o
 /// questions' closest results sit at 0.30 and under, the lowest result that
 /// holds an answer at 0.42.
 pub(crate) const RELATED_FLOOR: f32 = 0.38;
-/// What is said in place of results that are not related.
-const NOT_RELATED: [&str; 2] = [
-    " It found nothing related to this question. If the question is about what they said or did, say that you searched their conversations and found nothing about it, and do not guess. If it is not about their past, answer it from what you know and do not mention the search.",
-    " It found nothing related to this question. Answer from what you know. If the question is about what they said or did, say you found nothing about it.",
-];
-
-/// Which wording stands in for unrelated results. A debug build may be told
-/// to try another (1, 2), or to give no block at all (0); a release build
-/// never reads it.
-fn not_related_wording() -> Option<&'static str> {
-    #[cfg(debug_assertions)]
-    if let Ok(v) = std::env::var("YOAI_TEST_NOT_RELATED") {
-        return match v.as_str() {
-            "0" => None,
-            "2" => Some(NOT_RELATED[1]),
-            _ => Some(NOT_RELATED[0]),
-        };
-    }
-    Some(NOT_RELATED[0])
-}
+/// What is said in place of results that are not related. Measured against
+/// a shorter wording and against saying nothing at all: general questions
+/// were answered as often with each, and only this one keeps the reply to a
+/// question about the past honest ("I searched and found nothing about it").
+const NOT_RELATED: &str = " It found nothing related to this question. If the question is about what they said or did, say that you searched their conversations and found nothing about it, and do not guess. If it is not about their past, answer it from what you know and do not mention the search.";
 
 /// Whether what was found is related to the question at all.
 pub(crate) fn related(found: &[Exchange]) -> bool {
@@ -384,19 +369,14 @@ pub(crate) fn block_with(found: &[Exchange], also_dated: &[String], about: &Abou
     if unrelated && n == 0 {
         // Nothing related and nothing else to show: the search ran and
         // found nothing on this, and the rule about quoting has no place.
-        let said = match not_related_wording() {
-            Some(w) => {
-                let mut r = String::new();
-                if wording.today && !about.today.is_empty() {
-                    r.push_str(&about.today);
-                    r.push(' ');
-                }
-                r.push_str(RAN);
-                r.push_str(w);
-                format!("[From memory. {r}]")
-            }
-            None => String::new(),
-        };
+        let mut r = String::new();
+        if wording.today && !about.today.is_empty() {
+            r.push_str(&about.today);
+            r.push(' ');
+        }
+        r.push_str(RAN);
+        r.push_str(NOT_RELATED);
+        let said = format!("[From memory. {r}]");
         return Block { text: said, given, found: 0, shown: 0, lines: Vec::new(), texts };
     }
     let text = format!("[From memory. {}\n\n{}]", report.trim_end(), body.trim_end());
