@@ -7,10 +7,9 @@
  */
 import { component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
 import { type DocumentHead, useNavigate } from "@builder.io/qwik-city";
-import { LuArrowLeft } from "@qwikest/icons/lucide";
+import { BackButton } from "../../components/BackButton";
 import AppHeader from "../../components/AppHeader";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
-import LiquidMetalButton from "../../components/LiquidMetalButton";
 import AiKnowledge from "../../components/AiKnowledge";
 import AiKnowledgeDocuments from "../../components/AiKnowledgeDocuments";
 import { useAiData } from "../../contexts/AiDataContext";
@@ -101,9 +100,7 @@ export default component$(() => {
         <div class="max-w-5xl mx-auto px-5 py-8">
           {/* Header */}
           <div class="flex items-center gap-3 mb-6">
-            <LiquidMetalButton onClick$={() => nav("/your-ais/")} class="p-2">
-              <LuArrowLeft class="w-5 h-5" />
-            </LiquidMetalButton>
+            <BackButton />
 
             <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela">
               Memory

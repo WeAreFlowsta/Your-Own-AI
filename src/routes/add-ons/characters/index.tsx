@@ -10,8 +10,9 @@ import { loadedModelNow } from "../../../utils/loadedModel";
 
 import { component$, useSignal, useStore, useVisibleTask$, $ } from "@builder.io/qwik";
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
+import { BackButton } from "../../../components/BackButton";
 import { invoke } from "@tauri-apps/api/core";
-import { LuSparkles, LuChevronLeft, LuLoader, LuAlertTriangle, LuShieldCheck, LuCheck } from "@qwikest/icons/lucide";
+import { LuSparkles, LuLoader, LuAlertTriangle, LuShieldCheck, LuCheck } from "@qwikest/icons/lucide";
 import AppHeader from "../../../components/AppHeader";
 import { useHeaderWorkspace } from "../../../hooks/useHeaderWorkspace";
 import { useAiData, useAiDataActions } from "../../../contexts/AiDataContext";
@@ -226,18 +227,12 @@ export default component$(() => {
 
       <div class="flex-1 overflow-y-auto">
         <div class="max-w-5xl mx-auto px-4 py-8">
-          <button
-            type="button"
-            onClick$={async () => {
-              await nav("/add-ons");
-            }}
-            class="inline-flex items-center gap-1 text-sm text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-          >
-            <LuChevronLeft class="h-4 w-4" /> Add-ons
-          </button>
-          <h1 class="mt-2 flex items-center gap-2 text-2xl font-semibold text-[var(--text-primary)]">
-            <LuSparkles class="h-6 w-6 text-[var(--text-secondary)]" /> Characters
-          </h1>
+          <div class="flex items-center gap-3">
+            <BackButton />
+            <h1 class="flex items-center gap-2 text-2xl font-semibold text-[var(--text-primary)]">
+              <LuSparkles class="h-6 w-6 text-[var(--text-secondary)]" /> Characters
+            </h1>
+          </div>
           <p class="mt-1 text-[var(--text-secondary)]">
             Complete AIs, ready to become yours: a personality, a voice, a portrait and a starting memory. Made by
             Flowsta, signed, free.

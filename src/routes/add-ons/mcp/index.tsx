@@ -8,10 +8,11 @@
  */
 import { component$, useSignal, useStore, useVisibleTask$, $ } from "@builder.io/qwik";
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
+import { BackButton } from "../../../components/BackButton";
 import { ActionIcon } from "../../../components/ActionIcon";
 import { brandIconFor } from "../../../utils/brandIcons";
 import { fetchToolIcon, loadToolIcons, toolImage } from "../../../utils/toolIcons";
-import { LuWrench, LuTrash2, LuChevronLeft, LuAlertTriangle, LuCheck, LuChevronDown } from "@qwikest/icons/lucide";
+import { LuWrench, LuTrash2, LuAlertTriangle, LuCheck, LuChevronDown } from "@qwikest/icons/lucide";
 import AppHeader from "../../../components/AppHeader";
 import { useHeaderWorkspace } from "../../../hooks/useHeaderWorkspace";
 import { useAiData, useAiDataActions } from "../../../contexts/AiDataContext";
@@ -362,19 +363,14 @@ export default component$(() => {
 
       <div class="flex-1 overflow-y-auto">
         <div class="max-w-4xl mx-auto px-4 py-8">
-          <button
-            type="button"
-            onClick$={async () => { await nav("/add-ons"); }}
-            class="inline-flex items-center gap-1 text-sm text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-          >
-            <LuChevronLeft class="h-4 w-4" /> Add-ons
-          </button>
-
-          <div class="mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div class="flex flex-col-reverse gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <h1 class="flex items-center gap-2 text-2xl font-semibold text-[var(--text-primary)]">
-                <LuWrench class="h-6 w-6 text-[var(--text-secondary)]" /> Tools
-              </h1>
+              <div class="flex items-center gap-3">
+                <BackButton />
+                <h1 class="flex items-center gap-2 text-2xl font-semibold text-[var(--text-primary)]">
+                  <LuWrench class="h-6 w-6 text-[var(--text-secondary)]" /> Tools
+                </h1>
+              </div>
               <p class="mt-1 text-[var(--text-secondary)]">
                 Let your AIs work inside other programs - Blender, Obsidian, a browser, your smart home.
               </p>

@@ -13,6 +13,7 @@ import { loadedModelNow } from "../../../utils/loadedModel";
 
 import { component$, useSignal, useStore, useVisibleTask$, $ } from "@builder.io/qwik";
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
+import { BackButton } from "../../../components/BackButton";
 import { invoke } from "@tauri-apps/api/core";
 import {
   LuPuzzle,
@@ -22,7 +23,6 @@ import {
   LuTrash2,
   LuLoader,
   LuAlertTriangle,
-  LuChevronLeft,
   LuRefreshCw,
   LuFileText,
   LuUsers,
@@ -371,21 +371,14 @@ export default component$(() => {
 
       <div class="flex-1 overflow-y-auto">
         <div class="max-w-4xl mx-auto px-4 py-8">
-          <button
-            type="button"
-            onClick$={async () => {
-              await nav("/add-ons");
-            }}
-            class="inline-flex items-center gap-1 text-sm text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-          >
-            <LuChevronLeft class="h-4 w-4" /> Add-ons
-          </button>
-
-          <div class="mt-2 flex flex-col-reverse gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div class="flex flex-col-reverse gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <h1 class="flex items-center gap-2 text-2xl font-semibold text-[var(--text-primary)]">
-                <LuPuzzle class="h-6 w-6 text-[var(--text-secondary)]" /> Skills
-              </h1>
+              <div class="flex items-center gap-3">
+                <BackButton />
+                <h1 class="flex items-center gap-2 text-2xl font-semibold text-[var(--text-primary)]">
+                  <LuPuzzle class="h-6 w-6 text-[var(--text-secondary)]" /> Skills
+                </h1>
+              </div>
               <p class="mt-1 text-[var(--text-secondary)]">
                 What your AIs know how to do. A skill is a folder of instructions an AI reads when the work calls for it.
               </p>

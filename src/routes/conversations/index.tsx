@@ -6,10 +6,10 @@
 
 import { component$, useSignal, useComputed$, useVisibleTask$, $ } from "@builder.io/qwik";
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
-import { LuArrowLeft, LuMessageSquare } from "@qwikest/icons/lucide";
+import { BackButton } from "../../components/BackButton";
+import { LuMessageSquare } from "@qwikest/icons/lucide";
 import AppHeader from "../../components/AppHeader";
 import ConfirmModal from "../../components/ConfirmModal";
-import LiquidMetalButton from "../../components/LiquidMetalButton";
 import ConversationSearch from "../../components/ConversationSearch";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
 import { useAiData } from "../../contexts/AiDataContext";
@@ -181,9 +181,7 @@ export default component$(() => {
       >
         <div class="max-w-5xl mx-auto px-5 py-8" data-testid="conversations-page">
           <div class="flex items-center gap-3 mb-6">
-            <LiquidMetalButton onClick$={() => history.back()} class="p-2">
-              <LuArrowLeft class="w-5 h-5" />
-            </LiquidMetalButton>
+            <BackButton />
             <div class="min-w-0 flex-1">
               <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela leading-tight">Conversations</h2>
               <p class="text-sm text-[var(--text-secondary)]" data-testid="conversations-count">

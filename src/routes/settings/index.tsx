@@ -12,6 +12,7 @@ import {
   type QRL,
 } from "@builder.io/qwik";
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
+import { BackButton } from "../../components/BackButton";
 import AppHeader from "../../components/AppHeader";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
 import packageJson from "../../../package.json";
@@ -945,9 +946,12 @@ export default component$(() => {
       <div class="flex-1">
         <div class="max-w-5xl mx-auto px-4 py-8">
           {/* Page title */}
-          <h1 class="text-2xl font-bold text-[var(--text-primary)] font-varela mb-6 border-b border-[var(--border-subtle)] pb-2">
-            Settings
-          </h1>
+          <div class="flex items-center gap-3 mb-6 border-b border-[var(--border-subtle)] pb-2">
+            <BackButton />
+            <h1 class="text-2xl font-bold text-[var(--text-primary)] font-varela">
+              Settings
+            </h1>
+          </div>
 
           <div class="flex gap-6 items-start">
             {/* Section index — jump nav, sticky beside the sections. */}

@@ -6,10 +6,9 @@
  */
 import { component$, useSignal, useVisibleTask$, $ } from "@builder.io/qwik";
 import { type DocumentHead, useNavigate } from "@builder.io/qwik-city";
-import { LuArrowLeft } from "@qwikest/icons/lucide";
+import { BackButton } from "../../components/BackButton";
 import AppHeader from "../../components/AppHeader";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
-import LiquidMetalButton from "../../components/LiquidMetalButton";
 import { getLocalCustomAis, updateLocalCustomAi } from "../../utils/localAiStorage";
 import { canAnswerOnline } from "../../utils/memorySent";
 
@@ -64,9 +63,7 @@ export default component$(() => {
       <div class="flex-1 overflow-y-auto">
         <div class="max-w-3xl mx-auto px-5 py-8" data-testid="memory-sent-page">
           <div class="flex items-center gap-3 mb-6">
-            <LiquidMetalButton onClick$={() => nav("/your-memory/")} class="p-2">
-              <LuArrowLeft class="w-5 h-5" />
-            </LiquidMetalButton>
+            <BackButton />
             <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela leading-tight">What stays on this computer and what an online AI is sent</h2>
           </div>
 

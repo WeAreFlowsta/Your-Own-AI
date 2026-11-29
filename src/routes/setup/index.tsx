@@ -13,6 +13,7 @@ import {
   $,
 } from "@builder.io/qwik";
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
+import { BackButton } from "../../components/BackButton";
 import { ModelDownloader } from "../../components/ModelDownloader";
 import AppHeader from "../../components/AppHeader";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
@@ -191,6 +192,10 @@ export default component$(() => {
       {/* Content */}
       <div class="flex-1 overflow-y-auto">
         <div class="py-6">
+          <div class="max-w-7xl mx-auto px-6 mb-6 flex items-center gap-3">
+            <BackButton />
+            <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela">Offline Models</h2>
+          </div>
           {/* Offline Models Downloader */}
           <ModelDownloader
             systemInfo={systemInfo.value}
