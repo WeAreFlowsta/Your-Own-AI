@@ -903,7 +903,10 @@ async fn found_beside(
         about.closest_only = true;
         b = mb::block_with(&exchanges, &dated, &about, count, cap, room, wording);
     }
-    log::info!("[memory] searched for the turn in {} ms ({}); {} of {} given", begun.elapsed().as_millis(), took.iter().map(|(w, ms)| format!("{w} by {ms}")).collect::<Vec<_>>().join(", "), b.shown, b.found);
+    // The closest result's score is in the log: it is what decides whether
+    // anything related was found (no words of anyone's are).
+    let closest = exchanges.iter().map(|e| e.score).fold(0.0_f32, f32::max);
+    log::info!("[memory] searched for the turn in {} ms ({}); {} of {} given; closest {closest:.3}", begun.elapsed().as_millis(), took.iter().map(|(w, ms)| format!("{w} by {ms}")).collect::<Vec<_>>().join(", "), b.shown, b.found);
     let read_share = if reading.total > 0 { reading.read as f32 / reading.total as f32 } else { 1.0 };
     let mut rec = record(SearchReport { ran: true, why_not: None, found: b.found, given: b.shown, read_share, absent_names: absent, withheld, follow_up: followed, today: today.to_string(), partial_percent: partial, closest_only: about.closest_only });
     rec.exchanges = b.given;
