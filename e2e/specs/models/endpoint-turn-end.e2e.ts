@@ -65,6 +65,9 @@ describe("a reply through the endpoint", () => {
       }, model);
     const leaked: string[] = [];
     const empty: string[] = [];
+    // A plain request with a small limit is answered in words inside it:
+    // a model that thinks first is asked without thinking.
+    const noWords: string[] = [];
     for (const model of models) {
       const ai = await setAiModel(model);
       await invokeLong("load_model", { filename: model, withVision: false, reason: "e2e endpoint turn end" }, 600_000);
@@ -89,6 +92,7 @@ describe("a reply through the endpoint", () => {
             const found = MARKERS.filter((m) => text.includes(m));
             if (found.length) leaked.push(`${how}: ${found.join(" ")}`);
             if (!text.trim() && !other) empty.push(how);
+            if (!withTool && !text.trim()) noWords.push(how);
           }
         }
       }
@@ -96,5 +100,6 @@ describe("a reply through the endpoint", () => {
     await setAiModel("auto:offline");
     expect(leaked).toEqual([]);
     expect(empty).toEqual([]);
+    expect(noWords).toEqual([]);
   });
 });
