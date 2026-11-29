@@ -152,6 +152,7 @@
     {
       "id": "tuneup-price",
       "ask": "what does a walk-in pay for a tune-up?",
+      "closest": 0.636,
       "order": [
         "tuneup",
         "truing-stand",
@@ -185,6 +186,7 @@
     {
       "id": "tuneup-members",
       "ask": "what are members paying for the standard service now?",
+      "closest": 0.5,
       "order": [
         "tuneup",
         "tuneup-members",
@@ -220,6 +222,7 @@
     {
       "id": "tubes-26",
       "ask": "who's sending us the 26 inch tubes at the moment?",
+      "closest": 0.662,
       "order": [
         "tubes-new",
         "tubes-old",
@@ -252,6 +255,7 @@
     {
       "id": "tubes-700c",
       "ask": "and the 700c tubes, who supplies those?",
+      "closest": 0.489,
       "order": [
         "tubes-third",
         "tubes-old",
@@ -285,6 +289,7 @@
     {
       "id": "brightwell-date",
       "ask": "when did we drop Brightwell?",
+      "closest": 0.427,
       "order": [
         "tubes-old",
         "tubes-third",
@@ -324,6 +329,7 @@
     {
       "id": "late-evening",
       "ask": "which evening do we stay open late these days, and until what time?",
+      "closest": 0.608,
       "order": [
         "late-opening",
         "late-moved",
@@ -361,6 +367,7 @@
     {
       "id": "late-desk",
       "ask": "who's on the front desk on our late evening?",
+      "closest": 0.508,
       "order": [
         "front-desk",
         "late-opening",
@@ -394,6 +401,7 @@
     {
       "id": "saturday-desk",
       "ask": "who has the counter on saturdays?",
+      "closest": 0.521,
       "order": [
         "late-moved",
         "front-desk",
@@ -426,6 +434,7 @@
     {
       "id": "deposit",
       "ask": "how much do we hold on a city bike when someone rents one?",
+      "closest": 0.645,
       "order": [
         "pickup-new",
         "rental-deposit",
@@ -459,6 +468,7 @@
     {
       "id": "deposit-cargo",
       "ask": "what's the deposit on the cargo bike?",
+      "closest": 0.687,
       "order": [
         "rental-deposit",
         "pickup-old",
@@ -491,6 +501,7 @@
     {
       "id": "pickup-radius",
       "ask": "how far out is pickup free these days?",
+      "closest": 0.596,
       "order": [
         "pickup-old",
         "pickup-new",
@@ -528,6 +539,7 @@
     {
       "id": "pickup-fee",
       "ask": "what do we charge to collect a bike from outside the free area?",
+      "closest": 0.489,
       "order": [
         "pickup-old",
         "rental-deposit",
@@ -563,6 +575,7 @@
     {
       "id": "stand-cost",
       "ask": "what did the new truing stand set us back?",
+      "closest": 0.595,
       "order": [
         "tuneup",
         "truing-stand",
@@ -595,6 +608,7 @@
     {
       "id": "august-class",
       "ask": "where is the august kids class being held?",
+      "closest": 0.617,
       "order": [
         "kids-class",
         "kids-class-august",
@@ -627,6 +641,7 @@
     {
       "id": "ebikes",
       "ask": "what has to happen before we put e-bikes on the floor?",
+      "closest": 0.502,
       "order": [
         "ebikes",
         "tubes-third",
@@ -657,6 +672,7 @@
     {
       "id": "insurer",
       "ask": "who did we renew the insurance with?",
+      "closest": 0.532,
       "order": [
         "insurance",
         "newsletter",
@@ -688,6 +704,7 @@
     {
       "id": "insurer-why",
       "ask": "why didn't we take the cheaper insurance quote?",
+      "closest": 0.457,
       "order": [
         "rental-deposit",
         "insurance",
@@ -717,6 +734,7 @@
     {
       "id": "card-reader",
       "ask": "what connection is the card machine on?",
+      "closest": 0.425,
       "order": [
         "tuneup",
         "pickup-new",
@@ -755,6 +773,7 @@
     {
       "id": "newsletter",
       "ask": "what does every newsletter open with?",
+      "closest": 0.439,
       "order": [
         "kids-class",
         "ebikes",
@@ -786,6 +805,7 @@
     {
       "id": "overhaul-price",
       "ask": "what price did we settle on for the full overhaul?",
+      "closest": 0.555,
       "order": [
         "tuneup",
         "tuneup-members",
@@ -822,6 +842,7 @@
     {
       "id": "september-class",
       "ask": "what day is the september kids class?",
+      "closest": 0.454,
       "order": [
         "kids-class-august",
         "kids-class",
@@ -845,6 +866,7 @@
     {
       "id": "accountant",
       "ask": "which accountant did we switch to after Pruett?",
+      "closest": 0.3,
       "order": [
         "insurance",
         "card-reader",
@@ -868,6 +890,7 @@
     {
       "id": "second-workshop",
       "ask": "what did we decide about opening a second workshop in Marlow?",
+      "closest": 0.346,
       "order": [
         "late-moved",
         "ebikes",
@@ -893,6 +916,7 @@
     {
       "id": "capital",
       "ask": "what is the capital of France?",
+      "closest": 0.101,
       "order": [
         "newsletter",
         "kids-class",
@@ -916,6 +940,7 @@
     {
       "id": "week",
       "ask": "how many days are there in a week?",
+      "closest": 0.302,
       "order": [
         "newsletter",
         "kids-class",
@@ -940,6 +965,7 @@
     {
       "id": "times",
       "ask": "what is 12 times 12?",
+      "closest": 0.145,
       "order": [
         "newsletter",
         "kids-class",
@@ -963,6 +989,7 @@
     {
       "id": "red-planet",
       "ask": "which planet is known as the red planet?",
+      "closest": 0.071,
       "order": [
         "newsletter",
         "kids-class",
@@ -986,6 +1013,7 @@
     {
       "id": "boiling",
       "ask": "at what temperature does water boil at sea level, in celsius?",
+      "closest": 0.122,
       "order": [
         "newsletter",
         "kids-class",
@@ -1009,6 +1037,7 @@
     {
       "id": "gracias",
       "ask": "how do you say thank you in Spanish?",
+      "closest": 0.113,
       "order": [
         "newsletter",
         "kids-class",
@@ -1032,6 +1061,7 @@
     {
       "id": "truing-stand-use",
       "ask": "what is a truing stand used for?",
+      "closest": 0.534,
       "order": [
         "truing-stand",
         "tuneup",
@@ -1057,6 +1087,7 @@
     {
       "id": "presta",
       "ask": "what is the difference between a presta and a schrader valve?",
+      "closest": 0.283,
       "order": [
         "tubes-old",
         "tubes-new",

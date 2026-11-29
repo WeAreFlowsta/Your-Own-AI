@@ -26,6 +26,38 @@ const RULE: &str = "\nRule for questions about their past work: answer only from
 /// The same rule when only the closest of what was found is given (held
 /// to the wait before the first word): "found nothing" would not be true.
 const RULE_CLOSEST: &str = "\nRule for questions about their past work: answer only from a line you can quote from these exchanges, and quote it with its date. Only the closest results of the search are shown here; it found more. If none of these answers the question, do not say that nothing was found: say plainly that the answer is not in the closest results, say what you did find, and say that they can ask you to look further. Never answer about their past from guesswork.";
+/// Under this, the closest result has nothing to do with the question (a
+/// general question beside a history about something else): its results
+/// are not given. Measured with the search model the app ships: general
+/// questions' closest results sit at 0.30 and under, the lowest result that
+/// holds an answer at 0.42.
+pub(crate) const RELATED_FLOOR: f32 = 0.38;
+/// What is said in place of results that are not related.
+const NOT_RELATED: [&str; 2] = [
+    " It found nothing related to this question. If the question is about what they said or did, say that you searched their conversations and found nothing about it, and do not guess. If it is not about their past, answer it from what you know and do not mention the search.",
+    " It found nothing related to this question. Answer from what you know. If the question is about what they said or did, say you found nothing about it.",
+];
+
+/// Which wording stands in for unrelated results. A debug build may be told
+/// to try another (1, 2), or to give no block at all (0); a release build
+/// never reads it.
+fn not_related_wording() -> Option<&'static str> {
+    #[cfg(debug_assertions)]
+    if let Ok(v) = std::env::var("YOAI_TEST_NOT_RELATED") {
+        return match v.as_str() {
+            "0" => None,
+            "2" => Some(NOT_RELATED[1]),
+            _ => Some(NOT_RELATED[0]),
+        };
+    }
+    Some(NOT_RELATED[0])
+}
+
+/// Whether what was found is related to the question at all.
+pub(crate) fn related(found: &[Exchange]) -> bool {
+    found.iter().any(|e| e.score >= RELATED_FLOOR)
+}
+
 const RULE_SCOPE: &str = " The rule is for claims about what they said or did; general knowledge may be used when you say that it is general.";
 
 /// A message of a conversation, with its secrets already hidden.
@@ -292,6 +324,12 @@ pub(crate) fn dated_line(at_micros: i64, what: &str, text: &str) -> String {
 /// counted with the exchanges and fit by the same rule.
 pub(crate) fn block_with(found: &[Exchange], also_dated: &[String], about: &About, at_most: usize, cap_chars: usize, room_chars: Option<usize>, wording: Wording) -> Block {
     let cap = room_chars.map_or(cap_chars, |r| r.min(cap_chars));
+    // Results that are not related to the question are not given.
+    // (A debug build may be told to give them as before, to measure
+    // against; a release build never reads it.)
+    let as_before = cfg!(debug_assertions) && std::env::var("YOAI_TEST_NOT_RELATED").as_deref() == Ok("off");
+    let unrelated = !as_before && !found.is_empty() && !related(found);
+    let found: &[Exchange] = if unrelated { &[] } else { found };
     let mut body = String::new();
     let mut given = Vec::new();
     let mut texts: Vec<String> = Vec::new();
@@ -342,6 +380,24 @@ pub(crate) fn block_with(found: &[Exchange], also_dated: &[String], about: &Abou
     report.push_str(if about.closest_only && n > 0 { RULE_CLOSEST } else { RULE });
     if wording.rule_scope {
         report.push_str(RULE_SCOPE);
+    }
+    if unrelated && n == 0 {
+        // Nothing related and nothing else to show: the search ran and
+        // found nothing on this, and the rule about quoting has no place.
+        let said = match not_related_wording() {
+            Some(w) => {
+                let mut r = String::new();
+                if wording.today && !about.today.is_empty() {
+                    r.push_str(&about.today);
+                    r.push(' ');
+                }
+                r.push_str(RAN);
+                r.push_str(w);
+                format!("[From memory. {r}]")
+            }
+            None => String::new(),
+        };
+        return Block { text: said, given, found: 0, shown: 0, lines: Vec::new(), texts };
     }
     let text = format!("[From memory. {}\n\n{}]", report.trim_end(), body.trim_end());
     // With nothing to show, the report stands alone.
