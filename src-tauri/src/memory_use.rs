@@ -13,7 +13,7 @@ use crate::memory_rows::MemoryRow;
 use serde::{Deserialize, Serialize};
 
 /// What the person decided about one conversation.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct ConvUse {
     /// The conversation's start (microseconds): its name everywhere.
     pub started_at: i64,

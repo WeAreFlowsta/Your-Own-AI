@@ -374,6 +374,7 @@ mod tests {
             title: None,
             source: None,
             project: None,
+            project_name: None,
             agent_key: "agent".into(),
         }
     }

@@ -346,6 +346,7 @@ pub(crate) async fn take_claude_code(app: &tauri::AppHandle, session: &str, path
                     title: Some(title),
                     source: Some(source),
                     project: meta["project"].as_str().map(String::from),
+                    project_name: meta["project_name"].as_str().map(String::from),
                     agent_key: ai_id.clone(),
                 },
             );
