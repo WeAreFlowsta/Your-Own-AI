@@ -16,6 +16,7 @@ on:
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/ui-tests.yml"
+      - ".github/workflows/first-launch.yml"
 
 concurrency:
   group: ui-tests-${{ github.ref }}
