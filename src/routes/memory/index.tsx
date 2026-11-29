@@ -310,6 +310,8 @@ export default component$(() => {
   const filterSource = useSignal<SourceFilter>("all");
   const selected = useSignal<string[]>([]);
   const bulkDeleteOpen = useSignal(false);
+  /** Memory items made from the selected conversations: said before deleting. */
+  const bulkDeleteItems = useSignal(0);
   const bulkProgress = useSignal<{ done: number; total: number } | null>(null);
   // Derived signals, not consts computed in render: a handler that closed
   // over a render-time const kept its first value, so "select all shown"
@@ -522,7 +524,16 @@ export default component$(() => {
                     </button>
                     <button
                       type="button"
-                      onClick$={() => (bulkDeleteOpen.value = true)}
+                      onClick$={async () => {
+                        bulkDeleteItems.value = 0;
+                        bulkDeleteOpen.value = true;
+                        const { invoke: call } = await import("@tauri-apps/api/core");
+                        let items = 0;
+                        for (const c of conversations.value.filter((x) => selected.value.includes(x.hash))) {
+                          items += await call<number>("memory_delete_preview", { startedAt: c.started_at }).catch(() => 0);
+                        }
+                        bulkDeleteItems.value = items;
+                      }}
                       class="px-3 py-1 rounded-full border border-red-500/40 text-red-400 hover:bg-red-500/10"
                     >
                       Delete {selected.value.length} selected
@@ -980,7 +991,7 @@ export default component$(() => {
       <ConfirmModal
         isOpen={bulkDeleteOpen.value}
         title={`Delete ${selected.value.length} conversation${selected.value.length === 1 ? "" : "s"}?`}
-        message="This removes the selected conversations and all their messages from your records, one after another. Each deletion is signed into your chain - the record that something was deleted remains, the content does not. This can't be undone."
+        message={`This removes the selected conversations and all their messages from your records, one after another. Each deletion is signed into your chain - the record that something was deleted remains, the content does not. This can't be undone.${bulkDeleteItems.value > 0 ? ` ${bulkDeleteItems.value} memory ${bulkDeleteItems.value === 1 ? "item" : "items"} made from them will be deleted too.` : ""}`}
         confirmLabel={
           bulkProgress.value
             ? `Deleting ${bulkProgress.value.done} of ${bulkProgress.value.total}...`
@@ -1005,6 +1016,9 @@ export default component$(() => {
             for (const conv of targets) {
               try {
                 await deleteConversation(conv.agent_key || agentKey.value, conv.hash);
+                // What memory kept from it goes with it, as when one is deleted.
+                const { invoke: call } = await import("@tauri-apps/api/core");
+                await call("memory_conversation_deleted", { startedAt: conv.started_at }).catch(() => undefined);
                 conversations.value = conversations.value.filter((c) => c.hash !== conv.hash);
                 if (expandedHash.value === conv.hash) expandedHash.value = null;
               } catch (e) {

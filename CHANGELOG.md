@@ -86,8 +86,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   stays No. A rule can be for one AI or for all of them, and a project's
   rules can be saved as AGENTS.md.
 - **You choose who can use what.** An item or a subject can be for all
-  your AIs, for one AI or for one project, and a conversation for all
-  your AIs or for one. A conversation can be kept out of memory, with the
+  your AIs or for one AI, what is kept in a project is for that project,
+  and a conversation can be for all your AIs or for one. A conversation can be kept out of memory, with the
   button on it or by saying so; it is listed under Not used, with Use
   again.
 - **Deleting says what goes.** Deleting a conversation or an AI says how

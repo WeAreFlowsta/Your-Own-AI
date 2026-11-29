@@ -429,7 +429,9 @@ pub(crate) async fn keep_as_ai(
 /// what it asks to keep becomes an item, marked as kept by that AI and
 /// not confirmed, with an undo in the list of changes. With a project, the
 /// item is for turns in that project.
-pub(crate) async fn keep_by_tool(app: &AppHandle, agent_key: &str, text: &str, project: Option<&str>) -> Result<String, String> {
+/// `for_itself`: the AI asked to keep it for itself alone, and the step
+/// the person sees says "for <AI> only": the item is then for that AI.
+pub(crate) async fn keep_by_tool(app: &AppHandle, agent_key: &str, text: &str, project: Option<&str>, for_itself: bool) -> Result<String, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("nothing to remember - the text was empty".into());
@@ -438,15 +440,27 @@ pub(crate) async fn keep_by_tool(app: &AppHandle, agent_key: &str, text: &str, p
     if crate::memory_tidy::tidy_is_off(&crate::memory_rows::read_cache(app, &key, crate::memory_items::SCOPE)) {
         return Ok("Not kept: the person has turned off keeping by AIs. They can keep it themselves with Remember.".into());
     }
-    let by = format!("ai:{}", crate::commands_holochain::founding_key_for(app, agent_key));
-    let audience = project.filter(|p| !p.is_empty()).map(|p| Audience::Project { project: p.to_string() });
-    let for_project = audience.is_some();
+    let founding = crate::commands_holochain::founding_key_for(app, agent_key);
+    let by = format!("ai:{founding}");
+    let audience = tool_audience(project, for_itself, &founding);
+    let for_project = matches!(audience, Some(Audience::Project { .. }));
     let kept = keep_as_ai(app, &key, text, ItemType::Detail, None, now_ms(), &by, audience, "tool", "tool", None, None).await?;
     Ok(match (kept, for_project) {
         (None, _) => "That is already kept.".to_string(),
         (Some(_), true) => "Kept for this project. The person sees it in Memory and can undo it.".to_string(),
+        (Some(_), false) if for_itself => "Kept for you alone. The person sees it in Memory and can undo it.".to_string(),
         (Some(_), false) => "Kept. The person sees it in Memory and can undo it.".to_string(),
     })
+}
+
+/// Who an item an AI keeps with its tool is for: the open project when it
+/// asked for the project, itself alone when it asked for itself, and
+/// otherwise all the person's AIs (none said).
+pub(crate) fn tool_audience(project: Option<&str>, for_itself: bool, founding: &str) -> Option<Audience> {
+    if let Some(p) = project.filter(|p| !p.is_empty()) {
+        return Some(Audience::Project { project: p.to_string() });
+    }
+    for_itself.then(|| Audience::Ai { ai: founding.to_string() })
 }
 
 /// The job: after each recorded reply and every ten minutes, look at what
@@ -471,6 +485,15 @@ pub(crate) fn start(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_an_ai_keeps_for_itself_is_for_that_ai_and_the_project_comes_first() {
+        assert_eq!(tool_audience(None, false, "founding-a"), None);
+        assert_eq!(tool_audience(None, true, "founding-a"), Some(Audience::Ai { ai: "founding-a".into() }));
+        assert_eq!(tool_audience(Some("proj-1"), false, "founding-a"), Some(Audience::Project { project: "proj-1".into() }));
+        assert_eq!(tool_audience(Some("proj-1"), true, "founding-a"), Some(Audience::Project { project: "proj-1".into() }));
+        assert_eq!(tool_audience(Some(""), true, "founding-a"), Some(Audience::Ai { ai: "founding-a".into() }));
+    }
 
     fn line(seq: u32, by_person: bool, text: &str) -> Line {
         Line { seq, by_person, at: 1_768_896_000_000_000 + i64::from(seq), text: text.to_string() }

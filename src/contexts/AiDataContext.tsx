@@ -768,10 +768,18 @@ export function useAiDataActions() {
     // Persist the new order by overwriting the store
     try {
       const { Store } = await import("@tauri-apps/plugin-store");
-      const { aiStorePath } = await import("../utils/localAiStorage");
-      const store = await Store.load(await aiStorePath());
-      await store.set("custom-ais", reorderedAis);
-      await store.save();
+      const { aiStorePath, oneAtATime } = await import("../utils/localAiStorage");
+      // In line with every other change to the list, and the order alone
+      // is taken from here: each AI is written as the store holds it now.
+      await oneAtATime(async () => {
+        const store = await Store.load(await aiStorePath());
+        const held = ((await store.get("custom-ais")) || []) as UserDefinedAI[];
+        const byId = new Map(held.map((a) => [a.id, a]));
+        const ordered = reorderedAis.map((a) => byId.get(a.id) ?? a);
+        const rest = held.filter((a) => !reorderedAis.some((r) => r.id === a.id));
+        await store.set("custom-ais", [...ordered, ...rest]);
+        await store.save();
+      });
     } catch (error) {
       console.error("[AiDataContext] Error persisting AI order:", error);
     }
