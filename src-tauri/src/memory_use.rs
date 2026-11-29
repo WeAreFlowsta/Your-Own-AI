@@ -49,6 +49,36 @@ pub(crate) fn conv_row(u: &ConvUse, now: i64) -> MemoryRow {
     }
 }
 
+/// How many messages a conversation holds, said by the device that added
+/// to it after it was first written (a session of another program kept in
+/// step). A conversation is listed by its start, which does not change when
+/// it grows, so another device that read it earlier cannot tell from the
+/// list; this row tells it. One per conversation, the latest count.
+pub(crate) fn length_row(started_at: i64, messages: u32, now: i64) -> MemoryRow {
+    MemoryRow {
+        id: format!("sys-len-{started_at}"),
+        structured: Some(serde_json::json!({ "sys": "len", "started_at": started_at, "messages": messages })),
+        ..conv_row(&ConvUse { started_at, ..Default::default() }, now)
+    }
+}
+
+/// The message count each such row says, by the conversation's start.
+pub(crate) fn lengths(rows: &[MemoryRow]) -> std::collections::HashMap<i64, u32> {
+    rows.iter()
+        .filter(|r| !r.deleted)
+        .filter_map(|r| {
+            let s = r.structured.as_ref()?;
+            (s.get("sys")?.as_str()? == "len").then(|| Some((s.get("started_at")?.as_i64()?, s.get("messages")?.as_u64()? as u32))).flatten()
+        })
+        .collect()
+}
+
+/// Has a conversation grown past what this device read of it? `said`: the
+/// count its length row says, if it has one; `held`: the messages read here.
+pub(crate) fn grew(said: Option<u32>, held: i64) -> bool {
+    said.is_some_and(|n| i64::from(n) > held)
+}
+
 /// Every conversation the person decided something about.
 pub(crate) fn conv_uses(rows: &[MemoryRow]) -> Vec<ConvUse> {
     rows.iter()
@@ -332,5 +362,25 @@ mod tests {
         let rows = crate::memory_rows::reduce(vec![conv_row(&u, 100), conv_row(&back, 200)]);
         assert_eq!(may_use_message(&conv_uses(&rows), 7, 0, &who), May::Use);
         assert_eq!(may_use_message(&conv_uses(&rows), 7, 3, &who), May::Never, "the one message stays out");
+    }
+
+    #[test]
+    fn a_conversations_length_is_said_in_a_row_of_its_own_and_read_back() {
+        let rows = vec![length_row(1_700, 36, 5), length_row(2_900, 4, 6), conv_row(&ConvUse { started_at: 1_700, private: true, ..Default::default() }, 7)];
+        let said = lengths(&rows);
+        assert_eq!(said.get(&1_700), Some(&36));
+        assert_eq!(said.get(&2_900), Some(&4));
+        assert_eq!(said.len(), 2);
+        // A decision about the same conversation is a different row and is still read as one.
+        assert_eq!(conv_uses(&rows).len(), 1);
+        assert_ne!(rows[0].id, rows[2].id);
+    }
+
+    #[test]
+    fn a_conversation_is_read_again_only_when_it_holds_more_than_was_read() {
+        assert!(grew(Some(36), 30));
+        assert!(!grew(Some(36), 36));
+        assert!(!grew(Some(30), 36));
+        assert!(!grew(None, 0));
     }
 }

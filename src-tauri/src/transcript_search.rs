@@ -279,12 +279,17 @@ async fn build(app: &AppHandle, agent_key: &str) -> Result<(), String> {
     // left for the read that follows it (the import wakes memory's reader
     // when it ends). Read now, a half-written one would be kept as it is.
     let importing = crate::conversation_import::adopting_into(agent_key);
+    // A conversation another device added to says so in a row of its own:
+    // its place in the list does not change when it grows.
+    let said = crate::memory_use::lengths(&crate::memory_rows::read_cache(app, &key, crate::memory_items::SCOPE));
     for c in convs {
         if importing && c.source.as_deref().is_some_and(|s| s.starts_with("import:")) {
             continue;
         }
         let touched_since = c.last_active_at.unwrap_or(c.started_at);
-        if touched_since <= cached_touch(app, &keyed(&key, &c.hash)) {
+        let k = keyed(&key, &c.hash);
+        let grown = crate::memory_use::grew(said.get(&c.started_at).copied(), cached_entries_count(app, &k));
+        if touched_since <= cached_touch(app, &k) && !grown {
             done += 1;
         } else {
             to_read.push((c, touched_since));
@@ -499,6 +504,14 @@ pub(crate) async fn read_agent(app: &AppHandle, agent_key: &str) -> Result<bool,
 
 /// When the cache last read this conversation (the records' last-active
 /// stamp at that moment); 0 when unknown. `k` = the keyed row key.
+/// How many messages of a conversation this device holds the words of.
+fn cached_entries_count(app: &AppHandle, k: &str) -> i64 {
+    open_cache(app)
+        .ok()
+        .and_then(|c| c.query_row("SELECT count(*) FROM entries WHERE k = ?1", params![k], |r| r.get::<_, i64>(0)).ok())
+        .unwrap_or(0)
+}
+
 fn cached_touch(app: &AppHandle, k: &str) -> i64 {
     open_cache(app)
         .ok()
