@@ -441,8 +441,9 @@ fn resolve_ai(app: &AppHandle, model: &str) -> Option<ResolvedAi> {
 /// Build the persona system prompt. `user_memory` fills the `{{userNameInfo}}`
 /// slot (the assembled memory block, or the name-unknown line). Mirrors the
 /// essentials of the frontend `buildSystemPrompt`.
-fn build_persona_prompt(ai: &ResolvedAi, user_memory: &str) -> String {
-    let mut sp = ai.system_prompt.clone();
+fn build_persona_prompt(ai: &ResolvedAi, user_memory: &str, message: &str) -> String {
+    // The personality's line on answering a greeting, only when greeted.
+    let mut sp = crate::persona_greeting::persona_for_turn(&ai.system_prompt, message);
     sp = sp.replace("{{userNameInfo}}", user_memory);
     // Response-length text is not ported yet (Phase 1b); drop the slot cleanly.
     sp = sp.replace("{{aiResponseLength}}", "");
@@ -527,7 +528,7 @@ fn with_found_beside(msgs: &mut [Value], before: Option<&str>, after: Option<&st
 /// the last of the person's with what memory found beside the question.
 async fn persona_messages(app: &AppHandle, ai: &ResolvedAi, incoming: &[Value], query: &str, with_memory: bool) -> Vec<Value> {
     let memory = if with_memory { Some(turn_memory(app, ai, crate::memory_prompt::Surface::ApiPersona, None, query).await) } else { None };
-    let persona = build_persona_prompt(ai, memory.as_ref().map(|m| m.system_part.as_str()).unwrap_or(MEMORY_OFF_LINE));
+    let persona = build_persona_prompt(ai, memory.as_ref().map(|m| m.system_part.as_str()).unwrap_or(MEMORY_OFF_LINE), query);
     let mut msgs = vec![json!({ "role": "system", "content": persona })];
     msgs.extend(incoming.iter().cloned());
     if let Some(m) = &memory {
@@ -4282,7 +4283,7 @@ mod memory_stays_home_tests {
             use_emojis: false,
             agent_pub_key: String::new(),
         };
-        let prompt = build_persona_prompt(&ai, MEMORY_OFF_LINE);
+        let prompt = build_persona_prompt(&ai, MEMORY_OFF_LINE, "");
         assert!(prompt.starts_with("CORE. You are Reeves. Their name is unknown."), "{prompt}");
         assert!(!prompt.contains("{{userNameInfo}}"));
     }
