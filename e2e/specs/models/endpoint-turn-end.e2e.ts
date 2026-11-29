@@ -17,22 +17,28 @@ const TOOL = {
 };
 const ASKS = ["Name three colors of the rainbow, one per line.", "In one sentence, what is a tide?", "Say hello in French and in Spanish."];
 
-/** The text of a reply, whole or streamed. */
-async function replyText(r: Response, streamed: boolean): Promise<string> {
+/** A reply, whole or streamed: its text, and whether it carried anything
+ *  besides text (the model's thinking, or a tool call). A model that thinks
+ *  first can spend the caller's whole token limit thinking, which leaves
+ *  the text empty with nothing cut away. */
+async function reply(r: Response, streamed: boolean): Promise<{ text: string; other: boolean }> {
   if (!streamed) {
-    const j = (await r.json().catch(() => null)) as any;
-    return String(j?.choices?.[0]?.message?.content ?? "");
+    const m = ((await r.json().catch(() => null)) as any)?.choices?.[0]?.message;
+    return { text: String(m?.content ?? ""), other: !!String(m?.reasoning_content ?? "").trim() || (m?.tool_calls?.length ?? 0) > 0 };
   }
-  let out = "";
+  let text = "";
+  let other = false;
   for (const line of (await r.text()).split("\n")) {
     if (!line.startsWith("data:")) continue;
     const data = line.slice(5).trim();
     if (!data || data === "[DONE]") continue;
     try {
-      out += JSON.parse(data)?.choices?.[0]?.delta?.content ?? "";
+      const d = JSON.parse(data)?.choices?.[0]?.delta;
+      text += d?.content ?? "";
+      if (String(d?.reasoning_content ?? "").trim() || (d?.tool_calls?.length ?? 0) > 0) other = true;
     } catch { /* not a chunk */ }
   }
-  return out;
+  return { text, other };
 }
 
 describe("a reply through the endpoint", () => {
@@ -76,13 +82,13 @@ describe("a reply through the endpoint", () => {
                 stream: streamed,
               }),
             });
-            const text = await replyText(r, streamed);
+            const { text, other } = await reply(r, streamed);
             const how = `${model} | ${withTool ? "tool on offer" : "plain"} | ${streamed ? "streamed" : "whole"}`;
-            console.log(`e2e: turn end | ${how} | ${r.status} | ...${JSON.stringify(text.slice(-60))}`);
+            console.log(`e2e: turn end | ${how} | ${r.status} | ...${JSON.stringify(text.slice(-60))}${!text.trim() && other ? " (thinking or a tool call, no text)" : ""}`);
             expect(r.status).toBe(200);
             const found = MARKERS.filter((m) => text.includes(m));
             if (found.length) leaked.push(`${how}: ${found.join(" ")}`);
-            if (!text.trim()) empty.push(how);
+            if (!text.trim() && !other) empty.push(how);
           }
         }
       }
