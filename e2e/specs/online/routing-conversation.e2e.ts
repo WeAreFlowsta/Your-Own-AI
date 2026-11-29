@@ -58,7 +58,10 @@ async function converse(label: string, key: string, mode: "auto:offline" | "auto
       return n > before && r?.state === "done";
     }, { timeout: AI_TIMEOUT, interval: 250, timeoutMsg: `${label} turn ${i + 1} never finished` });
     const total = Date.now() - t0;
-    const d = (await decisions()).filter((x) => x.at_ms >= t0 - 2_000).pop();
+    // This turn's decision: the newest one made since the question was sent.
+    // (The list comes newest first; a window reaching back before the send
+    // picked up the turn before when that one was quick.)
+    const d = (await decisions()).filter((x) => x.at_ms >= t0).sort((a, b) => b.at_ms - a.at_ms)[0];
     const lines = logBetween(fromIso, new Date().toISOString());
     const row: Row = {
       turn: i + 1,
