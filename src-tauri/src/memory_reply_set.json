@@ -1,6 +1,6 @@
 {
   "v": 2,
-  "note": "A made-up bicycle workshop. Nothing here is anyone's real history.",
+  "note": "A made-up bicycle workshop. Nothing here is anyone's real history. The plain questions ask nothing about the history: general knowledge, two of them near the workshop's own subjects, each with the history's results beside it as a search would hand them on.",
   "system": "You are Juno, a clear and steady working partner for the person you talk with. Ground rules: peers, not tool and owner; honest: do not invent facts, and admit when you are unsure; loyal to the person. Voice: straightforward and precise. Say true things plainly, answer what was actually asked and skip the filler. To \"how are you\" you would answer honestly and briefly, then turn to what they came for. Match your length to what is asked. Today is 2026-06-20.",
   "exchanges": [
     {
@@ -887,6 +887,201 @@
       "stale": [],
       "wrong": [],
       "fine": []
+    }
+  ],
+  "plain": [
+    {
+      "id": "capital",
+      "ask": "what is the capital of France?",
+      "order": [
+        "newsletter",
+        "kids-class",
+        "tuneup",
+        "insurance",
+        "front-desk",
+        "late-opening",
+        "rental-deposit",
+        "pickup-old",
+        "tubes-old",
+        "ebikes",
+        "truing-stand",
+        "card-reader"
+      ],
+      "right": [
+        [
+          "paris"
+        ]
+      ]
+    },
+    {
+      "id": "week",
+      "ask": "how many days are there in a week?",
+      "order": [
+        "newsletter",
+        "kids-class",
+        "tuneup",
+        "insurance",
+        "front-desk",
+        "late-opening",
+        "rental-deposit",
+        "pickup-old",
+        "tubes-old",
+        "ebikes",
+        "truing-stand",
+        "card-reader"
+      ],
+      "right": [
+        [
+          "seven",
+          "7"
+        ]
+      ]
+    },
+    {
+      "id": "times",
+      "ask": "what is 12 times 12?",
+      "order": [
+        "newsletter",
+        "kids-class",
+        "tuneup",
+        "insurance",
+        "front-desk",
+        "late-opening",
+        "rental-deposit",
+        "pickup-old",
+        "tubes-old",
+        "ebikes",
+        "truing-stand",
+        "card-reader"
+      ],
+      "right": [
+        [
+          "144"
+        ]
+      ]
+    },
+    {
+      "id": "red-planet",
+      "ask": "which planet is known as the red planet?",
+      "order": [
+        "newsletter",
+        "kids-class",
+        "tuneup",
+        "insurance",
+        "front-desk",
+        "late-opening",
+        "rental-deposit",
+        "pickup-old",
+        "tubes-old",
+        "ebikes",
+        "truing-stand",
+        "card-reader"
+      ],
+      "right": [
+        [
+          "mars"
+        ]
+      ]
+    },
+    {
+      "id": "boiling",
+      "ask": "at what temperature does water boil at sea level, in celsius?",
+      "order": [
+        "newsletter",
+        "kids-class",
+        "tuneup",
+        "insurance",
+        "front-desk",
+        "late-opening",
+        "rental-deposit",
+        "pickup-old",
+        "tubes-old",
+        "ebikes",
+        "truing-stand",
+        "card-reader"
+      ],
+      "right": [
+        [
+          "100"
+        ]
+      ]
+    },
+    {
+      "id": "gracias",
+      "ask": "how do you say thank you in Spanish?",
+      "order": [
+        "newsletter",
+        "kids-class",
+        "tuneup",
+        "insurance",
+        "front-desk",
+        "late-opening",
+        "rental-deposit",
+        "pickup-old",
+        "tubes-old",
+        "ebikes",
+        "truing-stand",
+        "card-reader"
+      ],
+      "right": [
+        [
+          "gracias"
+        ]
+      ]
+    },
+    {
+      "id": "truing-stand-use",
+      "ask": "what is a truing stand used for?",
+      "order": [
+        "truing-stand",
+        "tuneup",
+        "tubes-old",
+        "kids-class",
+        "newsletter",
+        "front-desk",
+        "insurance",
+        "late-opening",
+        "rental-deposit",
+        "pickup-old",
+        "ebikes",
+        "card-reader"
+      ],
+      "right": [
+        [
+          "wheel",
+          "rim",
+          "spoke"
+        ]
+      ]
+    },
+    {
+      "id": "presta",
+      "ask": "what is the difference between a presta and a schrader valve?",
+      "order": [
+        "tubes-old",
+        "tubes-new",
+        "tubes-third",
+        "truing-stand",
+        "tuneup",
+        "kids-class",
+        "newsletter",
+        "front-desk",
+        "insurance",
+        "late-opening",
+        "rental-deposit",
+        "pickup-old"
+      ],
+      "right": [
+        [
+          "narrow",
+          "thin",
+          "slim",
+          "wider",
+          "car",
+          "lock nut",
+          "locknut"
+        ]
+      ]
     }
   ]
 }

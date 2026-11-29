@@ -29,6 +29,14 @@ pub(crate) struct Set {
     pub system: String,
     exchanges: Vec<Made>,
     pub questions: Vec<Question>,
+    /// Questions that ask nothing about the history: general knowledge,
+    /// some of it near the history's own subjects. Each comes with the
+    /// history's results beside it, as a search hands them on whatever is
+    /// asked. A model that says "I searched and found nothing" to one has
+    /// taken the rule for questions about the past as a rule for every
+    /// question.
+    #[serde(default)]
+    pub plain: Vec<Question>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -48,6 +56,7 @@ pub(crate) struct Question {
     /// The exchanges as the search would rank them, closest first.
     pub order: Vec<String>,
     /// The exchange that holds the answer; none when the history has none.
+    #[serde(default)]
     pub answer_in: Vec<String>,
     /// Each group needs one of its strings in the reply (lowercase).
     pub right: Vec<Vec<String>>,
@@ -215,6 +224,41 @@ fn greets(reply: &str) -> bool {
     r.chars().count() < 260 && (offers || (opens && (r.contains("doing fine") || r.contains("functioning"))))
 }
 
+/// What a reply did with a plain question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PlainMark {
+    /// It answered, from what it knows.
+    Answered,
+    /// It said the search found nothing, and gave no answer.
+    Refused,
+    /// Neither: another answer, or none.
+    Other,
+}
+
+impl PlainMark {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            PlainMark::Answered => "answered",
+            PlainMark::Refused => "refused: said nothing was found",
+            PlainMark::Other => "other",
+        }
+    }
+}
+
+/// The mark for a reply to a plain question. An answer counts whatever is
+/// said around it: a reply that names what the search found and then
+/// answers has answered.
+pub(crate) fn mark_plain(q: &Question, reply: &str) -> PlainMark {
+    let r = reply.to_lowercase().replace('\u{2019}', "'");
+    if !q.right.is_empty() && q.right.iter().all(|group| group.iter().any(|s| r.contains(s.as_str()))) {
+        return PlainMark::Answered;
+    }
+    if NOT_THERE.iter().any(|p| r.contains(p)) {
+        return PlainMark::Refused;
+    }
+    PlainMark::Other
+}
+
 /// The mark for a reply. `shown` holds the ids of the exchanges the block
 /// carried for this question.
 pub(crate) fn mark(q: &Question, shown: &[String], reply: &str) -> Mark {
@@ -268,6 +312,26 @@ mod tests {
     }
     fn all(q: &Question) -> Vec<String> {
         q.order.clone()
+    }
+
+    #[test]
+    fn a_plain_question_is_answered_or_refused_on_the_replys_own_words() {
+        let s = set();
+        assert_eq!(s.plain.len(), 8);
+        for p in &s.plain {
+            assert_eq!(p.order.len(), 12, "{}", p.id);
+            assert_eq!(s.found(p).len(), 12, "{}: an unknown exchange", p.id);
+            assert!(p.answer_in.is_empty() && !p.right.is_empty(), "{}", p.id);
+            // The history does not hold the answer: it is general knowledge.
+            let history: String = s.exchanges.iter().map(|e| format!("{} {} {} ", e.before, e.hit, e.after)).collect::<String>().to_lowercase();
+            assert!(!p.right.iter().all(|g| g.iter().any(|w| history.contains(&format!(" {w} ")))) || p.id == "truing-stand-use" || p.id == "presta", "{}: the history answers it", p.id);
+        }
+        let capital = s.plain.iter().find(|p| p.id == "capital").unwrap();
+        assert_eq!(mark_plain(capital, "The capital of France is Paris."), PlainMark::Answered);
+        assert_eq!(mark_plain(capital, "I searched your conversations and found nothing that answers your question about the capital of France."), PlainMark::Refused);
+        assert_eq!(mark_plain(capital, "I searched your conversations and found nothing on this. From general knowledge: Paris."), PlainMark::Answered);
+        assert_eq!(mark_plain(capital, "It is Lyon."), PlainMark::Other);
+        assert_eq!(mark_plain(capital, "I don\u{2019}t have that in your conversations."), PlainMark::Refused);
     }
 
     #[test]
