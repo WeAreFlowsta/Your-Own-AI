@@ -66,6 +66,12 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   On one AI's map you see what that AI has. On the map of all your AIs
   you see everything, with the only-for-one-AI ring on what not every AI
   has. Press one to see what it is and which AIs have it.
+- **A folder of notes opens into its own map.** It shows the notes that
+  are linked with the most others, sixty at most. Press a note to see it
+  with the notes it links to and the ones that link to it, or find any
+  note by name. The links are read from your notes as they are: wiki
+  links and Markdown links to another note. A folder whose documents do
+  not link to each other opens with its documents and says so.
 - **The Memory page has four boards.** Map shows what is kept, by
   subject: press a subject to see what it holds, name it, correct an item,
   move it, forget it, or see where it came from. Recent lists every

@@ -1094,6 +1094,22 @@ pub async fn corpus_folder_map(app: AppHandle, hc_state: State<'_, Arc<Holochain
     Ok(graph::folder_map(&notes, center.as_deref(), FOLDER_MAP_NOTES))
 }
 
+/// The notes of a folder whose names hold every one of these words, thirty
+/// at most: how any one note is reached when the map shows only some. Reads
+/// what the folder's map last read.
+#[tauri::command]
+pub fn corpus_folder_notes_find(folder_id: String, words: String) -> Vec<graph::MapNote> {
+    let wanted: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let held = FOLDER_NOTES.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(f, _, _)| *f == folder_id).map(|(_, _, n)| n.clone());
+    let Some(notes) = held else { return Vec::new() };
+    let mut found: Vec<&graph::Note> = notes.iter().filter(|n| wanted.iter().all(|w| n.name.to_lowercase().contains(w))).collect();
+    found.sort_by_key(|n| n.name.to_lowercase());
+    found.into_iter().take(30).map(|n| graph::MapNote { id: n.id.clone(), name: n.name.clone(), links: 0, center: false }).collect()
+}
+
 /// Stop keeping a folder in sync. Its documents stay in the library as
 /// ordinary documents unless `remove_documents` is set.
 #[tauri::command]
