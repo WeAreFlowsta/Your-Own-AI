@@ -148,6 +148,13 @@ describe("step 2: meet your AIs", () => {
     });
     const choices = await $$('[data-testid="welcome-preset-option"]');
     expect(choices.length).toBe(2);
+    // A set's button cannot be pressed while the set before it is still
+    // being applied (the names land first, the pictures a moment later):
+    // press as a person can, once the button takes a press.
+    const pick = async (i: number) => {
+      await choices[i].waitForEnabled({ timeout: 30_000, timeoutMsg: "the set buttons never took a press again" });
+      await choices[i].click();
+    };
     // Work is the first card, and nobody pressed it: a fresh install's
     // three starters become the Work set by themselves.
     expect(await choices[0].getAttribute("data-preset")).toBe("work");
@@ -178,7 +185,7 @@ describe("step 2: meet your AIs", () => {
     if (vaultHere) expect(await line.getText()).toContain("Used Your Own AI before?");
     await shot("04b-work-set");
     // Personal: every card keeps its AI, gets its character's name and face.
-    await choices[1].click();
+    await pick(1);
     let personal = work;
     try {
       await browser.waitUntil(
@@ -197,12 +204,12 @@ describe("step 2: meet your AIs", () => {
     expect(await choices[1].getAttribute("aria-pressed")).toBe("true");
     // Work again, by its card this time, then back to Personal so the
     // personality spec sees the characters.
-    await choices[0].click();
+    await pick(0);
     await browser.waitUntil(async () => (await cards()).map((c) => c.name).join() === "Assistant,Coder,Analyst", {
       timeout: 30_000,
       timeoutMsg: "picking Work never brought the Work set back",
     });
-    await choices[1].click();
+    await pick(1);
     await browser.waitUntil(
       async () => (await cards()).every((c, i) => c.id === personal[i].id && c.name === personal[i].name),
       { timeout: 30_000, timeoutMsg: "picking Personal again never restored the three AIs" },
