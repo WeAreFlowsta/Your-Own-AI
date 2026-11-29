@@ -2109,6 +2109,12 @@ async fn chat_completions(
             stop_at(&mut body, end);
         }
     }
+    // A small limit and nothing said about reasoning: the answer, inside
+    // the limit, the way a chat turn in the app is asked.
+    if online_id.is_none() && external_id.is_none() && wants_the_answer_inside_a_small_limit(&body) {
+        let prefilled = crate::llm::apply_no_think_here(&mut body, &ai.model);
+        log::info!("[inference] a reply limited to {} tokens is asked for without thinking{}", reply_limit(&body).unwrap_or(0), if prefilled { " (its thinking is closed for it)" } else { "" });
+    }
 
     // Recording context: the exchange is recorded to the signed transcript once
     // we have the assistant's reply (grouped by an optional caller-supplied
@@ -2347,6 +2353,39 @@ async fn chat_completions(
             .body(Body::from(bytes))
             .unwrap_or_else(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e}"), "internal_error"))
     }
+}
+
+/// At or under this many tokens a caller's reply limit is small: a model
+/// that thinks first can spend all of it thinking and say nothing.
+const SMALL_REPLY_LIMIT: u64 = 1024;
+
+/// The most tokens the caller lets the reply be, when it says.
+fn reply_limit(body: &Value) -> Option<u64> {
+    body.get("max_tokens").and_then(Value::as_u64).or_else(|| body.get("max_completion_tokens").and_then(Value::as_u64))
+}
+
+/// Should this request be asked without thinking? The caller set a small
+/// reply limit and said nothing about reasoning, so what it wants is the
+/// answer inside that limit (measured: a thinking model spent a
+/// 400-token limit on its thoughts and the reply came back empty). A
+/// caller that names reasoning in any way keeps what it asked for; so does
+/// one that offers tools (a thinking model answers those at once), and one
+/// whose last message is not the person's (it began the reply itself).
+fn wants_the_answer_inside_a_small_limit(body: &Value) -> bool {
+    if !reply_limit(body).is_some_and(|n| n <= SMALL_REPLY_LIMIT) {
+        return false;
+    }
+    let named = |v: &Value, keys: &[&str]| keys.iter().any(|k| v.get(k).is_some_and(|x| !x.is_null()));
+    if named(body, &["reasoning_effort", "reasoning", "reasoning_budget_tokens", "reasoning_format", "thinking"]) {
+        return false;
+    }
+    if body.get("chat_template_kwargs").is_some_and(|kw| named(kw, &["enable_thinking", "reasoning_strength", "reasoning_effort"])) {
+        return false;
+    }
+    if body.get("tools").and_then(Value::as_array).is_some_and(|t| !t.is_empty()) {
+        return false;
+    }
+    body.get("messages").and_then(Value::as_array).and_then(|m| m.last()).and_then(|m| m.get("role")).and_then(Value::as_str) == Some("user")
 }
 
 // ── transcript recording ──────────────────────────────────────────────────
@@ -4428,5 +4467,54 @@ mod required_tool_call_tests {
     fn the_firmer_instruction_names_what_to_call() {
         assert!(firmer_instruction(&["emit".into()]).contains("the function emit now"));
         assert!(firmer_instruction(&["a".into(), "b".into()]).contains("a, b"));
+    }
+}
+
+
+#[cfg(test)]
+mod small_limit_tests {
+    use super::*;
+
+    fn ask(more: Value) -> Value {
+        let mut body = json!({ "model": "an-ai", "messages": [{ "role": "user", "content": "What is a tide?" }] });
+        for (k, v) in more.as_object().unwrap() {
+            body[k.as_str()] = v.clone();
+        }
+        body
+    }
+
+    #[test]
+    fn a_small_limit_with_nothing_said_about_reasoning_is_asked_without_thinking() {
+        assert!(wants_the_answer_inside_a_small_limit(&ask(json!({ "max_tokens": 400 }))));
+        assert!(wants_the_answer_inside_a_small_limit(&ask(json!({ "max_completion_tokens": 1024 }))));
+        assert!(wants_the_answer_inside_a_small_limit(&ask(json!({ "max_tokens": 400, "tools": [], "reasoning_effort": null }))));
+    }
+
+    #[test]
+    fn no_limit_or_a_roomy_one_is_left_as_the_caller_sent_it() {
+        assert!(!wants_the_answer_inside_a_small_limit(&ask(json!({}))));
+        assert!(!wants_the_answer_inside_a_small_limit(&ask(json!({ "max_tokens": 1025 }))));
+        assert!(!wants_the_answer_inside_a_small_limit(&ask(json!({ "max_tokens": 4096 }))));
+    }
+
+    #[test]
+    fn a_caller_that_names_reasoning_offers_tools_or_began_the_reply_keeps_what_it_asked_for() {
+        for more in [
+            json!({ "reasoning_effort": "high" }),
+            json!({ "reasoning_effort": "low" }),
+            json!({ "reasoning_budget_tokens": 200 }),
+            json!({ "reasoning": { "effort": "medium" } }),
+            json!({ "chat_template_kwargs": { "enable_thinking": true } }),
+            json!({ "chat_template_kwargs": { "enable_thinking": false } }),
+            json!({ "tools": [{ "type": "function", "function": { "name": "read" } }] }),
+        ] {
+            let mut body = ask(more.clone());
+            body["max_tokens"] = json!(400);
+            assert!(!wants_the_answer_inside_a_small_limit(&body), "{more}");
+        }
+        let mut began = ask(json!({ "max_tokens": 400 }));
+        began["messages"].as_array_mut().unwrap().push(json!({ "role": "assistant", "content": "A tide is" }));
+        assert!(!wants_the_answer_inside_a_small_limit(&began));
+        assert!(!wants_the_answer_inside_a_small_limit(&json!({ "max_tokens": 400 })));
     }
 }

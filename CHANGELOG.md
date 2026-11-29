@@ -368,6 +368,12 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - `X-Your-Own-AI-Memory: off` works in persona mode too: the AI keeps its
   personality and answers with nothing of what it remembers about you.
   Before, only agent mode honored it.
+- A chat request with a reply limit of 1,024 tokens or fewer is answered
+  without thinking by an offline model, so the answer fits inside the
+  limit. Before, a model that thinks first could spend the whole limit
+  thinking and return no text. A request that sets `reasoning_effort`
+  (or any other reasoning control), or that offers tools, is sent as you
+  wrote it.
 
 ### Diagnostics
 - The truth matrix checks memory on a made-up history: that the search
