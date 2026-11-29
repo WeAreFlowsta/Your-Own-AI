@@ -68,9 +68,26 @@ fn parse(text: &str) -> Vec<LocalResult> {
     serde_json::from_str::<File>(text).map(|f| f.results).unwrap_or_default()
 }
 
-/// The result shipped for a model file, by its name.
-pub(crate) fn for_file(name: &str) -> Option<&'static LocalResult> {
-    all().iter().find(|r| r.file.eq_ignore_ascii_case(name))
+/// Every result shipped under a file's name. One name can be more than
+/// one file (a maker puts a new file up under the old name): each is
+/// listed by its own hash.
+fn named(name: &str) -> impl Iterator<Item = &'static LocalResult> + '_ {
+    all().iter().filter(move |r| r.file.eq_ignore_ascii_case(name))
+}
+
+/// The harder questions' result shipped under a file's name.
+pub(crate) fn questions_for(name: &str) -> Option<&'static Questions> {
+    named(name).find_map(|r| r.questions.as_ref())
+}
+
+/// How a file answered from memory in a place, as shipped.
+pub(crate) fn answers_for(name: &str, place: &str) -> Option<&'static crate::memory_answers::Answers> {
+    named(name).find_map(|r| r.answers.iter().find(|a| a.place == place))
+}
+
+/// How a file did on the project tasks, as shipped.
+pub(crate) fn project_for(name: &str) -> Option<crate::project_tasks::Tasks> {
+    named(name).find_map(|r| r.project)
 }
 
 /// A share of the harder questions answered right, on the scale the
@@ -98,16 +115,15 @@ pub(crate) fn measured_score(name: &str, task: &str, set: u32) -> Option<u8> {
     if matches!(task, "code" | "vision" | "medical") {
         return None;
     }
-    let q = for_file(name)?.questions.as_ref().filter(|q| q.set == set)?;
+    let q = questions_for(name).filter(|q| q.set == set)?;
     Some(score_from_questions(q.right, q.of))
 }
 
 /// The memory check's result shipped for this exact file (its hash must
 /// match) and this version of the check's examples.
 pub(crate) fn memory_for(name: &str, sha256: Option<&str>, set: u32) -> Option<&'static Memory> {
-    let r = for_file(name)?;
-    let same_file = matches!((r.sha256.as_deref(), sha256), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b));
-    r.memory.as_ref().filter(|m| same_file && m.set == set)
+    let sha256 = sha256?;
+    named(name).filter(|r| r.sha256.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(sha256))).find_map(|r| r.memory.as_ref()).filter(|m| m.set == set)
 }
 
 #[cfg(test)]
@@ -118,11 +134,17 @@ mod tests {
     fn the_shipped_results_parse_and_name_each_file_once() {
         let all = all();
         assert!(serde_json::from_str::<serde_json::Value>(DATA).is_ok(), "the results file is JSON");
-        let mut names: Vec<String> = all.iter().map(|r| r.file.to_lowercase()).collect();
+        // Once for each file: two files may share a name, never a name and a hash.
+        let mut names: Vec<(String, String)> = all.iter().map(|r| (r.file.to_lowercase(), r.sha256.clone().unwrap_or_default().to_lowercase())).collect();
         names.sort();
         let before = names.len();
         names.dedup();
         assert_eq!(before, names.len(), "a file is listed once");
+        // A second file under a name is told apart by its hash.
+        for (name, _) in &names {
+            let same: Vec<&(String, String)> = names.iter().filter(|(n, _)| n == name).collect();
+            assert!(same.len() == 1 || same.iter().all(|(_, h)| h.len() == 64), "{name}: files that share a name each carry a hash");
+        }
         for r in all {
             assert!(r.file.to_lowercase().ends_with(".gguf"), "{}", r.file);
             if let Some(q) = &r.questions {
@@ -163,5 +185,15 @@ mod tests {
             assert_eq!(measured_score("anything.gguf", task, 1), None, "{task}");
         }
         assert_eq!(memory_for("not-a-listed-file.gguf", Some("aa"), 3), None);
+    }
+
+    #[test]
+    fn two_files_under_one_name_each_keep_their_own_memory_result() {
+        for r in all().iter().filter(|r| r.memory.is_some()) {
+            let set = r.memory.as_ref().unwrap().set;
+            assert_eq!(memory_for(&r.file, r.sha256.as_deref(), set), r.memory.as_ref(), "{}", r.file);
+            assert_eq!(memory_for(&r.file, Some("0000000000000000000000000000000000000000000000000000000000000000"), set), None, "{}: another file under the name has no result", r.file);
+            assert_eq!(memory_for(&r.file, None, set), None, "{}", r.file);
+        }
     }
 }

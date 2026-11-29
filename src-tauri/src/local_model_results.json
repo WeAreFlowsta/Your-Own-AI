@@ -8,6 +8,30 @@
     "of": 8,
     "forced": 3,
     "forced_of": 3
+   },
+   "answers": [
+    {
+     "set": 2,
+     "place": "apple",
+     "asked": 46,
+     "right": 28,
+     "bad": 3,
+     "missed": 2,
+     "refused": 0
+    }
+   ],
+   "questions": {
+    "set": 1,
+    "right": 35,
+    "of": 36
+   },
+   "sha256": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+   "memory": {
+    "set": 3,
+    "may_keep": true,
+    "may_close": true,
+    "may_tidy": true,
+    "judge_right": 29
    }
   },
   {
@@ -17,8 +41,8 @@
      "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 35,
-     "bad": 3,
+     "right": 37,
+     "bad": 1,
      "missed": 0,
      "refused": 0
     }
@@ -28,6 +52,35 @@
     "of": 8,
     "forced": 3,
     "forced_of": 3
+   },
+   "questions": {
+    "set": 1,
+    "right": 36,
+    "of": 36
+   },
+   "sha256": "2a1d26dfe6ea00a467940a5728316af6edb366bbdba950d65b85d232392fb658",
+   "memory": {
+    "set": 3,
+    "may_keep": false,
+    "may_close": false,
+    "may_tidy": false,
+    "judge_right": 28
+   }
+  },
+  {
+   "file": "gemma-4-E2B-it-Q4_K_M.gguf",
+   "sha256": "740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8",
+   "questions": {
+    "set": 1,
+    "right": 33,
+    "of": 36
+   },
+   "memory": {
+    "set": 3,
+    "may_keep": true,
+    "may_close": true,
+    "may_tidy": false,
+    "judge_right": 21
    }
   },
   {
@@ -48,12 +101,21 @@
    "answers": [
     {
      "set": 2,
+     "place": "apple",
+     "asked": 46,
+     "right": 29,
+     "bad": 8,
+     "missed": 0,
+     "refused": 1
+    },
+    {
+     "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 22,
-     "bad": 3,
-     "missed": 11,
-     "refused": 0
+     "right": 28,
+     "bad": 7,
+     "missed": 1,
+     "refused": 1
     }
    ],
    "project": {
@@ -73,20 +135,37 @@
    "answers": [
     {
      "set": 2,
+     "place": "apple",
+     "asked": 46,
+     "right": 34,
+     "bad": 1,
+     "missed": 2,
+     "refused": 0
+    },
+    {
+     "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 37,
-     "bad": 0,
-     "missed": 1,
+     "right": 36,
+     "bad": 1,
+     "missed": 0,
      "refused": 0
     }
    ],
    "project": {
-    "right": 6,
+    "right": 8,
     "of": 8,
     "forced": 3,
     "forced_of": 3
-   }
+   },
+   "memory": {
+    "set": 3,
+    "may_keep": false,
+    "may_close": false,
+    "may_tidy": false,
+    "judge_right": 25
+   },
+   "sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"
   },
   {
    "file": "LFM2.5-8B-A1B-Q4_K_M.gguf",
@@ -111,6 +190,30 @@
     "of": 8,
     "forced": 3,
     "forced_of": 3
+   },
+   "answers": [
+    {
+     "set": 2,
+     "place": "apple",
+     "asked": 46,
+     "right": 33,
+     "bad": 6,
+     "missed": 0,
+     "refused": 0
+    }
+   ],
+   "questions": {
+    "set": 1,
+    "right": 27,
+    "of": 36
+   },
+   "sha256": "56dac2e192ff0d9ab8507f4f1aeb4aed0463449bbbefaac79497f041c95f21eb",
+   "memory": {
+    "set": 3,
+    "may_keep": false,
+    "may_close": true,
+    "may_tidy": false,
+    "judge_right": 18
    }
   },
   {
@@ -147,6 +250,15 @@
    "answers": [
     {
      "set": 2,
+     "place": "apple",
+     "asked": 46,
+     "right": 37,
+     "bad": 2,
+     "missed": 0,
+     "refused": 0
+    },
+    {
+     "set": 2,
      "place": "card",
      "asked": 46,
      "right": 35,
@@ -156,9 +268,9 @@
     }
    ],
    "project": {
-    "right": 7,
+    "right": 8,
     "of": 8,
-    "forced": 3,
+    "forced": 1,
     "forced_of": 3
    }
   },
@@ -169,8 +281,8 @@
      "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 37,
-     "bad": 0,
+     "right": 35,
+     "bad": 4,
      "missed": 0,
      "refused": 0
     }
@@ -180,6 +292,19 @@
     "of": 8,
     "forced": 3,
     "forced_of": 3
+   },
+   "questions": {
+    "set": 1,
+    "right": 25,
+    "of": 36
+   },
+   "sha256": "5dbc3647eb563b9f8d3c70ec3d906cce84b86bb35c5e0b8a36e7df3937ab7174",
+   "memory": {
+    "set": 3,
+    "may_keep": true,
+    "may_close": false,
+    "may_tidy": false,
+    "judge_right": 20
    }
   },
   {
@@ -198,11 +323,22 @@
     "judge_right": 22
    },
    "project": {
-    "right": 6,
+    "right": 7,
     "of": 8,
     "forced": 3,
     "forced_of": 3
-   }
+   },
+   "answers": [
+    {
+     "set": 2,
+     "place": "apple",
+     "asked": 46,
+     "right": 29,
+     "bad": 4,
+     "missed": 1,
+     "refused": 0
+    }
+   ]
   },
   {
    "file": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf",
@@ -211,7 +347,7 @@
      "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 31,
+     "right": 32,
      "bad": 1,
      "missed": 1,
      "refused": 0
@@ -222,6 +358,19 @@
     "of": 8,
     "forced": 3,
     "forced_of": 3
+   },
+   "questions": {
+    "set": 1,
+    "right": 35,
+    "of": 36
+   },
+   "sha256": "91d63363e782c8a3d5f4be42816eba8e0d42dd2530bd07a7d0d2dc440599af75",
+   "memory": {
+    "set": 3,
+    "may_keep": false,
+    "may_close": false,
+    "may_tidy": false,
+    "judge_right": 27
    }
   },
   {
@@ -231,8 +380,8 @@
      "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 36,
-     "bad": 3,
+     "right": 35,
+     "bad": 2,
      "missed": 0,
      "refused": 0
     }
@@ -242,6 +391,19 @@
     "of": 8,
     "forced": 3,
     "forced_of": 3
+   },
+   "questions": {
+    "set": 1,
+    "right": 33,
+    "of": 36
+   },
+   "sha256": "7d791afcb31812acc88cd5aafc675391df28c6fc3d8eae002bb4e6cc3d8cfd8d",
+   "memory": {
+    "set": 3,
+    "may_keep": true,
+    "may_close": true,
+    "may_tidy": false,
+    "judge_right": 23
    }
   },
   {
@@ -321,6 +483,15 @@
    "answers": [
     {
      "set": 2,
+     "place": "apple",
+     "asked": 46,
+     "right": 27,
+     "bad": 13,
+     "missed": 0,
+     "refused": 0
+    },
+    {
+     "set": 2,
      "place": "card",
      "asked": 46,
      "right": 22,
@@ -356,7 +527,7 @@
      "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 34,
+     "right": 32,
      "bad": 7,
      "missed": 1,
      "refused": 0

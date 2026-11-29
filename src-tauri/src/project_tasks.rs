@@ -57,7 +57,7 @@ pub(crate) fn note(app: &tauri::AppHandle, model: &str, sha256: Option<String>, 
 /// now), else what ships with the app. None for a model nobody measured.
 pub(crate) fn of(app: &tauri::AppHandle, model: &str) -> Option<Tasks> {
     let now = crate::model_hash::get(app, model);
-    load(app).get(model).filter(|k| k.sha256.is_none() || now.is_none() || k.sha256 == now).map(|k| k.tasks).or_else(|| crate::local_results::for_file(model)?.project)
+    load(app).get(model).filter(|k| k.sha256.is_none() || now.is_none() || k.sha256 == now).map(|k| k.tasks).or_else(|| crate::local_results::project_for(model))
 }
 
 /// The models to choose from for project work: those measured unable are

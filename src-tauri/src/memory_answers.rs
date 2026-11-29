@@ -1,8 +1,9 @@
 //! How well each model file answers from memory, as measured: the truth
 //! matrix asks every model the made-up history's questions and marks the
 //! replies (memory_reply_check). The result belongs to a model file and to
-//! where it ran (the graphics card or the processor), because how much a
-//! model is shown is held to how fast it reads there.
+//! where it ran (a graphics card, an Apple Silicon Mac's own graphics, or
+//! the processor), because how much a model is shown is held to how fast
+//! it reads there.
 //!
 //! Results measured on this computer are kept here; results measured
 //! elsewhere ship with the app (local_results). Routing reads the score:
@@ -25,7 +26,7 @@ pub(crate) const BETTER_BY: i32 = 10;
 pub(crate) struct Answers {
     /// The question set's version.
     pub set: u32,
-    /// "card" or "processor".
+    /// "card", "apple" or "processor".
     pub place: String,
     pub asked: u32,
     pub right: u32,
@@ -86,12 +87,30 @@ pub(crate) fn note(app: &tauri::AppHandle, model: &str, sha256: Option<String>, 
     }
 }
 
+/// The place a result is kept under, for a model that ran on this
+/// computer's graphics or on its processor. An Apple Silicon Mac's graphics
+/// are a place of their own: they read at their own speed, so a result
+/// from a graphics card says little about them.
+pub(crate) fn place_word(on_graphics: bool) -> &'static str {
+    match (on_graphics, cfg!(all(target_os = "macos", target_arch = "aarch64"))) {
+        (true, true) => "apple",
+        (true, false) => "card",
+        (false, _) => "processor",
+    }
+}
+
 /// Where models run on this computer.
 pub(crate) async fn place_here(app: &tauri::AppHandle) -> &'static str {
-    if cfg!(all(target_os = "macos", target_arch = "aarch64")) || crate::llm::available_vram_mib(app).await.is_some() {
-        "card"
-    } else {
-        "processor"
+    place_word(cfg!(all(target_os = "macos", target_arch = "aarch64")) || crate::llm::available_vram_mib(app).await.is_some())
+}
+
+/// The places whose results stand for `place`, nearest first. A Mac with
+/// no result of its own for a model goes by a graphics card's.
+fn stands_for(place: &str) -> &'static [&'static str] {
+    match place {
+        "apple" => &["apple", "card"],
+        "card" => &["card"],
+        _ => &["processor"],
     }
 }
 
@@ -100,14 +119,18 @@ pub(crate) async fn place_here(app: &tauri::AppHandle) -> &'static str {
 /// None for a model nobody has measured there.
 pub(crate) fn score_of(app: &tauri::AppHandle, model: &str, place: &str) -> Option<i32> {
     let now = crate::model_hash::get(app, model);
-    let here = load(app).models.get(model).and_then(|v| {
-        v.iter().find(|k| k.answers.place == place && (k.sha256.is_none() || now.is_none() || k.sha256 == now)).map(|k| k.answers.score())
+    let kept = load(app);
+    // What this computer measured comes first, under any place that stands
+    // for this one (a Mac's result from before its place had its own name
+    // is kept under "card"); then what ships.
+    let here = stands_for(place).iter().find_map(|p| {
+        kept.models.get(model).and_then(|v| v.iter().find(|k| k.answers.place == *p && (k.sha256.is_none() || now.is_none() || k.sha256 == now)).map(|k| k.answers.score()))
     });
     here.or_else(|| shipped(model, place))
 }
 
 fn shipped(model: &str, place: &str) -> Option<i32> {
-    crate::local_results::for_file(model)?.answers.iter().find(|a| a.place == place).map(Answers::score)
+    stands_for(place).iter().find_map(|p| crate::local_results::answers_for(model, p).map(Answers::score))
 }
 
 /// The model that should take a question memory has something for, in
@@ -152,9 +175,34 @@ mod tests {
     fn the_results_that_ship_are_read_by_file_and_place() {
         for r in crate::local_results::all() {
             for x in &r.answers {
-                assert!(x.place == "card" || x.place == "processor", "{}", r.file);
+                assert!(["card", "apple", "processor"].contains(&x.place.as_str()), "{}", r.file);
                 assert!(x.asked > 0 && x.right + x.bad + x.missed <= x.asked, "{}", r.file);
                 assert_eq!(shipped(&r.file, &x.place), Some(x.score()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_mac_goes_by_its_own_result_and_by_a_cards_only_without_one() {
+        assert_eq!(stands_for("apple"), ["apple", "card"]);
+        assert_eq!(stands_for("card"), ["card"]);
+        assert_eq!(stands_for("processor"), ["processor"]);
+        // The word for the processor is the same everywhere; the word for
+        // the graphics is this computer's kind.
+        assert_eq!(place_word(false), "processor");
+        assert!(["card", "apple"].contains(&place_word(true)));
+        // What ships: a file measured on both kinds answers each with its
+        // own, and a file measured on a card alone answers a Mac with that.
+        for r in crate::local_results::all() {
+            let own = |p: &str| crate::local_results::answers_for(&r.file, p).map(Answers::score);
+            match (own("card"), own("apple")) {
+                (Some(card), Some(apple)) => {
+                    assert_eq!(shipped(&r.file, "card"), Some(card), "{}", r.file);
+                    assert_eq!(shipped(&r.file, "apple"), Some(apple), "{}", r.file);
+                }
+                (Some(card), None) => assert_eq!(shipped(&r.file, "apple"), Some(card), "{}: a Mac goes by the card's result", r.file),
+                (None, Some(_)) => assert_eq!(shipped(&r.file, "card"), None, "{}: a card never goes by a Mac's result", r.file),
+                (None, None) => {}
             }
         }
     }
