@@ -249,6 +249,34 @@ pub fn choose_ctx(
     pick
 }
 
+/// The least conversation room a model kept beside another is given.
+pub const SECOND_SEAT_FLOOR: u64 = 8192;
+
+/// The conversation room for a model loaded BESIDE the one in hand, so both
+/// stay ready: the smallest rung that holds the turn it is loaded for
+/// (`turn_tokens`: what the turn sends plus room for the reply), never
+/// under the floor and never over what the model would take alone
+/// (`alone_ctx`). Most of a small model's footprint is this room, so a
+/// model given the room its turn needs fits where one given all it could
+/// hold does not.
+///
+/// None when it cannot be loaded beside: the turn needs more room than the
+/// model takes alone, or the model at that room plus `margin_gb` is more
+/// than `free_gb`, the memory free right now with the other model loaded
+/// (graphics memory on a card, the computer's own memory otherwise). The
+/// caller then swaps the models, as it always has.
+pub fn second_seat_ctx(meta: &GgufMeta, size_bytes: u64, turn_tokens: u64, alone_ctx: u64, free_gb: f64, margin_gb: f64) -> Option<u64> {
+    let want = turn_tokens.max(SECOND_SEAT_FLOOR);
+    let top = if meta.context_length > 0 { alone_ctx.min(meta.context_length.max(4096)) } else { alone_ctx };
+    if turn_tokens > top {
+        return None;
+    }
+    // The smallest rung that holds it; alone the model takes less than the
+    // floor on a small machine, and then that is its room here too.
+    let rung = CTX_LADDER.iter().rev().copied().find(|c| *c >= want).unwrap_or(top).min(top);
+    (model_need(meta, size_bytes, rung).2 + margin_gb <= free_gb).then_some(rung)
+}
+
 /// Memory a model needs: quantized weights (the GGUF file size) + KV-cache at
 /// `ctx` (f16) + a fixed compute-buffer overhead.
 pub fn model_need(meta: &GgufMeta, size_bytes: u64, ctx: u64) -> (f64, f64, f64) {
@@ -1258,6 +1286,38 @@ mod tests {
         let (_, kv_l, _) = model_need(&l, 4 * 1024 * 1024 * 1024, 8192);
         let expected = 8.0 * 6.0 * (64.0 + 64.0) * 8192.0 * 2.0 / (1024.0 * 1024.0 * 1024.0);
         assert!((kv_l - expected).abs() < 0.01, "sum-based KV: {kv_l} vs {expected}");
+    }
+
+    #[test]
+    fn a_model_beside_another_takes_the_room_its_turn_needs() {
+        const GB: u64 = 1024 * 1024 * 1024;
+        // A 3B model as measured: 26 layers, 8 heads of 128, 2.0 GB of
+        // weights. Alone at 32,768 it needs about 6 GB; at 8,192 about 3.6.
+        let small = meta(26, 8, 128, 262144);
+        let alone = model_need(&small, 2 * GB, 32768).2;
+        let beside = model_need(&small, 2 * GB, 8192).2;
+        assert!(alone > 5.5 && alone < 6.5, "{alone}");
+        assert!(beside > 3.3 && beside < 3.9, "{beside}");
+
+        // An 8 GB card with a 2.6 GB model on it: 5.0 GB free. A memory
+        // answer of about 2,300 tokens and its reply: the floor holds it,
+        // and the model fits beside with the margin kept.
+        assert_eq!(second_seat_ctx(&small, 2 * GB, 3_300, 32768, 5.0, 0.75), Some(8192));
+        // A longer turn takes the next rung when that still fits...
+        assert_eq!(second_seat_ctx(&small, 2 * GB, 12_000, 32768, 5.5, 0.75), Some(16384));
+        // ...and when it does not fit, the models are swapped, as before.
+        assert_eq!(second_seat_ctx(&small, 2 * GB, 12_000, 32768, 5.0, 0.75), None);
+        // The margin is part of the sum: just the model is not enough room.
+        assert_eq!(second_seat_ctx(&small, 2 * GB, 3_300, 32768, beside + 0.5, 0.75), None);
+        assert_eq!(second_seat_ctx(&small, 2 * GB, 3_300, 32768, beside + 0.8, 0.75), Some(8192));
+        // A turn longer than the model takes alone cannot be held beside.
+        assert_eq!(second_seat_ctx(&small, 2 * GB, 40_000, 32768, 64.0, 0.75), None);
+        // Never more than the model takes alone, or than it was trained for.
+        assert_eq!(second_seat_ctx(&small, 2 * GB, 3_300, 4096, 64.0, 0.75), Some(4096));
+        let short = meta(26, 8, 128, 4096);
+        assert_eq!(second_seat_ctx(&short, 2 * GB, 3_300, 32768, 64.0, 0.75), Some(4096));
+        // A low-spec machine: nothing free beside the model in hand.
+        assert_eq!(second_seat_ctx(&small, 2 * GB, 3_300, 32768, 1.0, 0.75), None);
     }
 
     #[test]

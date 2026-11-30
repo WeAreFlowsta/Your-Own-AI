@@ -211,7 +211,7 @@ pub async fn tuning_apply_now(
     if current.as_deref() != Some(model.as_str()) {
         return Ok(false);
     }
-    crate::llm::FORCE_RELOAD_NEXT.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::llm::SEAT_FLAGS[crate::llm::FIRST].force_reload_next.store(true, std::sync::atomic::Ordering::SeqCst);
     let with_vision = state.first().current_mmproj.lock().await.is_some();
     crate::llm::load_model(app, state, model, with_vision, "fine-tune".into()).await?;
     Ok(true)

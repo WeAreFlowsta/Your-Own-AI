@@ -706,7 +706,7 @@ pub async fn start_build_agent(
                 let file = s.clone();
                 tauri::async_runtime::spawn(async move {
                     crate::llm::hold_window_for_next_load(&app, &file, AGENT_ROOM).await;
-                    crate::llm::FORCE_GGUF_NEXT_LOAD.store(true, Ordering::SeqCst);
+                    crate::llm::SEAT_FLAGS[crate::llm::FIRST].force_gguf_next_load.store(true, Ordering::SeqCst);
                     let state = app.state::<crate::llm::LLMState>();
                     if let Err(e) = crate::llm::load_model(app.clone(), state, file.clone(), false, "agent-session".to_string()).await {
                         log::warn!("[agent] could not pre-load '{file}' for the session: {e} - the first turn loads it");

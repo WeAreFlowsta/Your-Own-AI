@@ -1885,7 +1885,7 @@ async fn chat_completions(
         let engine_flip = agent_turn && mlx_serving;
         if current.as_deref() != Some(ai.model.as_str()) || engine_flip {
             if agent_turn {
-                crate::llm::FORCE_GGUF_NEXT_LOAD.store(true, std::sync::atomic::Ordering::SeqCst);
+                crate::llm::SEAT_FLAGS[crate::llm::FIRST].force_gguf_next_load.store(true, std::sync::atomic::Ordering::SeqCst);
                 // The session was told a window at open; the model that
                 // serves its turns must hold it, or the agent compacts
                 // too late and the server refuses the turn.
@@ -2196,7 +2196,7 @@ async fn chat_completions(
                 log::info!("[inference] the engine was moved to another model before {}'s turn: {} is loaded again", ai.name, ai.model);
                 local_permit = None;
                 if agent_mode {
-                    crate::llm::FORCE_GGUF_NEXT_LOAD.store(true, std::sync::atomic::Ordering::SeqCst);
+                    crate::llm::SEAT_FLAGS[crate::llm::FIRST].force_gguf_next_load.store(true, std::sync::atomic::Ordering::SeqCst);
                     let told = crate::agent_bridge::AGENT_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
                     if told > 0 {
                         crate::llm::hold_window_for_next_load(&app, &ai.model, told.max(crate::agent_bridge::AGENT_ROOM)).await;
