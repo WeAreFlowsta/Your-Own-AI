@@ -378,6 +378,17 @@
     background: var(--bg-main) !important;
   }
 
+  /* A secondary button that is the face of a file picker: the label round
+     it takes the press, so the pointer never touches the button itself.
+     The label's hover is the button's. */
+  :is(.theme-dark, .theme-light) label:hover > .btn-liquid-metal.btn-secondary-metal:not([disabled]) {
+    box-shadow: none;
+    background: var(--highlight) !important;
+  }
+  :is(.theme-dark, .theme-light) label:hover > .btn-liquid-metal.btn-secondary-metal:not([disabled]) .shader-inner-fill {
+    background: var(--bg-main) !important;
+  }
+
   /* Hover: the ring around a button takes the ocean blue
      gradient of the Flowsta symbol, in place of the moving metal. */
   :is(.theme-dark, .theme-light) .btn-liquid-metal .shader-border {
