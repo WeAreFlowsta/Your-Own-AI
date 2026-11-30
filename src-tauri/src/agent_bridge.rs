@@ -440,6 +440,84 @@ fn ensure_agent_permission_config(home: &std::path::Path) -> Result<(), String> 
     std::fs::write(&config_path, content).map_err(|e| format!("cannot write agent config: {}", e))
 }
 
+/// How full the context may get before the session shrinks it by itself,
+/// as a percent of the window. The harness's own default.
+pub(crate) const AUTO_COMPACT_AT: u8 = 85;
+
+/// The line the app owns in the agent's `[session]` table: when the session
+/// compacts by itself. Off is written as 100: the harness then never starts
+/// one itself (the person compacts when they choose).
+pub(crate) fn compact_config_line(auto: bool) -> String {
+    format!("auto_compact_threshold_percent = {}", if auto { AUTO_COMPACT_AT } else { 100 })
+}
+
+fn ensure_agent_compact_config(home: &std::path::Path, auto: bool) -> Result<(), String> {
+    let config_path = home.join(".your-own-ai-build").join("config.toml");
+    let content = std::fs::read_to_string(&config_path).unwrap_or_default();
+    let content = splice_toml_key(&content, "[session]", "auto_compact_threshold_percent", &compact_config_line(auto));
+    if let Some(parent) = config_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create agent config dir: {}", e))?;
+    }
+    std::fs::write(&config_path, content).map_err(|e| format!("cannot write agent config: {}", e))
+}
+
+/// How full the open session's context is, as the harness itself counts it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AgentContext {
+    /// Tokens in use, and the window they are counted against.
+    pub used: u64,
+    pub total: u64,
+    /// Percent of the window in use, 0 to 100.
+    pub percent: u8,
+    /// The percent at which the session compacts by itself (100: it does not).
+    pub compacts_at: u8,
+    /// Times this session has compacted.
+    pub compactions: u64,
+}
+
+/// Read the context figures out of the harness's answer to a session info
+/// request, wherever in it the `context` object sits. None when the answer
+/// has none (an older harness, or no session).
+pub(crate) fn context_from_reply(reply: &Value) -> Option<AgentContext> {
+    fn find<'a>(v: &'a Value, depth: u8) -> Option<&'a Value> {
+        let obj = v.as_object()?;
+        if let Some(c) = obj.get("context").filter(|c| c.get("total").is_some()) {
+            return Some(c);
+        }
+        if depth == 0 {
+            return None;
+        }
+        obj.values().find_map(|inner| find(inner, depth - 1))
+    }
+    let c = find(reply, 4)?;
+    let total = c.get("total").and_then(Value::as_u64).filter(|t| *t > 0)?;
+    let used = c.get("used").and_then(Value::as_u64).unwrap_or(0);
+    let percent = c
+        .get("usagePct")
+        .and_then(Value::as_u64)
+        .unwrap_or_else(|| used.saturating_mul(100) / total)
+        .min(100) as u8;
+    Some(AgentContext {
+        used,
+        total,
+        percent,
+        compacts_at: c.get("autoCompactThresholdPercent").and_then(Value::as_u64).unwrap_or(u64::from(AUTO_COMPACT_AT)).min(100) as u8,
+        compactions: c.get("compactionCount").and_then(Value::as_u64).unwrap_or(0),
+    })
+}
+
+/// How full the open session's context is. None when no session is open
+/// or the harness does not say.
+#[tauri::command]
+pub async fn agent_context_info(state: State<'_, AgentBridgeState>) -> Result<Option<AgentContext>, String> {
+    let Some(session_id) = state.session_id.lock().await.clone() else { return Ok(None) };
+    let reply = match request_reply(&state, "_x.ai/session/info", json!({ "sessionId": session_id }), std::time::Duration::from_secs(8)).await {
+        Ok(r) => r,
+        Err(_) => return Ok(None),
+    };
+    Ok(context_from_reply(&reply))
+}
+
 /// How much of one tool result the harness keeps inline, in bytes: an
 /// eighth of the serving window (four bytes a token), never below 6 KB
 /// (a useful page of output) and never above the harness's own 20 KB
@@ -540,6 +618,9 @@ pub async fn start_build_agent(
     mcp_names: Option<Vec<String>>,
     // This AI's web switch (Edit AI > Web access): on unless turned off.
     web_access: Option<bool>,
+    // Whether the session shrinks its own context as it fills (on unless
+    // the person turned it off under the composer).
+    auto_compact: Option<bool>,
 ) -> Result<(), String> {
     // One agent at a time: replace any previous instance. Bumping the
     // generation FIRST makes the old process's reader stand down - its
@@ -763,6 +844,7 @@ pub async fn start_build_agent(
         );
         ensure_agent_model_entry(&home, slug, agent_ctx, plan_ctx, device_workers, web_allowed)?;
         ensure_agent_permission_config(&home)?;
+        ensure_agent_compact_config(&home, auto_compact.unwrap_or(true))?;
         tool_result_cap = Some(tool_result_cap_bytes(agent_ctx));
         log::info!(
             "[agent] tool results capped at {} bytes inline for a {}-token window",
@@ -1575,5 +1657,52 @@ mod harness_key_tests {
         assert!(!is_own_harness(Some("Bearer local"), key), "an outside program using the old key is recorded");
         assert!(!is_own_harness(Some(key), key), "not a bearer header");
         assert!(!is_own_harness(None, key));
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    #[test]
+    fn the_context_figures_are_read_from_a_session_info_answer() {
+        let reply = json!({ "jsonrpc": "2.0", "id": 7, "result": { "success": true, "sessionId": "s1", "cwd": "/work", "data": {
+            "turns": 4,
+            "context": { "used": 20100, "total": 32768, "usagePct": 61, "compactionCount": 2, "autoCompactThresholdPercent": 85, "freeTokens": 12668 }
+        } } });
+        assert_eq!(context_from_reply(&reply), Some(AgentContext { used: 20100, total: 32768, percent: 61, compacts_at: 85, compactions: 2 }));
+    }
+
+    #[test]
+    fn a_percent_the_answer_leaves_out_is_worked_out_and_never_passes_a_hundred() {
+        let reply = json!({ "result": { "context": { "used": 16384, "total": 32768 } } });
+        let c = context_from_reply(&reply).unwrap();
+        assert_eq!((c.percent, c.compacts_at, c.compactions), (50, AUTO_COMPACT_AT, 0));
+        let over = json!({ "result": { "context": { "used": 40000, "total": 32768 } } });
+        assert_eq!(context_from_reply(&over).unwrap().percent, 100);
+    }
+
+    #[test]
+    fn an_answer_with_no_context_or_an_empty_window_gives_nothing() {
+        assert_eq!(context_from_reply(&json!({ "result": { "success": true } })), None);
+        assert_eq!(context_from_reply(&json!({ "error": { "message": "method not found" } })), None);
+        assert_eq!(context_from_reply(&json!({ "result": { "context": { "used": 0, "total": 0 } } })), None);
+        // Some other object called "context" is not the figures.
+        assert_eq!(context_from_reply(&json!({ "result": { "context": { "label": "x" } } })), None);
+    }
+
+    #[test]
+    fn compacting_by_itself_is_one_line_in_the_session_table_and_keeps_the_rest() {
+        let had = "[ui]\npermission_mode = \"ask\"\n\n[session]\nenv_http_headers = {}\n";
+        let on = splice_toml_key(had, "[session]", "auto_compact_threshold_percent", &compact_config_line(true));
+        assert!(on.contains("[session]\nauto_compact_threshold_percent = 85\nenv_http_headers = {}"), "{on}");
+        assert!(on.contains("[ui]\npermission_mode = \"ask\""));
+        // Turned off, then on again: one line, never two.
+        let off = splice_toml_key(&on, "[session]", "auto_compact_threshold_percent", &compact_config_line(false));
+        assert!(off.contains("auto_compact_threshold_percent = 100"));
+        assert_eq!(off.matches("auto_compact_threshold_percent").count(), 1);
+        // No table yet: it is made.
+        let made = splice_toml_key("", "[session]", "auto_compact_threshold_percent", &compact_config_line(true));
+        assert!(made.contains("[session]\nauto_compact_threshold_percent = 85"));
     }
 }

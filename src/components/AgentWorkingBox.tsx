@@ -645,6 +645,8 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                 )}
               </button>
             )}
+            {/* For a project this switch is under the composer (ProjectControls). */}
+            {surface !== "project" && (
             <div
               class="flex items-center gap-[2px] rounded-full border border-[var(--border-subtle)] p-[2px]"
               role="group"
@@ -668,6 +670,7 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                 Detailed
               </button>
             </div>
+            )}
           </div>
         </div>
 

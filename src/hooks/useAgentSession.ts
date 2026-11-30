@@ -75,6 +75,7 @@ import {
 } from "../utils/workspaceMemory";
 import type { UseChatState } from "./useChat";
 import { extractOnlineError } from "../utils/onlineErrors";
+import { autoCompactOn, isProgramCommand } from "../utils/projectContext";
 
 export interface AgentSessionState {
   folderPath: string | null;
@@ -859,7 +860,11 @@ export function useAgentSession(props: UseAgentSessionProps) {
     // the clean question (the digest is derived from the chain; recording
     // it again would just duplicate history).
     let wire = text;
-    if (digestPending.value) {
+    // A command for the program itself goes alone: with anything in front
+    // of it, it would be read as words for the AI. What waits to ride the
+    // first prompt keeps waiting for it.
+    const command = isProgramCommand(text);
+    if (!command && digestPending.value) {
       digestPending.value = false;
       // Exclude the just-asked question + its loading bubble (appended by
       // startTurnBubble before dispatch on every path).
@@ -867,7 +872,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       const digest = await maskText(buildResumeDigest(props.chatState.messages.slice(0, -2)));
       if (digest) wire = digest + text;
     }
-    if (memoryPending.value) {
+    if (!command && memoryPending.value) {
       memoryPending.value = false;
       // One line ahead of a project session's first prompt: the AI can
       // keep something for this project. What the project already holds
@@ -879,7 +884,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       // and put at the start of its context; the app's own copy only feeds
       // the rail chip. Putting it on the wire here said it twice (10-15).
     }
-    if (toolsPending.value) {
+    if (!command && toolsPending.value) {
       toolsPending.value = false;
       // How to use the tools this AI carries (from their listings) - once
       // per session, ahead of the first question, on the wire only.
@@ -895,8 +900,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
       // searches for them, not for the guidance joined in front.
       lastTyped.value = text;
       const cfg = props.selectedAi.value.aiConfig;
-      void hearInstruction(text, null, cfg?.foundingKey ?? cfg?.agentPubKey ?? null);
-      await invokeTauri("send_agent_prompt", { text: wire, question: text });
+      if (!command) void hearInstruction(text, null, cfg?.foundingKey ?? cfg?.agentPubKey ?? null);
+      await invokeTauri("send_agent_prompt", { text: wire, question: command ? null : text });
       uiLog("[send] agent: the prompt is with the program");
     } catch (err) {
       state.status = "ready";
@@ -1191,6 +1196,9 @@ export function useAgentSession(props: UseAgentSessionProps) {
         mcpNames: activeTools(props.selectedAi.value.aiConfig),
         // This AI's web switch (Edit AI > Web access): on unless turned off.
         webAccess: props.selectedAi.value.aiConfig?.webAccess ?? true,
+        // The session shrinks its own context as it fills, unless the
+        // person turned that off under the composer.
+        autoCompact: autoCompactOn(),
       });
       // Warm the embedding model now, while the person types: the
       // documents search that rides with the first prompt paid the
@@ -1283,6 +1291,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
         // The person's once-only consent (Just this once, Dig deeper) carries
         // into the session: the page reader is there for this session only.
         webAccess: opts?.web ? true : (ai.aiConfig?.webAccess ?? true),
+        autoCompact: autoCompactOn(),
       });
       return true;
       // Warm the embedding model now, while the person types: the
