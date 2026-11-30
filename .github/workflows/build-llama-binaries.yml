@@ -382,7 +382,8 @@ jobs:
           wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb
           sudo dpkg -i cuda-keyring_1.1-1_all.deb
           sudo apt-get update
-          sudo apt-get install -y cuda-nvcc-12-2 cuda-cudart-dev-12-2 libcublas-dev-12-2
+          # cuda-nvml-dev: the header only (the engine loads the library the driver installs)
+          sudo apt-get install -y cuda-nvcc-12-2 cuda-cudart-dev-12-2 libcublas-dev-12-2 cuda-nvml-dev-12-2
           echo "/usr/local/cuda-12.2/bin" >> $GITHUB_PATH
 
       - name: Checkout llama.cpp
