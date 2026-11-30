@@ -5,8 +5,7 @@ import {
   useVisibleTask$,
   type QRL,
   type Signal,
-  $,
-} from '@builder.io/qwik';
+  $, useStore } from '@builder.io/qwik';
 import 'highlight.js/styles/vs2015.css';
 import { anchorTop, moveList } from '../utils/viewFollow';
 import { renderMarkdown } from '../utils/renderMarkdown';
@@ -17,8 +16,8 @@ import {
   LuFileText,
 } from '@qwikest/icons/lucide';
 import CodePanel, { SHELL_LANGUAGES, commandText } from './CodePanel';
-import { AgentWorkingBox } from './AgentWorkingBox';
-import ThemeAwareLottie from './ThemeAwareLottie';
+import { AgentWorkingBox, type AgentHeadline } from './AgentWorkingBox';
+import ThinkingMark from './ThinkingMark';
 import LiquidMetalButton from './LiquidMetalButton';
 import GivenPanel from './GivenPanel';
 import { invoke } from '@tauri-apps/api/core';
@@ -295,6 +294,25 @@ const isInsideIncompleteCodeBlock = (text: string): boolean => {
 };
 
 // ActionBar as a separate component$
+/** What a project turn is working with, beside its status: the rules file
+ *  in use and the helpers running. Empty when there is neither. */
+export function workingWith(
+  rulesFile?: { name: string; lines: number } | null,
+  helpers?: { device: number; online: number },
+): string {
+  const parts: string[] = [];
+  if (rulesFile) parts.push(`Rules: ${rulesFile.name} · ${rulesFile.lines} line${rulesFile.lines === 1 ? "" : "s"}`);
+  if (helpers && helpers.device + helpers.online > 0) {
+    parts.push(
+      [
+        helpers.device ? `${helpers.device} helper${helpers.device === 1 ? "" : "s"} on this computer` : "",
+        helpers.online ? `${helpers.online} online` : "",
+      ].filter(Boolean).join(", "),
+    );
+  }
+  return parts.join(" · ");
+}
+
 interface ActionBarProps {
   message: Message;
   isLoading: boolean;
@@ -316,6 +334,13 @@ interface ActionBarProps {
   /** Agent turns: the work rail's expansion state - the Steps button and
    *  the collapsed stub toggle the same signal. */
   railOpen?: Signal<boolean>;
+  /** A project turn: what the working area's own top line used to say.
+   *  While it works, what it works with beside the status (the rules file
+   *  in use, helpers running); once finished, what the work came to. */
+  workingWith?: string;
+  headline?: AgentHeadline;
+  /** "Files changed" was pressed: the working area opens every change. */
+  onShowChanges$?: QRL<() => void>;
 }
 
 // Minimum reasoning length (trimmed chars) worth surfacing a thinking box for.
@@ -455,11 +480,15 @@ const ActionBar = component$<ActionBarProps>((props) => {
     'the first answer takes longest - the next ones are quicker',
   ];
 
-  const statusType = isShowingModelLoading
-    ? 'loading' as const
-    : props.isWritingCode
-      ? 'coding' as const
-      : 'thinking' as const;
+  // What the mark beside the status moves like: a model loading, words or
+  // code being written, or thinking.
+  // The reply's own words have started to arrive.
+  const writing = props.isWritingCode || !!props.message.content;
+  const markKind = isShowingModelLoading
+    ? ('loading' as const)
+    : writing
+      ? ('writing' as const)
+      : ('thinking' as const);
 
   // A web-search model can research for 30-60s before its first visible
   // text - name that phase honestly rather than showing a generic
@@ -472,7 +501,11 @@ const ActionBar = component$<ActionBarProps>((props) => {
         ? 'Searching the web..'
         : props.message.agentTurn
           ? `${props.aiName} is working..`
-          : `${props.aiName} is thinking..`;
+          // Thinking until its words start to arrive, writing from then on:
+          // the words and the mark beside them say the same thing.
+          : writing
+            ? `${props.aiName} is writing..`
+            : `${props.aiName} is thinking..`;
 
   return (
     <div class="generic-container my-2 rounded-2xl pl-9 md:pl-10 lg:pl-10" data-seq={props.message.sequence}>
@@ -480,11 +513,13 @@ const ActionBar = component$<ActionBarProps>((props) => {
         {/* Status indicator (left-aligned, shown during loading) */}
         {showStatus && (
           <div class="flex items-center gap-1 md:gap-1.5 flex-shrink-0 italic">
-            <div class="block md:hidden translate-y-[1px]">
-              <ThemeAwareLottie type={statusType} theme={props.theme} size={14} />
+            {/* Centered on the words beside it by the row itself: the mark
+                is drawn square on its own middle, so it needs no nudge. */}
+            <div class="flex items-center md:hidden">
+              <ThinkingMark size={14} kind={markKind} />
             </div>
-            <div class="hidden md:block translate-y-[2px]">
-              <ThemeAwareLottie type={statusType} theme={props.theme} size={18} />
+            <div class="hidden items-center md:flex">
+              <ThinkingMark size={18} kind={markKind} />
             </div>
             <span class="animate-pulse-text status-text-gradient text-[10px] leading-tight md:text-xs">
               {statusText}
@@ -513,12 +548,40 @@ const ActionBar = component$<ActionBarProps>((props) => {
                 </em>
               )}
             </span>
+            {props.workingWith && (
+              <span class="hidden md:inline not-italic text-xs text-[var(--text-muted)]" data-testid="working-with">
+                · {props.workingWith}
+              </span>
+            )}
           </div>
         )}
 
-        {/* No sentences in the action bar: what the web step did
-            lives in Sources; the one offer for the last reply lives above the
-            composer (ChatInputBar). */}
+        {/* A finished project turn: what the work came to, where the
+            status was while it ran. A line of figures, not a note: what a
+            step found still lives in Sources, and the one offer for the
+            last reply above the composer (ChatInputBar). */}
+        {!showStatus && props.headline?.line && (
+          <div class="flex min-w-0 items-center gap-2 text-xs text-[var(--text-muted)]" data-testid="turn-summary">
+            <span class="truncate">{props.headline.line}</span>
+            {props.headline.files > 0 && (
+              <button
+                type="button"
+                title="Show every change"
+                data-testid="turn-files-changed"
+                onClick$={() => props.onShowChanges$?.()}
+                class="flex shrink-0 items-center gap-1.5 rounded-full border-none bg-transparent px-1 py-[2px] text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] cursor-pointer"
+              >
+                · {props.headline.files} {props.headline.files === 1 ? "file changed" : "files changed"}
+                {props.headline.added + props.headline.removed > 0 && (
+                  <span class="font-mono">
+                    <span class="text-green-600 dark:text-green-400">+{props.headline.added}</span>
+                    {props.headline.removed > 0 && <span class="text-red-500 dark:text-red-400"> -{props.headline.removed}</span>}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Spacer to push buttons right */}
         <div class="flex-grow" />
@@ -1079,6 +1142,11 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
   // Agent work rail: collapsed-stub expansion, shared by the stub itself
   // and the action bar's Steps button.
   const agentRailOpen = useSignal(false);
+  // A project turn's working area has no top line of its own: what the
+  // work came to is written here by it, and shown in the action bar.
+  const agentHeadline = useStore<AgentHeadline>({ line: "", files: 0, added: 0, removed: 0 });
+  const showChanges = useSignal(0);
+  const projectTurn = (props.message.agentSurface ?? "project") === "project";
 
   // When an agent turn finishes, its story collapses to the stub: a large
   // change in height. The view follows it as it follows any other (see
@@ -1599,11 +1667,11 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                   class={`generic-container mb-2 text-sm text-[var(--text-primary)] italic flex flex-col overflow-hidden transition-all duration-500 ease-in-out rounded-2xl ${isGenerationPhase.value ? 'max-h-8 md:max-h-9' : props.message.turnMode === 'report' ? 'max-h-[60vh]' : 'max-h-[11em]'}`}
                 >
                   <div class="flex-shrink-0 pr-3 flex items-center gap-1 md:gap-1.5 pl-9 md:pl-[46px] lg:pl-[46px] h-8 md:h-9">
-                    <div class="block md:hidden">
-                      <ThemeAwareLottie type="thinking" theme={props.theme} size={14} />
+                    <div class="flex items-center md:hidden">
+                      <ThinkingMark size={14} />
                     </div>
-                    <div class="hidden md:block mr-1">
-                      <ThemeAwareLottie type="thinking" theme={props.theme} size={18} />
+                    <div class="hidden items-center md:flex mr-1">
+                      <ThinkingMark size={18} />
                     </div>
                     <span class="animate-pulse-text status-text-gradient text-[10px] leading-tight md:text-xs">
                       Thinking..
@@ -1628,6 +1696,9 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                   // pearl carries the SPECIFIC current action below.
                   isLoading={!!props.message.isLoading}
                   railOpen={agentRailOpen}
+                  workingWith={projectTurn && props.message.isLoading ? workingWith(props.agentRulesFile, props.agentHelpers) : undefined}
+                  headline={projectTurn ? agentHeadline : undefined}
+                  onShowChanges$={$(() => { showChanges.value++; })}
                   isModelLoading={props.isModelLoading}
                   isWritingCode={isWritingCode}
                   isThinking={!!props.message.thinking && !finalText.value}
@@ -1656,6 +1727,8 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                   props.message.agentSurface === "tools") && (
                 <div class="pl-0 md:pl-10 lg:pl-10 mt-1 mb-1">
                   <AgentWorkingBox
+                    headline={projectTurn ? agentHeadline : undefined}
+                    showChanges={showChanges}
                     log={props.message.agentLog ?? []}
                     fromDocuments={!!props.message.library?.length || !!props.message.docsGiven}
                     onRetryWithTool$={

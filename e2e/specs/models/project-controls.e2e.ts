@@ -116,7 +116,42 @@ describe("the controls under a project's composer", () => {
     console.log(`e2e: project controls | the row: ${JSON.stringify(below)}`);
     expect(below.rowTop).toBeGreaterThanOrEqual(below.inputBottom - 2);
     expect(below.height).toBeLessThan(48);
+    // While it works, "is working" is said once: in the reply's action
+    // bar, not again at the top of the working area.
+    const working = await browser.execute(() => {
+      const all = document.querySelectorAll('[data-testid="chat-message"]');
+      const last = all[all.length - 1] as HTMLElement | undefined;
+      return last && last.dataset.state !== "done" ? (last.innerText.match(/is working/g) ?? []).length : null;
+    });
+    console.log(`e2e: project controls | "is working" on the reply while it works: ${working}`);
+    if (working !== null) expect(working).toBeLessThanOrEqual(1);
+    // The mark beside it is the app's own: a dot and its rings, no bigger
+    // than the one it took the place of.
+    const mark = await browser.execute(() => {
+      // Two are drawn, one for a narrow window and one for a wide one: the
+      // one on the page is the one with a size.
+      const m = ([...document.querySelectorAll('[data-testid="thinking-mark"]')] as SVGElement[]).find((x) => x.getBoundingClientRect().width > 0);
+      if (!m) return null;
+      const box = m.getBoundingClientRect();
+      return { kind: m.dataset.kind ?? "", width: Math.round(box.width), height: Math.round(box.height), circles: m.querySelectorAll("circle").length };
+    });
+    console.log(`e2e: project controls | the mark beside the status: ${JSON.stringify(mark)}`);
+    if (working !== null) {
+      expect(mark).not.toBeNull();
+      expect(["thinking", "writing", "loading"]).toContain(mark!.kind);
+      expect(mark!.circles).toBe(3);
+      expect(mark!.width).toBeGreaterThanOrEqual(14);
+      expect(mark!.width).toBeLessThanOrEqual(18);
+      expect(mark!.height).toBe(mark!.width);
+    }
     await untilDone(900_000);
+    // Finished: what the work came to is in the action bar, on the left.
+    const summary = await $('[data-testid="turn-summary"]');
+    await summary.waitForDisplayed({ timeout: 30_000, timeoutMsg: "the action bar never showed what the turn came to" });
+    const came = (await summary.getText()).replace(/\s+/g, " ").trim();
+    console.log(`e2e: project controls | the action bar reads: ${came}`);
+    expect(came).toMatch(/^(No steps|Answered from its documents|\d+ step|.+)( · .+)?/);
+    expect(came).toMatch(/tokens|step|No steps|Answered/);
     const c = await invoke<Context | null>("agent_context_info");
     expect(c).not.toBeNull();
     expect(c!.used).toBeGreaterThan(0);

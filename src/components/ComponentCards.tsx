@@ -241,7 +241,7 @@ export const ComponentCard = component$<CardProps>((props) => {
           <div class="mt-2">
             <div class="h-1.5 w-full rounded-full bg-[var(--border-subtle)] overflow-hidden">
               <div
-                class="h-full bg-[var(--bg-button-primary)] transition-all"
+                class="h-full highlight-fill transition-all"
                 style={{ width: `${percent.value}%` }}
               />
             </div>
@@ -335,7 +335,7 @@ export const BuildComponentCard = component$<{ manageOnly?: boolean }>((props) =
           <div class="mt-2">
             <div class="h-1.5 w-full rounded-full bg-[var(--border-subtle)] overflow-hidden">
               <div
-                class="h-full bg-[var(--bg-button-primary)] transition-all"
+                class="h-full highlight-fill transition-all"
                 style={{ width: `${percent.value}%` }}
               />
             </div>

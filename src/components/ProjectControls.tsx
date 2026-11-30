@@ -72,7 +72,7 @@ export default component$<ProjectControlsProps>((props) => {
 
   return (
     <div
-      class="flex items-center justify-between gap-3 px-3 pt-2 text-[11px] text-[var(--text-secondary)]"
+      class="mx-auto flex w-full max-w-4xl items-center justify-between gap-3 px-1 pt-2 text-[11px] text-[var(--text-secondary)]"
       data-testid="project-controls"
     >
       {/* Closes whichever panel is open, from anywhere else on the page. */}

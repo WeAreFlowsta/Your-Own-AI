@@ -36,7 +36,7 @@ export const OcrAttachStatus = component$<OcrAttachStatusProps>((props) => {
     <>
       {props.reading?.value && !props.ocrProcessing.value && (
         <div class="mt-2 flex items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-          <span class="inline-block w-2 h-2 rounded-full bg-[var(--bg-button-primary)] animate-pulse shrink-0" />
+          <span class="inline-block w-2 h-2 rounded-full bg-[var(--highlight-solid)] animate-pulse shrink-0" />
           {page.value
             ? `Reading “${props.reading.value}” with the document reader. This can take a minute.`
             : `Reading “${props.reading.value}”…`}
@@ -45,7 +45,7 @@ export const OcrAttachStatus = component$<OcrAttachStatusProps>((props) => {
 
       {props.ocrProcessing.value && (
         <div class="mt-2 flex items-center gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-          <span class="inline-block w-2 h-2 rounded-full bg-[var(--bg-button-primary)] animate-pulse shrink-0" />
+          <span class="inline-block w-2 h-2 rounded-full bg-[var(--highlight-solid)] animate-pulse shrink-0" />
           {page.value
             ? `Reading “${props.ocrProcessing.value}”: page ${page.value.done + 1} of ${page.value.of}. The document reader can take a minute a page.`
             : `Reading “${props.ocrProcessing.value}”. Scanned documents can take a moment.`}

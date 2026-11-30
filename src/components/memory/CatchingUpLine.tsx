@@ -37,7 +37,7 @@ export const CatchingUpLine = component$(() => {
   if (!words.value) return null;
   return (
     <div class="mb-4 flex items-start gap-3 rounded-xl border border-[var(--border-subtle)] px-4 py-3 text-sm text-[var(--text-secondary)]" data-testid="memory-catching-up" role="status">
-      <span class="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--bg-button-primary)]" aria-hidden="true" />
+      <span class="mt-1.5 h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--highlight-solid)]" aria-hidden="true" />
       <span>{words.value}</span>
     </div>
   );

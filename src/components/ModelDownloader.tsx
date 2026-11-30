@@ -1612,7 +1612,7 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
                 <div>
                   <div class="w-full bg-[var(--border-subtle)] rounded-full h-2 overflow-hidden mb-1">
                     <div
-                      class="bg-blue-600 h-full transition-all duration-300"
+                      class="highlight-fill h-full transition-all duration-300"
                       style={{ width: barWidth(download.progress.percent) }}
                     />
                   </div>

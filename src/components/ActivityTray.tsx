@@ -495,7 +495,7 @@ export const ActivityTray = component$(() => {
           {vis.status === "downloading" && (
             <>
               <div class="flex items-center gap-2 mb-1.5">
-                <span class="inline-block w-2 h-2 rounded-full bg-[var(--bg-button-primary)] animate-pulse" />
+                <span class="inline-block w-2 h-2 rounded-full bg-[var(--highlight-solid)] animate-pulse" />
                 <span class="text-sm font-medium text-[var(--text-primary)]">Downloading vision model</span>
               </div>
               <p class="text-xs text-[var(--text-muted)] mb-1.5 truncate">
@@ -503,7 +503,7 @@ export const ActivityTray = component$(() => {
                 {drawn(vis.files.length > 1 ? ` (${vis.currentIndex + 1} of ${vis.files.length})` : "")}
               </p>
               <div class="w-full h-2 rounded-full bg-[var(--bg-main)] overflow-hidden">
-                <div class="h-full bg-[var(--bg-button-primary)] transition-all duration-200" style={{ width: drawn(`${vis.percent}%`) }} />
+                <div class="h-full highlight-fill transition-all duration-200" style={{ width: drawn(`${vis.percent}%`) }} />
               </div>
               <p class="text-xs text-[var(--text-muted)] mt-1">
                 {drawn(`${vis.percent}%${vis.total ? ` · ${formatBytes(vis.downloaded)} of ${formatBytes(vis.total)}` : ""}`)}
@@ -553,10 +553,31 @@ export const ActivityTray = component$(() => {
           <div key={`turn:${t.id}`} data-testid="turn-row" data-turn-state={t.state} data-turn-kind={t.kind}>
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0 flex items-center gap-2">
-                <ActionIcon
-                  icon={t.kind === "chat" ? "think" : "tool"}
-                  status={t.state === "running" || t.state === "queued" ? "in_progress" : t.state === "waiting" ? "pending" : t.state === "error" ? "failed" : "completed"}
-                />
+                {/* The AI's own picture, small: the row is about that AI. A
+                    mark on it says how the reply stands (running, waiting
+                    for the person, failed); a reply that ended has none. */}
+                <span class="relative flex-shrink-0" data-testid="turn-ai" data-ai={t.aiLabel}>
+                  {t.assistant.aiImageUrl ? (
+                    <img
+                      src={t.assistant.aiImageUrl}
+                      alt={t.aiLabel}
+                      width={20}
+                      height={20}
+                      class={`h-5 w-5 rounded-full object-cover ${t.state === "error" ? "ring-1 ring-red-400" : ""}`}
+                    />
+                  ) : (
+                    <span class={`flex h-5 w-5 items-center justify-center rounded-full bg-[var(--bg-button-secondary)] text-[10px] font-medium text-[var(--text-primary)] ${t.state === "error" ? "ring-1 ring-red-400" : ""}`}>
+                      {(t.aiLabel || "?").charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                  {(t.state === "running" || t.state === "queued" || t.state === "waiting") && (
+                    <span
+                      class={`absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--bg-card)] ${
+                        t.state === "waiting" ? "bg-amber-400" : `bg-[var(--highlight-solid)] ${t.state === "running" ? "animate-pulse" : ""}`
+                      }`}
+                    />
+                  )}
+                </span>
                 <span class={`text-sm font-medium truncate ${t.state === "error" ? "text-red-400" : "text-[var(--text-primary)]"}`}>
                   {title}
                 </span>
@@ -656,7 +677,7 @@ export const ActivityTray = component$(() => {
           <p class="text-xs text-[var(--text-muted)] mt-0.5 break-words">{drawn(r.detail)}</p>
           {r.state === "running" && r.percent !== null && (
             <div class="w-full h-2 mt-1.5 rounded-full bg-[var(--bg-main)] overflow-hidden">
-              <div class="h-full bg-[var(--bg-button-primary)] transition-all duration-200" style={{ width: drawn(`${r.percent}%`) }} />
+              <div class="h-full highlight-fill transition-all duration-200" style={{ width: drawn(`${r.percent}%`) }} />
             </div>
           )}
           {r.kind === "read" && r.state === "running" && (
