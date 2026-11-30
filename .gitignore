@@ -37,6 +37,7 @@ dna/*/tests/hostile/target
 dev-env.sh
 .env.dev
 dev-urls.json
+e2e/test-urls.json
 tsconfig.tsbuildinfo
 
 # engine-watch script outputs (workflow artifacts, never committed)
