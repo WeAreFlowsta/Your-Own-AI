@@ -437,7 +437,10 @@ const ActionBar = component$<ActionBarProps>((props) => {
         !!props.message.isLoading &&
         !props.message.content &&
         !props.message.agentTurn &&
-        !props.message.searchingWeb,
+        !props.message.searchingWeb &&
+        // A turn waiting its place in line is not reading yet: its own
+        // line says what it waits for, and nothing is added to it.
+        !props.message.queued,
     );
     readingHintIdx.value = -1;
     if (!active) return;
@@ -447,8 +450,8 @@ const ActionBar = component$<ActionBarProps>((props) => {
     cleanup(() => timers.forEach(clearTimeout));
   });
   const READING_HINTS = [
-    'reading your question and its instructions',
-    'a long first read on this engine - the next questions reuse it',
+    'reading your question',
+    'the first answer takes longest - the next ones are quicker',
   ];
 
   const statusType = isShowingModelLoading

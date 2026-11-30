@@ -434,6 +434,10 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   PDFs. Each release lists the fingerprints of the programs it ships.
 
 ### Fixed
+- A reply that waits for another AI's reply to finish says only that
+  ("Waiting for Reeves to finish"). Before, a second line meant for a
+  reply that is reading was added to it after a few seconds. The lines
+  shown while a reply has no words yet are shorter.
 - **A model switch waits for the reply being written, whoever asked for
   it.** Before, only a reply you were watching in the app was waited for:
   a reply to another program through the local endpoint, a project's

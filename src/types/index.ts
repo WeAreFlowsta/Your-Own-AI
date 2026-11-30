@@ -180,7 +180,7 @@ export interface Message {
   aiLabel?: string;
   aiImageUrl?: string | null;
   statusText?: string; // Custom status text like "Model loading, please wait..."
-  /** Waiting for the engine: another AI's local reply runs on a different model first. */
+  /** Waiting its place in line: another AI's local reply is written first. */
   queued?: boolean;
   /** The question needed the web (a page it named, or current information) while this AI's
    *  web access is off - the reply carries the one-line offer to turn it on. */
