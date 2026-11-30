@@ -903,6 +903,122 @@ async fn read_conversation_by_page(app: &AppHandle, key: &[u8; 32], c: &crate::c
     Ok(read)
 }
 
+// ------------------------------------------------ the newest part, first
+//
+// The records give a conversation's messages oldest first, from a moment
+// on. So the newest part of a long one is found by asking for "everything
+// after" a moment and moving that moment until what comes back is a
+// screenful: first further and further back from now, then between the
+// last moment that gave too little and the one that gave too much.
+
+/// At least this many messages are a part worth opening on.
+const NEWEST_ENOUGH: usize = 100;
+/// A look asks for this many at most: more than that after the moment, and
+/// the moment is too early.
+const NEWEST_AT_MOST: u32 = 600;
+/// Looks before it settles for the best it has. Messages all written in
+/// one short burst long ago take the most: about thirty.
+const NEWEST_LOOKS: u32 = 40;
+
+/// The search for the moment the newest part starts after.
+#[derive(Debug)]
+struct NewestSearch {
+    now: i64,
+    /// When the conversation's first message was written.
+    first: i64,
+    /// How far back from now the next widening look goes.
+    back: i64,
+    /// The latest moment that gave too many.
+    too_many: Option<i64>,
+    /// The earliest moment that gave too few.
+    too_few: Option<i64>,
+    looks: u32,
+    found: bool,
+}
+
+impl NewestSearch {
+    fn new(now: i64, first: i64) -> Self {
+        NewestSearch { now, first, back: 60_000_000, too_many: None, too_few: None, looks: 0, found: false }
+    }
+
+    /// The moment to ask after next; None when the search is over.
+    fn look(&self) -> Option<i64> {
+        if self.found || self.looks >= NEWEST_LOOKS {
+            return None;
+        }
+        let at = match (self.too_many, self.too_few) {
+            // Nothing gave too many yet: further back, down to before the
+            // first message (all of it).
+            (None, _) => (self.now - self.back).max(self.first - 1),
+            (Some(early), late) => {
+                let late = late.unwrap_or(self.now);
+                // Closer than a millisecond: no moment between them.
+                if late - early < 1_000 {
+                    return None;
+                }
+                early + (late - early) / 2
+            }
+        };
+        // Asked before, and it gave too few: that was all of it.
+        (self.too_few != Some(at)).then_some(at)
+    }
+
+    /// What asking after `at` gave: how many, and whether there were more.
+    fn gave(&mut self, at: i64, messages: usize, more: bool) {
+        self.looks += 1;
+        if more {
+            self.too_many = Some(at);
+        } else if messages >= NEWEST_ENOUGH || at < self.first {
+            // Enough, or every message there is.
+            self.found = true;
+        } else {
+            self.too_few = Some(at);
+            if self.too_many.is_none() {
+                self.back = self.back.saturating_mul(4);
+            }
+        }
+    }
+}
+
+/// The newest messages of a conversation, read from the records without
+/// reading the rest: at most `NEWEST_AT_MOST`, oldest first. For a long
+/// conversation whose words are not kept on this computer yet, so it can
+/// open on them while the rest is read.
+#[tauri::command]
+pub async fn conversation_newest(app: AppHandle, agent_key: String, conversation_hash: String) -> Result<Vec<TextEntry>, String> {
+    let key = data_key(&app)?;
+    if !reads_by_page(&app, &agent_key).await {
+        return Err("this AI's conversations are read whole".into());
+    }
+    let t0 = std::time::Instant::now();
+    let first = crate::commands_holochain::transcript_page_07(&key, &agent_key, &conversation_hash, None, 1)
+        .await?
+        .last_written
+        .ok_or("the conversation lists no message")?;
+    let mut search = NewestSearch::new(now_micros(), first);
+    let mut best: Vec<crate::commands_holochain::TranscriptEntryInfo> = Vec::new();
+    while let Some(at) = search.look() {
+        let page = crate::commands_holochain::transcript_page_07(&key, &agent_key, &conversation_hash, Some(at), NEWEST_AT_MOST).await?;
+        let more = page.next.is_some();
+        search.gave(at, page.entries.len(), more);
+        // Everything after a moment is the conversation's end: the fullest
+        // such answer is kept.
+        if !more && page.entries.len() > best.len() {
+            best = page.entries;
+        }
+    }
+    if best.is_empty() {
+        return Err("the newest messages were not found".into());
+    }
+    best.sort_by(|a, b| a.sequence.cmp(&b.sequence).then(a.timestamp.cmp(&b.timestamp)));
+    log::info!("[search] the newest {} message(s) of a long conversation found in {} look(s), {} ms", best.len(), search.looks, t0.elapsed().as_millis());
+    Ok(best
+        .into_iter()
+        .filter(|e| !e.content.trim().is_empty())
+        .map(|e| TextEntry { sequence: e.sequence, role: e.role, content: e.content, timestamp: e.timestamp, stopped: e.stopped == Some(true) })
+        .collect())
+}
+
 /// How much of a conversation's words this computer holds.
 #[tauri::command]
 pub fn conversation_text_state(app: AppHandle, conversation_hash: String) -> Result<TextState, String> {
@@ -1257,6 +1373,60 @@ mod tests {
         assert_eq!(too_long(&format!("{TOO_LONG}17046")), Some(17046));
         assert_eq!(too_long("no answer within 60 s"), None);
         assert_eq!(too_long(TOO_LONG), None);
+    }
+
+    /// Run the search over messages written at `written`, as the records
+    /// would answer it. (the moment settled on, how many it gives, looks)
+    fn newest_of(written: &[i64], now: i64) -> (Option<usize>, u32) {
+        let mut search = NewestSearch::new(now, written[0]);
+        let mut best: Option<usize> = None;
+        while let Some(at) = search.look() {
+            let after = written.iter().filter(|w| **w > at).count();
+            let more = after > NEWEST_AT_MOST as usize;
+            search.gave(at, after.min(NEWEST_AT_MOST as usize), more);
+            if !more && after > best.unwrap_or(0) {
+                best = Some(after);
+            }
+        }
+        (best, search.looks)
+    }
+
+    #[test]
+    fn the_newest_part_of_a_long_conversation_is_found_in_a_few_looks() {
+        let hour = 3_600_000_000i64;
+        let now = 1_000 * hour;
+        // 17,000 messages written over three days, a tenth of a second
+        // apart in bursts, ending a moment ago.
+        let steady: Vec<i64> = (0..17_000).map(|i| now - 72 * hour + i * (72 * hour / 17_000)).collect();
+        let (found, looks) = newest_of(&steady, now);
+        assert!(matches!(found, Some(n) if (NEWEST_ENOUGH..=NEWEST_AT_MOST as usize).contains(&n)), "{found:?}");
+        assert!(looks <= 12, "{looks}");
+        // All of it written within a minute, a month ago.
+        let burst: Vec<i64> = (0..17_000).map(|i| now - 720 * hour + i * 3_000).collect();
+        let (found, looks) = newest_of(&burst, now);
+        assert!(matches!(found, Some(n) if (NEWEST_ENOUGH..=NEWEST_AT_MOST as usize).contains(&n)), "{found:?}");
+        assert!(looks <= NEWEST_LOOKS, "{looks}");
+    }
+
+    #[test]
+    fn a_short_conversation_is_all_its_newest_part() {
+        let now = 9_000_000_000_000i64;
+        let few: Vec<i64> = (0..40).map(|i| now - 5_000_000_000 + i * 1_000_000).collect();
+        assert_eq!(newest_of(&few, now).0, Some(40));
+        // One message, written long ago.
+        assert_eq!(newest_of(&[5], now).0, Some(1));
+    }
+
+    #[test]
+    fn messages_written_at_one_moment_end_the_search_with_what_it_has() {
+        let now = 9_000_000_000_000i64;
+        // 5,000 written at the same microsecond, then 30 a second later:
+        // no moment gives a screenful, and the search stops.
+        let mut written = vec![now - 10_000_000; 5_000];
+        written.extend((0..30).map(|i| now - 9_000_000 + i));
+        let (found, looks) = newest_of(&written, now);
+        assert_eq!(found, Some(30));
+        assert!(looks <= NEWEST_LOOKS);
     }
 
     #[test]

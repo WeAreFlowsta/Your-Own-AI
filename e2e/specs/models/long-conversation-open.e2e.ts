@@ -100,6 +100,18 @@ describe("a conversation of many thousand messages", () => {
     console.log(`e2e: long conversation | a whole read answered "${refused}" in ${Date.now() - t1} ms`);
     expect(refused).toBe(`too long to read whole: ${MESSAGES}`);
 
+    // Its newest messages are found on their own, without reading the
+    // rest: what a first open shows while the rest is read.
+    const t5 = Date.now();
+    const newest = await invokeLong<{ sequence: number; content: string }[]>("conversation_newest", { agentKey: ai!.agent, conversationHash: hash }, 600_000);
+    console.log(`e2e: long conversation | its newest ${newest.length} messages found in ${Date.now() - t5} ms, numbers ${newest[0]?.sequence} to ${newest[newest.length - 1]?.sequence}`);
+    expect(newest.length).toBeGreaterThanOrEqual(100);
+    expect(newest.length).toBeLessThanOrEqual(600);
+    expect(newest[newest.length - 1].sequence).toBe(MESSAGES - 1);
+    expect(newest[newest.length - 1].content.startsWith(`Message ${MESSAGES - 1} of the session.`)).toBe(true);
+    // Every message from the first of them to the end, none left out.
+    expect(newest.map((m) => m.sequence)).toEqual(Array.from({ length: newest.length }, (_, i) => MESSAGES - newest.length + i));
+
     // Its words are read onto this computer to the end, and say so.
     const t2 = Date.now();
     const filled = await invokeLong<TextState>("conversation_text_fill", { agentKey: ai!.agent, conversationHash: hash }, 3_600_000);

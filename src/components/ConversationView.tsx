@@ -42,10 +42,14 @@ interface ConversationViewProps {
   setIsSidePanelVisible$: QRL<(isVisible: boolean) => void>;
   sidePanelContent: { messageId: string; codeString: string; language: string; } | null;
   isModelLoading: boolean;
+  /** The conversation opened on its newest messages while the rest is
+   *  still being read onto this computer. */
+  earlierBeingRead?: boolean;
 }
 
 export default component$<ConversationViewProps>(({
   messages,
+  earlierBeingRead,
   messagesEndRef,
   onPermissionRespond$,
   onPermissionOffscreen$,
@@ -73,6 +77,11 @@ export default component$<ConversationViewProps>(({
 }) => {
   return (
     <div class="max-w-4xl mx-auto w-full space-y-4">
+      {earlierBeingRead && (
+        <p class="text-center text-xs text-[var(--text-muted)]" data-testid="earlier-being-read">
+          Earlier messages are still being read. They appear here when ready.
+        </p>
+      )}
       {messages.map((message, index) => (
         <ChatMessageComponent
           key={message.id}

@@ -319,6 +319,18 @@ export async function getConversationTextPage(
   }
 }
 
+/** The newest messages of a long conversation, read from the records
+ *  without reading the rest (a few hundred at most, oldest first). Empty
+ *  when they could not be found. */
+export async function getConversationNewest(agentKey: string, conversationHash: string): Promise<ConversationTextEntry[]> {
+  try {
+    return await invoke<ConversationTextEntry[]>("conversation_newest", { agentKey, conversationHash });
+  } catch (e) {
+    uiLog(`conversation ${conversationHash.slice(0, 12)}..: its newest messages were not found first: ${String(e).slice(0, 160)}`, "warn");
+    return [];
+  }
+}
+
 /** Read a conversation's words onto this computer now, from where the last
  *  read stopped to its end. Resolves when it is whole, null when it failed. */
 export async function fillConversationText(agentKey: string, conversationHash: string): Promise<ConversationText | null> {
