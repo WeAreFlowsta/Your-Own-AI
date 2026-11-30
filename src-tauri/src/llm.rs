@@ -2877,7 +2877,12 @@ pub fn start_idle_unload(app: &AppHandle) {
             }
             let why = if short { "memory is short" } else { "another program is using the graphics card" };
             log::info!("[LLM] the chat model unloads after {} min with the app idle: {why}; the next reply loads it again", idle / 60);
+            let was = st.current_model.lock().await.clone();
             stop_chat_server_for_maintenance(&st).await;
+            if let Some(model) = was {
+                use tauri::Emitter as _;
+                let _ = app.emit("model-load", serde_json::json!({ "state": "unloaded", "model": model, "reason": why }));
+            }
             FREE_AFTER_LOAD_MIB.store(0, std::sync::atomic::Ordering::SeqCst);
         }
     });
@@ -3956,6 +3961,23 @@ pub async fn start_llama_server(
                         || matches!(payload.signal, Some(sig) if sig != 9 && sig != 15);
                     if own_death {
                         CHAT_LOAD_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
+                        // It is gone: while it is still the engine on
+                        // record, the record says so. (A load that has
+                        // already put its own engine there is left alone.)
+                        use tauri::Manager as _;
+                        let st = progress_app.state::<LLMState>();
+                        let mut process = st.server_process.lock().await;
+                        if process.as_ref().is_some_and(|c| c.pid() == chat_pid) {
+                            process.take();
+                            *st.is_server_running.lock().await = false;
+                            let was = st.current_model.lock().await.take();
+                            *st.current_mmproj.lock().await = None;
+                            if let Some(model) = was {
+                                log::warn!("[LLM] the chat engine ended by itself: '{model}' is no longer loaded; the next reply loads it again");
+                                use tauri::Emitter as _;
+                                let _ = progress_app.emit("model-load", serde_json::json!({ "state": "unloaded", "model": model, "reason": "the engine ended by itself" }));
+                            }
+                        }
                     }
                     break;
                 }
@@ -4210,6 +4232,10 @@ pub async fn stop_llama_server(
         log::info!("[LLM] stopping the chat engine");
         child.kill().map_err(|e| format!("Failed to stop server: {}", e))?;
         *is_running = false;
+        // No engine, no loaded model: a load that follows names its own
+        // when it is up, and one that fails leaves none named.
+        *state.current_model.lock().await = None;
+        *state.current_mmproj.lock().await = None;
         log::info!("[LLM] the chat engine is stopped");
         // The card is being given back (sub-second by the driver's count,
         // audit 09-13): let it settle, then forget the figure read while
@@ -4908,9 +4934,38 @@ pub(crate) static UTIL_ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Sema
 /// same few cores and both crawl (a 965-token extraction ran 233 s beside
 /// a reply on a 2-core Mac).
 static FOREGROUND_TURNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// How long a load for a DIFFERENT model waits for the person's streaming
-/// turns before it goes ahead anyway (the UI's own ceiling is 150 s).
+/// How long a load waits for replies in progress before it goes ahead
+/// anyway (the UI's own ceiling is 150 s).
 const FOREGROUND_SWAP_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// A load's place in the line of replies. A load ends the running engine,
+/// so it waits for the reply in progress, whoever asked for it (the chat,
+/// another program through the endpoint, a project's agent, memory's own
+/// work), and keeps its place until the new engine is up: no reply starts
+/// on an engine that is about to be ended. Bounded: a reply that never
+/// ends does not hold a load for good. None when the wait ran out.
+async fn load_takes_its_turn(filename: &str) -> Option<tokio::sync::SemaphorePermit<'static>> {
+    if let Ok(turn) = CHAT_ONE_AT_A_TIME.try_acquire() {
+        return Some(turn);
+    }
+    log::info!("[LLM] load of '{filename}' waits for the reply in progress");
+    let waited = std::time::Instant::now();
+    match tokio::time::timeout(FOREGROUND_SWAP_WAIT, CHAT_ONE_AT_A_TIME.acquire()).await {
+        Ok(Ok(turn)) => {
+            log::info!("[LLM] load of '{filename}' goes ahead after {} ms: the reply has ended", waited.elapsed().as_millis());
+            Some(turn)
+        }
+        _ => {
+            log::warn!("[LLM] load of '{filename}' goes ahead after {} s with a reply still in progress", waited.elapsed().as_secs());
+            None
+        }
+    }
+}
+
+/// Is `model` the chat model loaded right now?
+pub(crate) async fn loaded_is(state: &LLMState, model: &str) -> bool {
+    state.current_model.lock().await.as_deref() == Some(model)
+}
 
 /// What a background request does when its model is not the loaded one.
 #[derive(Debug, PartialEq)]
@@ -6217,39 +6272,9 @@ async fn load_model_inner(
             return Ok(());
         }
     }
-    // A different model while a person's turn is streaming on this one: the
-    // swap would restart the server under that reply. Wait for the turns to
-    // end (bounded) - the UI queues such turns visibly, so this is the
-    // engine's own guarantee for every other caller.
-    {
-        let current = state.current_model.lock().await.clone();
-        if current.as_deref() != Some(filename.as_str()) {
-            let waited = std::time::Instant::now();
-            let mut said = false;
-            while FOREGROUND_TURNS.load(std::sync::atomic::Ordering::SeqCst) > 0
-                && waited.elapsed() < FOREGROUND_SWAP_WAIT
-            {
-                if !said {
-                    log::info!(
-                        "[LLM] load of '{}' waits: {} turn(s) still streaming on {:?}",
-                        filename,
-                        FOREGROUND_TURNS.load(std::sync::atomic::Ordering::SeqCst),
-                        current
-                    );
-                    said = true;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            }
-            if said {
-                log::info!(
-                    "[LLM] load of '{}' goes ahead after {} ms ({} turn(s) left)",
-                    filename,
-                    waited.elapsed().as_millis(),
-                    FOREGROUND_TURNS.load(std::sync::atomic::Ordering::SeqCst)
-                );
-            }
-        }
-    }
+    // The reply in progress ends first, whoever asked for it, and none
+    // starts until this load is done.
+    let _no_reply_meanwhile = load_takes_its_turn(&filename).await;
     // A real load follows: say so (the wrapper says how it ended).
     {
         use tauri::Emitter as _;
@@ -7099,7 +7124,23 @@ pub async fn stream_chat_completion(
     // Now send the actual chat completion request
     // Local: one request at a time on the chat server (see CHAT_ONE_AT_A_TIME);
     // held through the streamed reply below.
-    let _turn = if is_local { Some(CHAT_ONE_AT_A_TIME.acquire().await.map_err(|e| e.to_string())?) } else { None };
+    let mut _turn = if is_local { Some(CHAT_ONE_AT_A_TIME.acquire().await.map_err(|e| e.to_string())?) } else { None };
+    // Between this reply's load and its turn, another caller's load can
+    // have taken the engine: the reply would be written by that model under
+    // this one's name. Its model is loaded again, and the turn taken again.
+    if is_local && !background.unwrap_or(false) {
+        if let Some(wanted) = model.clone().filter(|m| m.ends_with(".gguf")) {
+            for _ in 0..2 {
+                if loaded_is(&state, &wanted).await {
+                    break;
+                }
+                log::info!("[LLM] the engine was moved to another model before this reply's turn: '{wanted}' is loaded again");
+                _turn = None;
+                load_model(app.clone(), app.state(), wanted.clone(), false, "chat".into()).await?;
+                _turn = Some(CHAT_ONE_AT_A_TIME.acquire().await.map_err(|e| e.to_string())?);
+            }
+        }
+    }
     // The token this online reply started with: its Stop is sent with it.
     // After an identity switch the session check refuses a fresh one, and a
     // stop that cannot reach the service leaves the old identity metered.
@@ -8575,5 +8616,32 @@ mod background_choice_tests {
         assert_eq!(background_model_choice("a.gguf", None, true), BackgroundChoice::StepAside);
         assert_eq!(background_model_choice("a.gguf", Some("b.gguf"), false), BackgroundChoice::StepAside);
         assert_eq!(background_model_choice("a.gguf", Some(""), true), BackgroundChoice::StepAside);
+    }
+}
+
+#[cfg(test)]
+mod load_turn_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_load_takes_its_turn_after_the_reply_in_progress_and_holds_it() {
+        // Nothing in progress: the load has its turn at once.
+        let turn = load_takes_its_turn("a-model.gguf").await;
+        assert!(turn.is_some());
+        // While the load holds its turn, no reply can start.
+        assert!(CHAT_ONE_AT_A_TIME.try_acquire().is_err());
+        drop(turn);
+
+        // A reply in progress: the load waits for it to end.
+        let reply = CHAT_ONE_AT_A_TIME.acquire().await.unwrap();
+        let started = std::time::Instant::now();
+        let ending = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            drop(reply);
+        });
+        let turn = load_takes_its_turn("another-model.gguf").await;
+        assert!(turn.is_some());
+        assert!(started.elapsed() >= std::time::Duration::from_millis(250), "the load went ahead under the reply");
+        ending.await.unwrap();
     }
 }

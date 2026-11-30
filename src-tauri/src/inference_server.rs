@@ -2182,6 +2182,32 @@ async fn chat_completions(
         // One request at a time on the chat server: an agent's parallel
         // calls used to overflow the shared window together.
         local_permit = crate::llm::CHAT_ONE_AT_A_TIME.acquire().await.ok();
+        // Between this call's load and its turn, another caller's load can
+        // have taken the engine: the reply would be written by that model
+        // under this AI's name. The AI's model is loaded again and the turn
+        // taken again. A call that rides whatever is loaded (a helper of a
+        // project's agent on this device, memory's own work) is left on it.
+        if device_slot.is_none() && memory_task.is_none() && ai.model.ends_with(".gguf") {
+            let state = app.state::<crate::llm::LLMState>();
+            for _ in 0..2 {
+                if crate::llm::loaded_is(&state, &ai.model).await {
+                    break;
+                }
+                log::info!("[inference] the engine was moved to another model before {}'s turn: {} is loaded again", ai.name, ai.model);
+                local_permit = None;
+                if agent_mode {
+                    crate::llm::FORCE_GGUF_NEXT_LOAD.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let told = crate::agent_bridge::AGENT_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
+                    if told > 0 {
+                        crate::llm::hold_window_for_next_load(&app, &ai.model, told.max(crate::agent_bridge::AGENT_ROOM)).await;
+                    }
+                }
+                if let Err(e) = crate::llm::load_model(app.clone(), state.clone(), ai.model.clone(), false, "inference-api".to_string()).await {
+                    return err(StatusCode::SERVICE_UNAVAILABLE, &format!("Couldn't load model '{}' for '{}': {e}", ai.model, ai.name), "model_load_failed");
+                }
+                local_permit = crate::llm::CHAT_ONE_AT_A_TIME.acquire().await.ok();
+            }
+        }
         // A tool call the caller requires: seen through to a call here (the
         // engine's own forcing does not hold for every model's format).
         if required_tool_names(&body).is_some() {
