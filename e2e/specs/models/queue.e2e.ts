@@ -1,7 +1,7 @@
 // Two AIs at once on one engine (the design notes, step 2):
 // Reeves answers a long question on one model; a new chat with Teresa, pinned to
-// another model, asks and WAITS visibly for the engine ("Waiting for the engine ·
-// Reeves is answering first") instead of restarting the server under Reeves.
+// another model, asks and WAITS visibly ("Waiting for Reeves to finish")
+// instead of restarting the server under Reeves.
 // Meanwhile the activity tray shows both turns, the drawer marks Reeves's
 // conversation live, and when Reeves finishes Teresa's turn runs. "Open" on the
 // finished row brings Reeves's conversation back.
@@ -68,8 +68,16 @@ describe("two AIs on one engine", () => {
     await browser.waitUntil(async () => (await turns()).some((t) => t.state === "queued"), { timeout: 60_000, interval: 500, timeoutMsg: "Teresa's turn never queued" });
     const page = await browser.execute(() => document.body.innerText.replace(/\s+/g, " "));
     console.log(`e2e: turns with Teresa queued ${JSON.stringify(await turns())}`);
-    expect(page).toContain("Waiting for the engine");
-    expect(page).toContain("Reeves is answering first");
+    expect(page).toContain("Waiting for Reeves to finish");
+    // The hints for a reply that is reading (they come after 5 and 15
+    // seconds without words) are not added to one that waits.
+    await browser.pause(17_000);
+    const later = await browser.execute(() => document.body.innerText.replace(/\s+/g, " "));
+    if ((await turns()).some((t) => t.state === "queued")) {
+      expect(later).toContain("Waiting for Reeves to finish");
+      expect(later).not.toContain("reading your question");
+      expect(later).not.toContain("the first answer takes longest");
+    }
     // Reeves's row is in the tray now that his conversation is off screen - read
     // together with the turns, in one snapshot: under load every step takes
     // seconds and Reeves may finish between two of them.

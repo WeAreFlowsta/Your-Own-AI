@@ -539,7 +539,7 @@ export const ActivityTray = component$(() => {
         const holder = t.state === "queued" ? engineHolder(t.id, t.model) : null;
         const ask = t.state === "waiting" ? pendingPermission(t) : null;
         const title =
-          t.state === "queued" ? `${t.aiLabel} is waiting for the engine`
+          t.state === "queued" ? `${t.aiLabel} is waiting`
           : t.state === "waiting" ? (ask ? `${t.aiLabel} needs you: ${permissionSubject(ask)}` : `${t.aiLabel} needs you`)
           : t.state === "running" ? (t.kind === "chat" ? `${t.aiLabel} is answering..` : `${t.aiLabel} is working..`)
           : t.state === "error" ? `${t.aiLabel}'s reply failed`

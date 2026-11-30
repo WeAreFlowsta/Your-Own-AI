@@ -1144,7 +1144,7 @@ export function useChat(props: UseChatProps) {
         if (holder) {
           const queueController = new AbortController();
           abortControllerRef.value = noSerialize(queueController);
-          const line = `Waiting for the engine · ${holder.aiLabel} is answering first`;
+          const line = `Waiting for ${holder.aiLabel} to finish`;
           state.messages = state.messages.map((m) =>
             m.id === assistantId ? { ...m, statusText: line, queued: true } : m,
           );
