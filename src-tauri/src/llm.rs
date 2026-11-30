@@ -3543,7 +3543,7 @@ async fn start_mlx_server(
     // Health-wait: SwiftLM downloads nothing (the artifact is local), so
     // readiness is load time only. 120 x 1s covers big models on slow SSDs.
     for _ in 0..120 {
-        if chat_server_health_ok(FIRST).await {
+        if chat_server_health_ok(seat).await {
             log::info!(
                 "[LLM] model ready in {:.1} s (MLX engine)",
                 t_spawn.elapsed().as_secs_f64()
@@ -4196,7 +4196,7 @@ pub(crate) async fn start_engine(
                      in graphics driver initialization"
                 );
             }
-            if chat_server_health_ok(FIRST).await {
+            if chat_server_health_ok(seat).await {
                 if let Some(ref m) = loading_name {
                     let secs = t_spawn.elapsed().as_secs_f64();
                     log::info!("[LLM] model ready in {secs:.1} s");
