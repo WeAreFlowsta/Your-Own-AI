@@ -49,11 +49,11 @@ pub(crate) fn port() -> u16 { crate::ports::inference() }
 #[tauri::command]
 pub fn inference_port() -> u16 { port() }
 
-/// The local chat server's OpenAI endpoint (port owned by llm.rs).
-fn llama_upstream() -> String {
+/// The OpenAI endpoint of a seat's chat engine (ports owned by llm.rs).
+fn llama_upstream(seat: usize) -> String {
     format!(
         "http://127.0.0.1:{}/v1/chat/completions",
-        crate::llm::chat_port()
+        crate::llm::seat_port(seat)
     )
 }
 const AI_STORE: &str = "ai-data.json";
@@ -2208,11 +2208,14 @@ async fn chat_completions(
                 local_permit = crate::llm::CHAT_ONE_AT_A_TIME.acquire().await.ok();
             }
         }
+        // The seat this reply is written in: the one that holds the AI's
+        // model (the first, for a call that rides whatever is loaded).
+        let seat = crate::llm::seat_with(&app.state::<crate::llm::LLMState>(), &ai.model).await.unwrap_or(crate::llm::FIRST);
         // A tool call the caller requires: seen through to a call here (the
         // engine's own forcing does not hold for every model's format).
         if required_tool_names(&body).is_some() {
             let wants_stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
-            return match forced_tool_call(&client, &body).await {
+            return match forced_tool_call(&client, &body, seat).await {
                 Ok(answer) => {
                     spawn_record(rec, answer["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string());
                     let builder = with_served_window(Response::builder().status(StatusCode::OK), says_served_window);
@@ -2226,7 +2229,7 @@ async fn chat_completions(
                 Err(e) => err(StatusCode::BAD_GATEWAY, &format!("Upstream error: {e}"), "upstream_error"),
             };
         }
-        client.post(llama_upstream()).bearer_auth(crate::llm::local_api_key()).json(&body).send().await
+        client.post(llama_upstream(seat)).bearer_auth(crate::llm::local_api_key()).json(&body).send().await
     };
     let upstream = match send {
         Ok(r) => r,
@@ -2471,7 +2474,7 @@ fn caption_key(url: &str) -> u64 {
 }
 
 /// Ask the loaded vision model for one caption (non-streaming, bounded).
-async fn caption_one(model: &str, image_part: &Value) -> Result<String, String> {
+async fn caption_one(model: &str, image_part: &Value, seat: usize) -> Result<String, String> {
     let body = json!({
         "model": model,
         "messages": [{
@@ -2491,7 +2494,7 @@ async fn caption_one(model: &str, image_part: &Value) -> Result<String, String> 
     });
     let _turn = crate::llm::CHAT_ONE_AT_A_TIME.acquire().await.map_err(|e| e.to_string())?;
     let resp = reqwest::Client::new()
-        .post(format!("http://localhost:{}/v1/chat/completions", crate::llm::chat_port())).bearer_auth(crate::llm::local_api_key())
+        .post(llama_upstream(seat)).bearer_auth(crate::llm::local_api_key())
         .json(&body)
         .timeout(std::time::Duration::from_secs(180))
         .send()
@@ -2625,8 +2628,8 @@ fn has_tool_call(answer: &Value) -> bool {
 }
 
 /// One local, non-streamed completion.
-async fn complete_once(client: &reqwest::Client, body: &Value) -> Result<Value, String> {
-    let resp = client.post(llama_upstream()).bearer_auth(crate::llm::local_api_key()).json(body).send().await.map_err(|e| e.to_string())?;
+async fn complete_once(client: &reqwest::Client, body: &Value, seat: usize) -> Result<Value, String> {
+    let resp = client.post(llama_upstream(seat)).bearer_auth(crate::llm::local_api_key()).json(body).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("the engine answered {}", resp.status()));
     }
@@ -2695,7 +2698,7 @@ pub(crate) fn constrained_instruction(names: &[String]) -> String {
 ///      Qwen3.8-2B 1 of 10);
 ///   4. else, when the engine refuses that schema, one firmer try in words;
 ///   5. else the first answer as it came (the caller sees there was no call).
-async fn forced_tool_call(client: &reqwest::Client, body: &Value) -> Result<Value, String> {
+async fn forced_tool_call(client: &reqwest::Client, body: &Value, seat: usize) -> Result<Value, String> {
     let names = required_tool_names(body).unwrap_or_default();
     let tools = body.get("tools").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut once = body.clone();
@@ -2703,7 +2706,7 @@ async fn forced_tool_call(client: &reqwest::Client, body: &Value) -> Result<Valu
     if let Some(obj) = once.as_object_mut() {
         obj.remove("stream_options");
     }
-    let first = complete_once(client, &once).await?;
+    let first = complete_once(client, &once, seat).await?;
     if has_tool_call(&first) {
         return Ok(first);
     }
@@ -2732,7 +2735,7 @@ async fn forced_tool_call(client: &reqwest::Client, body: &Value) -> Result<Valu
         if let Some(model) = body.get("model").and_then(Value::as_str) {
             crate::llm::apply_no_think_here(&mut held, model);
         }
-        match complete_once(client, &held).await {
+        match complete_once(client, &held, seat).await {
             Ok(second) => match call_from_held_answer(&second, &tools) {
                 Some(call) => {
                     log::info!("[inference] a required tool call was made on the try held to its shape: a call to {}", call.0);
@@ -2750,7 +2753,7 @@ async fn forced_tool_call(client: &reqwest::Client, body: &Value) -> Result<Valu
         }
         msgs.push(json!({ "role": "user", "content": firmer_instruction(&names) }));
     }
-    match complete_once(client, &again).await {
+    match complete_once(client, &again, seat).await {
         Ok(second) if has_tool_call(&second) => {
             log::info!("[inference] a required tool call was made on the firmer try");
             Ok(second)
@@ -2864,8 +2867,10 @@ async fn caption_image_parts(app: &AppHandle, messages: &mut [Value], session_mo
     }
     let label = format!("Picture the tool returned, as described by {}", pretty_model_name(&pick.model));
     let mut fresh = 0usize;
+    // The seat that holds the model that reads pictures.
+    let seat = crate::llm::seat_with(&state, &pick.model).await.unwrap_or(crate::llm::FIRST);
     for (mi, pi, part) in &pending {
-        match caption_one(&pick.model, part).await {
+        match caption_one(&pick.model, part, seat).await {
             Ok(text) => {
                 let note = format!("[{label}: {text}]");
                 if let Some(url) = image_part_url(part) {

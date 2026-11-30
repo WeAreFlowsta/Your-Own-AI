@@ -19,24 +19,28 @@ pub fn offset() -> u16 {
     })
 }
 
-/// The three engine servers. Each starts on its usual port; when another
+/// The engine servers. Each starts on its usual port; when another
 /// program holds that port, the server moves to a free one for the rest of
 /// the session (`llm::claim_engine_port`) and every caller follows, since
 /// they all ask here each time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
     Chat,
+    /// The second chat engine: a model kept ready beside the first.
+    Chat2,
     Embed,
     Util,
 }
 
 static CHAT: AtomicU16 = AtomicU16::new(0);
+static CHAT2: AtomicU16 = AtomicU16::new(0);
 static EMBED: AtomicU16 = AtomicU16::new(0);
 static UTIL: AtomicU16 = AtomicU16::new(0);
 
 fn slot(engine: Engine) -> (&'static AtomicU16, u16) {
     match engine {
         Engine::Chat => (&CHAT, 8080),
+        Engine::Chat2 => (&CHAT2, 8093),
         Engine::Embed => (&EMBED, 8091),
         Engine::Util => (&UTIL, 8092),
     }
@@ -58,6 +62,13 @@ pub(crate) fn move_engine(engine: Engine, port: u16) {
 
 /// The chat engine (llama-server, or SwiftLM, for the loaded model).
 pub fn chat() -> u16 { engine(Engine::Chat) }
+/// The chat engine of a seat: the first seat's is the chat engine the app
+/// has always had, the second seat's is the one beside it.
+pub fn seat_engine(seat: usize) -> Engine {
+    if seat == 0 { Engine::Chat } else { Engine::Chat2 }
+}
+/// The port a seat's chat engine uses this session.
+pub fn seat(seat: usize) -> u16 { engine(seat_engine(seat)) }
 /// The memory component's embedding server.
 pub fn embed() -> u16 { engine(Engine::Embed) }
 /// The helper (utility) model's server.
@@ -89,6 +100,8 @@ mod tests {
         // The switch is read once per process; without it every port is the historic one.
         if std::env::var("YOAI_PORT_OFFSET").is_err() {
             assert_eq!(super::chat(), 8080);
+            assert_eq!(super::seat(0), 8080);
+            assert_eq!(super::seat(1), 8093);
             assert_eq!(super::embed(), 8091);
             assert_eq!(super::util(), 8092);
             assert_eq!(super::inference(), 11435);
