@@ -18,11 +18,17 @@ export default component$(() => {
         <script
           dangerouslySetInnerHTML={`
             (function(){
-              var t = localStorage.getItem('theme') || 'dark';
-              if (t !== 'light' && t !== 'dark') t = 'dark';
-              var bg = {dark:'#000000',light:'#fafafc'}[t];
+              var t = localStorage.getItem('theme');
+              // No choice stored, or "auto": whatever the computer is set to.
+              if (t !== 'light' && t !== 'dark') {
+                t = 'dark';
+                try { if (!window.matchMedia('(prefers-color-scheme: dark)').matches) t = 'light'; } catch (e) {}
+              }
+              var bg = {dark:'#000000',light:'#ffffff'}[t];
               document.documentElement.classList.add('theme-' + t);
               document.documentElement.style.backgroundColor = bg;
+              var h = localStorage.getItem('highlight');
+              if (h) document.documentElement.dataset.highlight = h;
             })();
           `}
         />
@@ -65,8 +71,11 @@ export default component$(() => {
         <script
           dangerouslySetInnerHTML={`
             (function(){
-              var t = localStorage.getItem('theme') || 'dark';
-              var bg = {dark:'#000000',light:'#fafafc'}[t];
+              var t = document.documentElement.classList.contains('theme-light') ? 'light' : 'dark';
+              var bg = {dark:'#000000',light:'#ffffff'}[t];
+              document.body.classList.remove('theme-light', 'theme-dark');
+              document.body.classList.add('theme-' + t);
+              document.body.style.backgroundColor = bg;
               var overlay = document.getElementById('app-loading');
               if (overlay) overlay.style.background = bg;
 

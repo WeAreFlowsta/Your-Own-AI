@@ -340,7 +340,7 @@ export default component$<ModelTuneDialogProps>((props) => {
                 max={positions.value.length - 1}
                 step={1}
                 value={sliderPos.value}
-                class="mt-1 w-full appearance-none h-1.5 rounded-full bg-[var(--border-subtle)] cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--text-link)] [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[var(--text-link)] [&::-moz-range-thumb]:border-none"
+                class="mt-1 w-full appearance-none h-1.5 rounded-full bg-[var(--border-subtle)] cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--highlight-solid)] [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[var(--highlight-solid)] [&::-moz-range-thumb]:border-none"
                 onInput$={(_, el) => {
                   sliderPos.value = Number(el.value);
                   usePick(Number(el.value));

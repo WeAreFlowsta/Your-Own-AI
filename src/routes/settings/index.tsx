@@ -17,6 +17,7 @@ import AppHeader from "../../components/AppHeader";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
 import packageJson from "../../../package.json";
 import { ThemeContext } from "../layout";
+import { HIGHLIGHTS, type HighlightId, setHighlight, storedHighlight } from "../../utils/appearance";
 import { LiquidMetalBorder } from "../../components/LiquidMetalBorder";
 import FlowstaAccount from "../../components/FlowstaAccount";
 import DevicesSettings from "../../components/DevicesSettings";
@@ -191,10 +192,7 @@ const SettingToggle = component$<{
           class="gradient-border-target relative inline-flex h-6 w-11 items-center rounded-full transition-colors"
           style={{
             backgroundColor: p.checked.value
-              ? theme.value === "dark"
-                ? "#16a34a"
-                : "var(--bg-button-primary)"
-              : "var(--border-subtle)",
+              ? "var(--highlight-solid)" : "var(--border-field)",
             margin: "0",
             padding: "0",
             border: "none",
@@ -241,6 +239,9 @@ export default component$(() => {
   const headerWs = useHeaderWorkspace();
 
   const showModelWidget = useSignal(false);
+  const { themeChoice } = useContext(ThemeContext);
+  /** The highlight picked, for the mark on its sample. */
+  const highlight = useSignal<HighlightId>("ocean");
   const showChatModelChip = useSignal(true);
   const showChatCarryChip = useSignal(true);
   const showContinueLast = useSignal(true);
@@ -368,6 +369,7 @@ export default component$(() => {
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(() => {
     // Init
+    highlight.value = storedHighlight();
     const savedWidget = localStorage.getItem("showModelWidget");
     showModelWidget.value =
       savedWidget === null ? false : savedWidget === "true";
@@ -923,6 +925,8 @@ export default component$(() => {
 
   return (
     <div class="min-h-screen flex flex-col bg-[var(--bg-main)]">
+      {/* The header and the page's title stay at the top while the page scrolls under them. */}
+      <div class="sticky top-0 z-30">
       <AppHeader
         handleNewQuestion$={handleNewQuestion}
         handleModelsClick$={handleModelsClick}
@@ -938,24 +942,28 @@ export default component$(() => {
         onOpenConversations$={headerWs.openConversations$}
         showModelWidget={showModelWidget.value && currentModel.value !== null}
       />
+        {/* Page title, kept in view with the header */}
+        <div class="bg-[var(--bg-main)]">
+          <div class="max-w-5xl mx-auto px-4 pt-4">
+            <div class="flex items-center gap-3 border-b border-[var(--border-subtle)] pb-2">
+              <BackButton />
+              <h1 class="text-2xl font-bold text-[var(--text-primary)] font-varela">
+                Settings
+              </h1>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* No overflow wrapper here: the page root is min-h-screen, so the
           WINDOW is what scrolls - an overflow-y-auto div that never
           actually scrolls becomes the scrollport the sticky nav binds to,
           and the nav never moves. Body scrolling lets it stick. */}
       <div class="flex-1">
-        <div class="max-w-5xl mx-auto px-4 py-8">
-          {/* Page title */}
-          <div class="flex items-center gap-3 mb-6 border-b border-[var(--border-subtle)] pb-2">
-            <BackButton />
-            <h1 class="text-2xl font-bold text-[var(--text-primary)] font-varela">
-              Settings
-            </h1>
-          </div>
-
+        <div class="max-w-5xl mx-auto px-4 pt-6 pb-8">
           <div class="flex gap-6 items-start">
             {/* Section index — jump nav, sticky beside the sections. */}
-            <nav class="hidden md:flex flex-col gap-0.5 w-44 flex-shrink-0 sticky top-4">
+            <nav class="hidden md:flex flex-col gap-0.5 w-44 flex-shrink-0 sticky top-[9.5rem]">
               {SECTIONS.map((s) => (
                 <button
                   key={s.id}
@@ -971,12 +979,12 @@ export default component$(() => {
                 behaves, then capability infrastructure, then app chrome. */}
             <div class="flex-1 min-w-0 space-y-6">
               {/* Your Flowsta Account — first: what connecting gets you. */}
-              <div id="settings-account" class="scroll-mt-4">
+              <div id="settings-account" class="scroll-mt-[9.5rem]">
                 <FlowstaAccount section="account" />
               </div>
 
               {/* Backups & recovery — the payoff, right below the relationship. */}
-              <div id="settings-backups" class="scroll-mt-4">
+              <div id="settings-backups" class="scroll-mt-[9.5rem]">
                 <FlowstaAccount section="backups" />
               </div>
 
@@ -986,7 +994,7 @@ export default component$(() => {
               {/* AI behavior */}
               <section
                 id="settings-behavior"
-                class="scroll-mt-4 bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
+                class="scroll-mt-[9.5rem] bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
               >
                 <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela mb-4">
                   AI behavior
@@ -1054,7 +1062,7 @@ export default component$(() => {
               {/* Memory - what your AIs remember. */}
               <section
                 id="settings-memory"
-                class="scroll-mt-4 bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
+                class="scroll-mt-[9.5rem] bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
               >
                 <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela mb-2">
                   Memory
@@ -1120,7 +1128,7 @@ export default component$(() => {
               {/* Routing — eagerness today; the planned routing knobs land here. */}
               <section
                 id="settings-routing"
-                class="scroll-mt-4 bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
+                class="scroll-mt-[9.5rem] bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
               >
                 <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela mb-2">
                   Routing
@@ -1705,7 +1713,7 @@ export default component$(() => {
                   chip in the header and wins over the default here. */}
               <section
                 id="settings-agent"
-                class="scroll-mt-4 bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
+                class="scroll-mt-[9.5rem] bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
               >
                 <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela mb-2">
                   Agent
@@ -1745,12 +1753,12 @@ export default component$(() => {
               </section>
 
               {/* Storage: location + what is installed (get more in Add-ons > Components) */}
-              <div id="settings-components" class="scroll-mt-4">
+              <div id="settings-components" class="scroll-mt-[9.5rem]">
                 <ComponentsSettings />
               </div>
 
               {/* Inference engines (bundled + optional hardware-specific) */}
-              <div id="settings-engines" class="scroll-mt-4">
+              <div id="settings-engines" class="scroll-mt-[9.5rem]">
                 {cameFrom.value?.at === "settings-engines" && (
                   <button type="button" onClick$={goBack} class="mb-2 inline-flex items-center gap-1 text-sm text-[var(--text-muted)] hover:text-[var(--text-secondary)]">
                     <LuChevronLeft class="h-4 w-4" /> {cameFrom.value.label}
@@ -1760,19 +1768,67 @@ export default component$(() => {
               </div>
 
               {/* External app access (local OpenAI-compatible inference endpoint) */}
-              <div id="settings-external" class="scroll-mt-4">
+              <div id="settings-external" class="scroll-mt-[9.5rem]">
                 <ExternalAccess />
               </div>
 
               {/* Appearance */}
               <section
                 id="settings-appearance"
-                class="scroll-mt-4 bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
+                class="scroll-mt-[9.5rem] bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
               >
                 <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela mb-4">
                   Appearance
                 </h2>
                 <div class="space-y-4">
+                  <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                    <div>
+                      <h3 class="text-lg font-semibold text-[var(--text-primary)]">Theme</h3>
+                      <p class="text-sm text-[var(--text-secondary)] mt-1">
+                        Auto is light or dark, whichever your computer is set to
+                      </p>
+                    </div>
+                    <div class="flex items-center gap-2" role="group" aria-label="Theme">
+                      {(["light", "dark", "auto"] as const).map((choice) => (
+                        <LiquidMetalButton
+                          key={choice}
+                          variant={themeChoice.value === choice ? "primary" : "secondary"}
+                          class="px-4 py-1.5 text-sm"
+                          testId={`theme-${choice}`}
+                          onClick$={() => { themeChoice.value = choice; }}
+                        >
+                          {choice === "light" ? "Light" : choice === "dark" ? "Dark" : "Auto"}
+                        </LiquidMetalButton>
+                      ))}
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                    <div>
+                      <h3 class="text-lg font-semibold text-[var(--text-primary)]">Highlight color</h3>
+                      <p class="text-sm text-[var(--text-secondary)] mt-1">
+                        The color a button or field takes under the pointer, and of the sliders
+                      </p>
+                    </div>
+                    <div class="flex items-center gap-2" role="group" aria-label="Highlight color">
+                      {HIGHLIGHTS.map((h) => (
+                        <button
+                          key={h.id}
+                          type="button"
+                          title={h.label}
+                          aria-label={h.label}
+                          aria-pressed={highlight.value === h.id}
+                          data-testid={`highlight-${h.id}`}
+                          onClick$={() => { highlight.value = h.id; setHighlight(h.id); }}
+                          class={`h-7 w-7 rounded-full transition-transform hover:scale-110 ${
+                            highlight.value === h.id
+                              ? "ring-2 ring-[var(--text-primary)] ring-offset-2 ring-offset-[var(--bg-card)]"
+                              : ""
+                          }`}
+                          style={{ background: h.swatch }}
+                        />
+                      ))}
+                    </div>
+                  </div>
                   <SettingToggle
                     title="Offline Model Loading Widget in Header"
                     checked={showModelWidget}
@@ -1884,7 +1940,7 @@ export default component$(() => {
               {/* Help & diagnostics */}
               <section
                 id="settings-diagnostics"
-                class="scroll-mt-4 bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
+                class="scroll-mt-[9.5rem] bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
               >
                 <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela mb-2">
                   Help &amp; diagnostics
@@ -2055,7 +2111,7 @@ export default component$(() => {
               {/* Reset to defaults */}
               <section
                 id="settings-reset"
-                class="scroll-mt-4 bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
+                class="scroll-mt-[9.5rem] bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
               >
                 <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela mb-2">
                   Reset

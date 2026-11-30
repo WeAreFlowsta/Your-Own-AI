@@ -369,6 +369,25 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - Messages of one role in a row are joined before they reach the engine,
   so models with strict chat templates answer where they stopped before.
 
+### How it looks
+- **A cleaner look in both themes.** The moving metal on buttons and
+  fields is gone. Every field and button has one plain border, the main
+  button is white on the dark theme and dark on the light one, cards are
+  darker on dark, and the light theme's page is white. Under the pointer,
+  a button or field takes a gradient border, and the main button gains a
+  soft glow.
+- **Pick the highlight color.** Settings, Appearance has seven, from the
+  Flowsta symbol: Ocean blue, Blue purple, Cyan, Emerald, Sunset,
+  Cyberpunk and Rainbow. It colors hovers, the field you are typing in,
+  links, switches that are on and slider handles.
+- **Light, Dark or Auto.** Auto is light or dark, whichever your computer
+  is set to, and changes with it. A new install starts on Auto; an
+  existing one keeps the theme it has.
+- **Settings keeps its header in view.** The header, the page's title
+  with Back and the section list stay put while the sections scroll.
+- The buttons under a reply are evenly spaced; the Memory one sat against
+  its neighbor.
+
 ### For developers
 - `POST /v1/documents/read` returns the text of a scanned PDF or of a
   picture of a document, read on this device. Send the document itself

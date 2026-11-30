@@ -116,7 +116,7 @@ export const CarryChip = component$<CarryChipProps>((props) => {
     <span
       role="switch"
       aria-checked={on}
-      class={`relative inline-block h-4 w-7 flex-shrink-0 rounded-full transition-colors ${on ? 'bg-[var(--text-link)]' : 'bg-[var(--border-subtle)]'}`}
+      class={`relative inline-block h-4 w-7 flex-shrink-0 rounded-full transition-colors ${on ? 'bg-[var(--highlight-solid)]' : 'bg-[var(--border-field)]'}`}
     >
       <span class={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${on ? 'left-3.5' : 'left-0.5'}`} />
     </span>

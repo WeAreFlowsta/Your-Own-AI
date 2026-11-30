@@ -97,7 +97,7 @@ export const AutoRoutingModels = component$(() => {
                   aria-checked={providerOn}
                   aria-label={`Automatic routing may use ${p.name}'s models`}
                   data-testid="auto-provider-switch"
-                  class={`relative inline-block h-5 w-9 flex-shrink-0 rounded-full transition-colors ${providerOn ? 'bg-[var(--text-link)]' : 'bg-[var(--border-subtle)]'}`}
+                  class={`relative inline-block h-5 w-9 flex-shrink-0 rounded-full transition-colors ${providerOn ? 'bg-[var(--highlight-solid)]' : 'bg-[var(--border-field)]'}`}
                   onClick$={async () => {
                     await setProviderAllowed(p, models.map((m) => m.id), !providerOn);
                   }}
@@ -118,7 +118,7 @@ export const AutoRoutingModels = component$(() => {
                           aria-checked={allowed}
                           aria-label={`Automatic routing may use ${m.display_name}`}
                           data-testid="auto-model-switch"
-                          class={`relative inline-block h-4 w-7 flex-shrink-0 rounded-full transition-colors ${allowed ? 'bg-[var(--text-link)]' : 'bg-[var(--border-subtle)]'}`}
+                          class={`relative inline-block h-4 w-7 flex-shrink-0 rounded-full transition-colors ${allowed ? 'bg-[var(--highlight-solid)]' : 'bg-[var(--border-field)]'}`}
                           onClick$={async () => {
                             await setModelAllowed(m.id, providerOn, !allowed);
                           }}
