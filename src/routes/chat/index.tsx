@@ -46,6 +46,7 @@ import {
   lastActiveAt,
   withoutUnansweredPlaceholder,
 } from "../../utils/conversationResume";
+import { moveList } from "../../utils/viewFollow";
 import { emptyMayBeWarmup, noteRecordsSeen, WARMUP_POLL_MS } from "../../utils/recordsWarmup";
 import { fillConversationText, getConversationArrival, getConversationNewest, getConversations, getConversationText, getConversationTextPage, getHistoryArrival, waitForHolochainReady } from "../../utils/holochainTranscripts";
 
@@ -618,17 +619,28 @@ export default component$(() => {
       earlier.firstSeq = first;
       earlier.more = first > 0;
       if (!container) return;
-      // Once the new messages are on the page, the view goes back to the
-      // same distance from the end: nothing moves under the person. Set at
-      // once, not animated (the list scrolls smoothly by its own style).
-      for (let tries = 0; tries < 40; tries++) {
+      // The new messages are drawn above over several frames. The view is
+      // held at the same distance from the end through all of them, at
+      // once and not animated: nothing moves under the person. It stops
+      // holding when they are all on the page and the height has settled,
+      // or the person scrolls.
+      const wanted = shown + page.length;
+      let settled = 0;
+      let held = -1;
+      for (let frame = 0; frame < 90 && settled < 4; frame++) {
         await new Promise((r) => requestAnimationFrame(() => r(null)));
-        if (container.querySelectorAll('[data-testid="chat-message"]').length > shown) break;
+        if (earlier.hash !== hash) return;
+        // Moved by the person since it was last held: theirs to keep.
+        if (held >= 0 && Math.abs(container.scrollTop - held) > 2) break;
+        const to = container.scrollHeight - fromBottom;
+        if (Math.abs(container.scrollTop - to) > 1) {
+          moveList(container, to);
+          settled = 0;
+        } else if (container.querySelectorAll('[data-testid="chat-message"]').length >= wanted) {
+          settled++;
+        }
+        held = container.scrollTop;
       }
-      const smooth = container.style.scrollBehavior;
-      container.style.scrollBehavior = "auto";
-      container.scrollTop = container.scrollHeight - fromBottom;
-      container.style.scrollBehavior = smooth;
     } finally {
       earlier.busy = false;
     }
@@ -680,16 +692,10 @@ export default component$(() => {
       tries++;
       const end = messagesEndRef.value;
       if (end) {
-        // Belt and braces: drive the container's scrollTop directly AND ask
-        // the sentinel to scroll into view - webkit builds differ on which
-        // of the two actually moves a freshly-rendered list.
         const container = end.closest(".overflow-y-auto") as HTMLElement | null;
-        if (container) container.scrollTop = container.scrollHeight;
-        try {
-          end.scrollIntoView({ behavior: "auto", block: "end" });
-        } catch {
-          /* keep retrying */
-        }
+        // The list itself is moved: `scrollIntoView` also moves what the
+        // list sits in, and the top of the chat slides under the header.
+        if (container) moveList(container, container.scrollHeight);
         const atBottom =
           !container ||
           container.scrollHeight - container.scrollTop - container.clientHeight < 40;
@@ -1048,15 +1054,28 @@ export default component$(() => {
       });
       // Land on the last message - it's where continuing happens; a search
       // hit lands on the message it found instead.
+      // The view's one rule (utils/viewFollow) holds it from here: on the
+      // conversation's end, through whatever changes the height afterward
+      // (pictures, a project opening). A search hit is the exception: the
+      // view is left on the message that was found.
       if (typeof target.seq === "number") {
         const seq = target.seq;
+        window.dispatchEvent(new CustomEvent("yoai-view-leave"));
         setTimeout(() => {
           const el = document.querySelector(`[data-seq="${seq}"]`);
-          if (el) el.scrollIntoView({ block: "center" });
-          else jumpToLatest();
+          window.dispatchEvent(new CustomEvent(el ? "yoai-view-leave" : "yoai-view-follow"));
+          const list = el?.closest(".overflow-y-auto") as HTMLElement | null;
+          if (el && list) {
+            // The found message in the middle of the page, by moving the
+            // list itself.
+            const box = el.getBoundingClientRect();
+            const page = list.getBoundingClientRect();
+            moveList(list, Math.max(0, list.scrollTop + box.top - page.top - (list.clientHeight - box.height) / 2));
+          } else jumpToLatest();
         }, 150);
       } else if (!turnHere) {
         jumpToLatest();
+        window.dispatchEvent(new CustomEvent("yoai-view-follow"));
       }
       const firstUser = messages.find((m) => m.role === "user");
       rememberLastConversation({
@@ -1099,6 +1118,11 @@ export default component$(() => {
           } else {
             uiLog(`resume ${who}: opening its project`);
             await openFolder$(folder);
+            // The page is laid out again with the project open: the
+            // conversation stays on its end (a search hit stays on the hit).
+            if (typeof target.seq !== "number" && resumeGeneration.value === gen) {
+              window.dispatchEvent(new CustomEvent("yoai-view-follow"));
+            }
           }
         } else if (!readsWithoutFolder(target.hash)) {
           // Its folder is not on this computer: say where it is and let the

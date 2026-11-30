@@ -134,6 +134,17 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   and shows its newest messages while the rest is read behind.
   Before, a conversation past about six thousand messages could not be
   opened, and memory could not find anything said in it.
+- **The view follows the reply, the same way in a chat and in a
+  project.** A question you send goes to the top of the page with the
+  reply starting under it. A reply shorter than the page moves nothing.
+  Once it is longer, the view follows it, with its newest words just above
+  the box you type in, whatever the size of the window. Scroll up to read
+  and you are left there; come back down and it follows again. A project
+  no longer jumps back to your question when its work ends, and switching
+  Simple and Detailed keeps the end in view.
+- **A conversation opens on its end**, with its last message just above
+  the box you type in, and stays there while its project opens. One
+  opened from a memory or search hit opens on the message that was found.
 - **A conversation opens its project.** Opening a conversation that was
   held in a project folder opens that project, in place of the one that
   was open. It asks first only while the open project still has work
@@ -465,6 +476,11 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   PDFs. Each release lists the fingerprints of the programs it ships.
 
 ### Fixed
+- The top of a question's bubble or of an AI's picture could be cut off
+  when a question was sent, depending on the size of the window. A
+  question now rests a little below the top of the page, the page behind
+  the chat is never moved with it, and a question taller than the page
+  leaves the start of its reply in view.
 - A conversation that could not be read was said to be on its way from
   your other computer, with "Both computers need to be on". That line
   now shows only when its messages really are on another computer; a read
