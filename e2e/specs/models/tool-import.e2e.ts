@@ -39,6 +39,9 @@ describe("another program's sessions", () => {
   const store = join(home, ".claude", "projects");
   const bakery = join(store, "-scratch-bakery");
   const client = join(store, "-scratch-client");
+  // The folder the bakery sessions were held in: a real one on this
+  // computer. The client's ("/scratch/client") is not.
+  const work = join(home, "work", "bakery");
   const start = Date.UTC(2026, 4, 11, 9, 0, 0);
   const a = join(bakery, "aaaaaaaa-2222-4333-8444-00000000000a.jsonl");
   const b = join(bakery, "bbbbbbbb-2222-4333-8444-00000000000b.jsonl");
@@ -74,9 +77,10 @@ describe("another program's sessions", () => {
     expect(found?.agent).toBeTruthy();
     ai = found!;
     mkdirSync(bakery, { recursive: true });
+    mkdirSync(work, { recursive: true });
     mkdirSync(client, { recursive: true });
-    writeFileSync(a, lines("/scratch/bakery", 1, 0, 12, start));
-    writeFileSync(b, lines("/scratch/bakery", 40, 0, 8, start + 3_600_000));
+    writeFileSync(a, lines(work, 1, 0, 12, start));
+    writeFileSync(b, lines(work, 40, 0, 8, start + 3_600_000));
     writeFileSync(c, lines("/scratch/client", 80, 0, 6, start + 7_200_000));
     [a, b, c].forEach(paused);
   });
@@ -90,7 +94,7 @@ describe("another program's sessions", () => {
     expect(s.taken).toBe(0);
     expect(s.behind).toBe(3);
     expect(s.folders.map((f) => [f.name, f.sessions, f.on])).toEqual([["bakery", 2, true], ["client", 1, true]]);
-    expect(s.folders[0].folder).toBe("/scratch/bakery");
+    expect(s.folders[0].folder).toBe(work);
     expect((await imported()).length).toBe(0);
   });
 
@@ -113,7 +117,7 @@ describe("another program's sessions", () => {
     expect(s.behind).toBe(0);
 
     // The program is writing to a session right now: it waits.
-    appendFileSync(a, lines("/scratch/bakery", 1, 12, 16, start));
+    appendFileSync(a, lines(work, 1, 12, 16, start));
     await choose("realtime");
     await browser.pause(8_000);
     s = await status();
@@ -133,10 +137,31 @@ describe("another program's sessions", () => {
     expect(grown[15].content).toBe(sentence(1, 15));
   });
 
+  it("knows the folder of an imported conversation's project on this computer, and only a real one", async function () {
+    this.timeout(300_000);
+    const list = await imported();
+    const all = await invokeLong<{ hash: string; project_name?: string | null }[]>("get_conversations", { agentKey: ai.agent }, 300_000);
+    const named = (name: string) => all.find((x) => list.some((l) => l.hash === x.hash) && x.project_name === name)?.hash;
+    const folderOf = (hash: string, knownFolders: string[] = []) =>
+      invoke<string | null>("conversation_project_folder", { agentKey: ai.agent, conversationHash: hash, knownFolders });
+    const bakeryConversation = named("bakery");
+    const clientConversation = named("client");
+    expect(bakeryConversation).toBeTruthy();
+    expect(clientConversation).toBeTruthy();
+    // Held in a folder that is here: that folder.
+    expect(await folderOf(bakeryConversation!)).toBe(work);
+    // Held in a folder that is not on this computer: none, never a guess,
+    // also when other folders are known here.
+    expect(await folderOf(clientConversation!)).toBeNull();
+    expect(await folderOf(clientConversation!, [work])).toBeNull();
+    // A conversation that is no import has none.
+    expect(await folderOf("not-a-conversation", [work])).toBeNull();
+  });
+
   it("stops when switched off", async function () {
     this.timeout(300_000);
     await choose("off");
-    appendFileSync(b, lines("/scratch/bakery", 40, 8, 10, start + 3_600_000));
+    appendFileSync(b, lines(work, 40, 8, 10, start + 3_600_000));
     paused(b);
     await choose("off");
     await browser.pause(8_000);

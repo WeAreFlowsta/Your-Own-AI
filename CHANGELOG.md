@@ -127,6 +127,16 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **The record is one conversation.** Opening a conversation's record
   shows that conversation alone: every message as it was saved, and where
   each reply came from. All conversations is one press away.
+- **Very long conversations open.** A conversation of many thousand
+  messages, such as an imported coding session, opens on its newest
+  messages in a few seconds; earlier ones come in above as you go up.
+  Before, a conversation past about six thousand messages could not be
+  opened, and memory could not find anything said in it.
+- **A conversation opens its project.** Opening a conversation that was
+  held in a project folder opens that project, in place of the one that
+  was open. It asks first only while the open project still has work
+  running. This now works for imported sessions too, on any of your
+  computers where that project's folder is.
 
 ### Imports
 - **Imports has its own place in Add-ons.** The import card has moved
@@ -453,6 +463,13 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   PDFs. Each release lists the fingerprints of the programs it ships.
 
 ### Fixed
+- A conversation that could not be read was said to be on its way from
+  your other computer, with "Both computers need to be on". That line
+  now shows only when its messages really are on another computer; a read
+  that fails says it is taking longer than usual.
+- A conversation memory's reader could not read was recorded as empty and
+  never read again, so nothing in it could be found. It is read again, a
+  part at a time, from where the last read stopped.
 - A reply that waits for another AI's reply to finish says only that
   ("Waiting for Reeves to finish"). Before, a second line meant for a
   reply that is reading was added to it after a few seconds. The lines

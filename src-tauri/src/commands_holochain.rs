@@ -2121,6 +2121,90 @@ pub async fn conversation_arrival(
     Ok(ConversationArrival { listed, not_here: listed, device: the_other_device(&app), elsewhere, copy_label, copy_device })
 }
 
+/// A conversation with more messages than this is not read whole in one
+/// go: a read takes them 500 at a time, and each page costs the conductor
+/// a look at every message the conversation lists.
+pub(crate) const LONG_CONVERSATION: u32 = 3000;
+/// What a whole read answers for a conversation over that size, followed by
+/// the number of messages it lists.
+pub(crate) const TOO_LONG: &str = "too long to read whole: ";
+
+/// How many messages `error` says a conversation lists, when it is the
+/// answer above.
+pub(crate) fn too_long(error: &str) -> Option<u32> {
+    error.strip_prefix(TOO_LONG).and_then(|n| n.trim().parse().ok())
+}
+
+/// Every message of a conversation on the 0.7 line, a page at a time, each
+/// page with its own 60 s. (records, listed, listed with no record here).
+async fn entries_07_by_page(
+    agent_key: &str,
+    anchor: &holochain_types::prelude::ExternalHash,
+) -> Result<(Vec<(flowsta_hc_lines::RecordView, Vec<u8>)>, u32, u32), String> {
+    let mut out = Vec::new();
+    let (mut total, mut missing) = (0u32, 0u32);
+    let mut after = None;
+    loop {
+        let input = crate::hc07::EntriesPage { conversation_anchor: anchor.clone(), after, limit: 500 };
+        let page = tokio::time::timeout(std::time::Duration::from_secs(60), crate::hc07::app_cells().entries_page(agent_key, &input))
+            .await
+            .unwrap_or_else(|_| Err("no answer within 60 s".to_string()))?;
+        total = page.total;
+        if total > LONG_CONVERSATION {
+            return Err(format!("{TOO_LONG}{total}"));
+        }
+        missing += page.missing;
+        out.extend(page.items);
+        match page.next {
+            Some(n) => after = Some(n),
+            None => return Ok((out, total, missing)),
+        }
+    }
+}
+
+/// One page of a conversation's messages from the 0.7 line, read and
+/// opened: the messages, where the next page starts (None at the end), and
+/// how many the conversation lists. The page has 60 s.
+pub(crate) struct TranscriptPage {
+    pub entries: Vec<TranscriptEntryInfo>,
+    /// When the last record of the page was written, in microseconds.
+    pub last_written: Option<i64>,
+    pub next: Option<i64>,
+    pub listed: u32,
+}
+
+pub(crate) async fn transcript_page_07(
+    data_key: &[u8; 32],
+    agent_key: &str,
+    conversation_hash: &str,
+    after: Option<i64>,
+    limit: u32,
+) -> Result<TranscriptPage, String> {
+    let _person = crate::move_07::person_call();
+    let anchor = holochain_types::prelude::ExternalHash::from_raw_32(crate::transcript_ids::conversation_anchor(data_key, conversation_hash).to_vec());
+    let input = crate::hc07::EntriesPage { conversation_anchor: anchor, after: after.map(holochain_types::prelude::Timestamp::from_micros), limit };
+    let page = tokio::time::timeout(std::time::Duration::from_secs(60), crate::hc07::app_cells().entries_page(agent_key, &input))
+        .await
+        .unwrap_or_else(|_| Err("no answer within 60 s".to_string()))?;
+    let mut entries = Vec::with_capacity(page.items.len());
+    let mut last_written = None;
+    for (view, _key) in page.items.iter() {
+        last_written = last_written.max(Some(view.timestamp_us));
+        let Ok(ee) = view.entry_as::<EncryptedEntryRaw>() else { continue };
+        let Ok(plain) = crate::transcript_crypto::decrypt(data_key, &ee.nonce, &ee.cipher) else { continue };
+        if serde_json::from_slice::<GroundingAnnotationPlain>(&plain).is_ok_and(|a| a.annotation == "grounding") {
+            continue;
+        }
+        let Ok(e) = serde_json::from_slice::<MessagePlain>(&plain) else { continue };
+        let id = serde_json::from_slice::<serde_json::Value>(&plain)
+            .ok()
+            .and_then(|v| v["id"].as_str().map(String::from))
+            .unwrap_or_else(|| hex::encode(&view.action_hash));
+        entries.push(entry_info(id, e));
+    }
+    Ok(TranscriptPage { entries, last_written, next: page.next.map(|t| t.as_micros()), listed: page.total })
+}
+
 #[tauri::command]
 pub async fn get_conversation_transcript(
     agent_key: String,
@@ -2183,9 +2267,17 @@ pub async fn get_conversation_transcript(
     if on_07 {
         let anchor = holochain_types::prelude::ExternalHash::from_raw_32(crate::transcript_ids::conversation_anchor(&data_key, &conversation_hash).to_vec());
         // Bounded: the 0.7 websocket waits up to ten minutes for backup reads.
-        let read = tokio::time::timeout(std::time::Duration::from_secs(60), crate::hc07::app_cells().entries_all_counted(&agent_key, &anchor))
-            .await
-            .unwrap_or_else(|_| Err("no answer within 60 s".to_string()));
+        // With a 0.6 cell to fall back on, the whole read has 60 s. Without
+        // one, each page has, and a conversation too long to read whole in
+        // one go says so after its first page (it opens from the words kept
+        // on this computer, see `transcript_search`).
+        let read = if on_06 {
+            tokio::time::timeout(std::time::Duration::from_secs(60), crate::hc07::app_cells().entries_all_counted(&agent_key, &anchor))
+                .await
+                .unwrap_or_else(|_| Err("no answer within 60 s".to_string()))
+        } else {
+            entries_07_by_page(&agent_key, &anchor).await
+        };
         match read {
             Ok((items, total, missing)) => {
                 counts_07 = Some((total, missing));
