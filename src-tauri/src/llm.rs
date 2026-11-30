@@ -2637,8 +2637,22 @@ pub async fn ensure_context(
     app_handle: AppHandle,
     state: State<'_, LLMState>,
     min_tokens: u32,
+    // The model the turn is for, when the caller knows it. One kept ready
+    // beside the model in hand has the room it was given there: a turn it
+    // holds needs nothing, and a longer one moves it to the first seat.
+    model: Option<String>,
 ) -> Result<EnsureContextResult, String> {
     const REPLY_ROOM: u64 = 1024;
+    if let Some(m) = model.as_deref().filter(|m| m.ends_with(".gguf")) {
+        if seat_with(&state, m).await == Some(SECOND) {
+            let need = (min_tokens as u64).saturating_add(REPLY_ROOM);
+            let have = SEAT_FLAGS[SECOND].ctx_size.load(std::sync::atomic::Ordering::Relaxed);
+            if have as u64 >= need {
+                return Ok(EnsureContextResult { ctx: have, grew: false, model: Some(m.to_string()) });
+            }
+            take_the_first_seat(&app_handle, m, need).await?;
+        }
+    }
     let unchanged = |model: Option<String>| EnsureContextResult {
         ctx: current_ctx_size(),
         grew: false,
@@ -6534,6 +6548,39 @@ pub async fn get_loaded_models(state: State<'_, LLMState>) -> Result<Vec<LoadedM
     Ok(out)
 }
 
+/// The seat whose model wrote, or is writing, the latest reply.
+static ANSWERING_SEAT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(FIRST);
+
+/// A reply starts in this seat.
+pub(crate) fn note_answering(seat: usize) {
+    ANSWERING_SEAT.store(seat, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The model that is answering: the one whose seat wrote the latest reply,
+/// while it is still loaded; otherwise the model in hand. What the
+/// header's chip names. None when no model is loaded.
+#[tauri::command]
+pub async fn get_answering_model(state: State<'_, LLMState>) -> Result<Option<String>, String> {
+    let latest = ANSWERING_SEAT.load(std::sync::atomic::Ordering::Relaxed);
+    for seat in [latest, FIRST, SECOND] {
+        if our_engine_is_up(seat) {
+            if let Some(model) = state.seat(seat).current_model.lock().await.clone() {
+                return Ok(Some(model));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Is this model loaded and its engine answering, in either seat?
+#[tauri::command]
+pub async fn is_model_ready(state: State<'_, LLMState>, model: String) -> Result<bool, String> {
+    Ok(match seat_with(&state, &model).await {
+        Some(seat) => chat_server_health_ok(seat).await,
+        None => false,
+    })
+}
+
 /// Development builds only: the second seat gives way as it does when
 /// memory is short, for the UI harness. A release answers that it is not
 /// there.
@@ -7595,6 +7642,9 @@ pub async fn stream_chat_completion(
                 seat = seat_with(&state, &wanted).await.unwrap_or(FIRST);
             }
         }
+    }
+    if is_local {
+        note_answering(seat);
     }
     // The token this online reply started with: its Stop is sent with it.
     // After an identity switch the session check refuses a fresh one, and a

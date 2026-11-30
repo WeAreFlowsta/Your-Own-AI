@@ -2225,6 +2225,7 @@ async fn chat_completions(
             local_permit = crate::llm::CHAT_ONE_AT_A_TIME.acquire().await.ok();
             seat = crate::llm::seat_with(&app.state::<crate::llm::LLMState>(), &ai.model).await.unwrap_or(crate::llm::FIRST);
         }
+        crate::llm::note_answering(seat);
         // A tool call the caller requires: seen through to a call here (the
         // engine's own forcing does not hold for every model's format).
         if required_tool_names(&body).is_some() {

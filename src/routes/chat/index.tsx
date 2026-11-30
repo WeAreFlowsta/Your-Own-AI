@@ -367,6 +367,14 @@ export default component$(() => {
         } else if (e.payload?.state === "failed") {
           isModelLoading.value = false;
           if (typeof e.payload?.error === "string" && e.payload.error && !modelIssue.value) modelIssue.value = e.payload.error;
+        } else if (e.payload?.state === "unloaded") {
+          // The model the chip names is gone (it gave its memory back, or
+          // its engine ended): the chip names the one still loaded, or goes.
+          if (model && currentModel.value === model && !isModelLoading.value) {
+            void import("../../utils/loadedModel").then(({ loadedModelNow }) => loadedModelNow()).then((m) => {
+              if (currentModel.value === model) currentModel.value = m;
+            });
+          }
         }
       });
       listen<{ filename?: string; percent?: number }>("model-download-progress", (e) => {

@@ -649,6 +649,7 @@ pub async fn start_build_agent(
                     app_handle.clone(),
                     app_handle.state::<crate::llm::LLMState>(),
                     (AGENT_ROOM - 1024) as u32,
+                    None,
                 )
                 .await;
                 let short = match &room {

@@ -338,6 +338,17 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   background service is still starting.
 
 ### Models
+- **Two models ready at once, when your computer has room.** When a
+  reply goes to a different model than the one loaded (a question about
+  your past, another AI set to its own model), Your Own AI used to unload
+  one model and load the other, and often swap back on the next turn. Now
+  it loads the second beside the first when both fit with memory to
+  spare, and neither has to load again. One reply is written at a time.
+  The second model is unloaded first whenever memory is short or another
+  program needs the graphics card, and on a computer with no room for two
+  nothing changes. The header's model chip names the model that is
+  answering. Settings, Engines has "A second model kept ready" for
+  turning it off.
 - **Recommendations follow one order everywhere.** The first model the
   welcome screen offers, the Best for you badge and the Best for this
   computer panel now agree: where the model runs on this computer, then
