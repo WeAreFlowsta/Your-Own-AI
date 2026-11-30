@@ -1,4 +1,5 @@
 import { component$, useSignal, useVisibleTask$, type Signal, type QRL, $, useTask$ } from '@builder.io/qwik';
+import ProjectControls, { type ProjectControlsProps } from "./ProjectControls";
 import { anchorTop, atRest, moveList, restingTop } from "../utils/viewFollow";
 import type { AgentPermissionMode } from '../utils/agentPermissions';
 import type { UserDefinedAI, AgentPermission } from '../types';
@@ -89,6 +90,8 @@ interface ChatContainerProps {
   continueNote?: { what: string; then: string; partial: boolean } | null;
   /** A long conversation opened on its newest messages, the rest still being read. */
   earlierBeingRead?: boolean;
+  /** A project is open: the controls shown under the composer. */
+  projectControls?: ProjectControlsProps;
   onOpenPartial$?: QRL<() => void>;
   onContinueLast$?: QRL<() => void>;
 }
@@ -374,6 +377,7 @@ export default component$<ChatContainerProps>((props) => {
           onOpenFolder$={props.onOpenFolder$}
           theme={props.theme}
         />
+        {props.projectControls && <ProjectControls {...props.projectControls} />}
       </div>
     </div>
   );

@@ -32,6 +32,7 @@ import {
 
 import { ThemeContext, type AppTheme } from "../routes/layout";
 import type { ThemeChoice } from "../utils/appearance";
+import { PERMISSION_HINTS } from "../utils/projectContext";
 import {
   fetchUsage,
   formatUsage,
@@ -124,11 +125,6 @@ function leafName(p: string): string {
 /** The agent rail's metal gradient - ties this menu to the same family. */
 const METAL_H = "linear-gradient(90deg, #cfd8dc 0%, #59c9ff 45%, #7e99a6 100%)";
 
-const PERMISSION_HINTS: Record<'ask' | 'auto' | 'all', string> = {
-  ask: 'Your AI asks before every command and file change.',
-  auto: 'Ordinary work in this folder runs without asking; risky, irreversible, or outside-the-folder actions ask.',
-  all: 'Nothing asks. Every action is still written to your records.',
-};
 
 export default component$<AppHeaderProps>(
   ({

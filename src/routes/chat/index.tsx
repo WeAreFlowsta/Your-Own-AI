@@ -47,6 +47,7 @@ import {
   withoutUnansweredPlaceholder,
 } from "../../utils/conversationResume";
 import { moveList } from "../../utils/viewFollow";
+import { COMPACT_COMMAND, autoCompactOn, setAutoCompact, type ProjectContext } from "../../utils/projectContext";
 import { emptyMayBeWarmup, noteRecordsSeen, WARMUP_POLL_MS } from "../../utils/recordsWarmup";
 import { fillConversationText, getConversationArrival, getConversationNewest, getConversations, getConversationText, getConversationTextPage, getHistoryArrival, waitForHolochainReady } from "../../utils/holochainTranscripts";
 
@@ -708,6 +709,45 @@ export default component$(() => {
 
   // A message sent while a reply was streaming (see handleSubmit).
   const queuedMessage = useSignal<string | null>(null);
+
+  // A project's context: how full the session's own count says it is (the
+  // ring under the composer), and whether the session compacts by itself.
+  const projectContext = useSignal<ProjectContext | null>(null);
+  const autoCompact = useSignal(true);
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(({ track, cleanup }) => {
+    const folder = track(() => agentState.folderPath);
+    const mode = track(() => agentState.mode);
+    // Read again when a turn starts and when it ends.
+    const status = track(() => agentState.status);
+    autoCompact.value = autoCompactOn();
+    if (!folder || mode !== "project") {
+      projectContext.value = null;
+      return;
+    }
+    let stopped = false;
+    const read = async () => {
+      const c = await invoke<ProjectContext | null>("agent_context_info").catch(() => null);
+      // An answer for a project that has since been closed is not shown.
+      if (!stopped && agentState.folderPath === folder) projectContext.value = c ?? projectContext.value;
+    };
+    void read();
+    // While it works the context grows with every step.
+    const again = status === "working" ? setInterval(read, 6000) : null;
+    cleanup(() => {
+      stopped = true;
+      if (again) clearInterval(again);
+    });
+  });
+  const setAutoCompact$ = $((on: boolean) => {
+    setAutoCompact(on);
+    autoCompact.value = on;
+  });
+  // Through the same path as anything typed: it waits for a reply that is
+  // still being written, then goes to the program as its own command.
+  const compactNow$ = $(() => {
+    queuedMessage.value = COMPACT_COMMAND;
+  });
   // The key ask was answered for the session message about to be sent
   // again: it is not asked a second time.
   const sessionKeyAnswered = useSignal(false);
@@ -2715,6 +2755,23 @@ export default component$(() => {
               }
               continueState={resumeState.value}
               continueNote={arrivalNote.value}
+              projectControls={
+                agentState.mode === "project" && agentState.folderPath
+                  ? {
+                      context: projectContext.value,
+                      compacting: !!chatState.messages[chatState.messages.length - 1]?.agentLog?.some(
+                        (i) => i.type === "action" && i.action.kind === "compact" && i.action.status === "in_progress",
+                      ),
+                      busy: chatState.isLoading,
+                      autoCompact: autoCompact.value,
+                      onAutoCompact$: setAutoCompact$,
+                      onCompactNow$: compactNow$,
+                      permissionMode: agentState.permissionMode,
+                      onSetPermissionMode$: setPermissionMode$,
+                      autoPermissionsSupported: agentState.autoPermissionsSupported,
+                    }
+                  : undefined
+              }
               earlierBeingRead={earlier.reading && earlier.hash === chatState.conversationHash}
               onOpenPartial$={$(() => {
                 openPartial.value = resumeGeneration.value;

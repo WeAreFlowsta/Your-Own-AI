@@ -145,6 +145,14 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **A conversation opens on its end**, with its last message just above
   the box you type in, and stays there while its project opens. One
   opened from a memory or search hit opens on the message that was found.
+- **A project's controls sit under the box you type in.** A ring shows
+  how full the AI's context is: it fills in your highlight color, turns
+  amber as it gets close and red when it is nearly full. Press it to see
+  the figures, to compact now, or to switch off compacting by itself (a
+  project's context is summed up at 85% full, with the earlier work kept
+  on file for the AI to read back). Beside it are the project's
+  permissions, the same ones as in the header's project menu, and the
+  Simple and Detailed switch, moved here from the working box.
 - **A conversation opens its project.** Opening a conversation that was
   held in a project folder opens that project, in place of the one that
   was open. It asks first only while the open project still has work
