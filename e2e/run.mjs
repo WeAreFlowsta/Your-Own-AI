@@ -6,9 +6,30 @@
 //   node e2e/run.mjs online       online models through the staging proxy (e2e/specs/online)
 // Anything after the mode goes to wdio (e.g. --spec e2e/specs/models/chat.e2e.ts).
 import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const [mode = "fresh", ...rest] = process.argv.slice(2);
 const env = { ...process.env };
+// The servers the test app talks to, when this machine names any: a file
+// beside this one, `test-urls.json` (kept out of the repository), with the
+// same keys a dev build's `dev-urls.json` takes. Handed to the app as the
+// environment it already reads, so the tests can be pointed at test servers
+// while a dev build on the same machine is pointed somewhere else. Anything
+// already set in the environment wins.
+const URL_KEYS = { proxy_url: "YOAI_PROXY_URL", account_url: "YOAI_ACCOUNT_URL", auth_api: "YOAI_AUTH_API", login_url: "YOAI_LOGIN_URL", share_url: "YOAI_SHARE_URL" };
+const urlsFile = fileURLToPath(new URL("./test-urls.json", import.meta.url));
+if (existsSync(urlsFile)) {
+  try {
+    const urls = JSON.parse(readFileSync(urlsFile, "utf8"));
+    for (const [key, name] of Object.entries(URL_KEYS)) {
+      if (typeof urls[key] === "string" && urls[key] && !env[name]) env[name] = urls[key];
+    }
+  } catch (e) {
+    console.error(`e2e: ${urlsFile} could not be read: ${e}`);
+    process.exit(1);
+  }
+}
 if (mode === "models" || mode === "capture" || mode === "online") env.YOAI_E2E_WITH_MODELS = "1";
 // Online: the staging proxy and the e2e test identity (e2e/launch-app.sh).
 if (mode === "online") {
