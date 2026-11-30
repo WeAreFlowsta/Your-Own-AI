@@ -110,7 +110,7 @@ pub fn pick(app: &tauri::AppHandle, task: &str) -> MemoryPick {
     let helper_grade = grades.get(helper).and_then(|g| if task == "memory-prose" { g.prose } else { g.precision }).unwrap_or(FLOOR);
     let loaded: Option<String> = app
         .try_state::<crate::llm::LLMState>()
-        .and_then(|st| st.current_model.try_lock().ok().and_then(|m| m.clone()));
+        .and_then(|st| st.first().current_model.try_lock().ok().and_then(|m| m.clone()));
     let loaded_grade = loaded.as_deref().map(|m| grade_for(&grades, m, task)).unwrap_or(0);
     let loaded_measured = loaded.as_deref().and_then(|m| grades.get(m)).map(|g| if task == "memory-prose" { g.prose.is_some() } else { g.precision.is_some() }).unwrap_or(false);
     let helper_installed = crate::llm::get_models_dir(app).map(|d| d.join(helper).exists()).unwrap_or(false);

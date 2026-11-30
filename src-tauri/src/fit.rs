@@ -565,13 +565,13 @@ pub async fn figures_slot_free(app: &AppHandle, dir: &std::path::Path) -> Machin
     // too-big memo still guard reality); erring yellow is this bug.
     let (incumbent, vision_paired, running_ctx) = {
         let st = tauri::Manager::state::<crate::llm::LLMState>(app);
-        let loading = st.loading_model.lock().await.clone();
-        let current = st.current_model.lock().await.clone();
-        let paired = st.current_mmproj.lock().await.is_some();
+        let loading = st.first().loading_model.lock().await.clone();
+        let current = st.first().current_model.lock().await.clone();
+        let paired = st.first().current_mmproj.lock().await.is_some();
         // Nothing to hand back when no server holds the card (the matrix
         // stops it before grading; a phantom reclaim of a 21 GB MoE's full
         // need graded an 18 GB model Green on a 7 GB card - Windows beta.18).
-        let running = *st.is_server_running.lock().await;
+        let running = *st.first().is_server_running.lock().await;
         // The context the running server actually holds. Re-sizing the
         // incumbent from the figure it has itself reduced gave it a smaller
         // context, no calibration match, and a credit of 2.9 GB for a model

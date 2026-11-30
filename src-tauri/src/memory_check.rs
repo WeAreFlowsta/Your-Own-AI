@@ -394,7 +394,7 @@ pub struct CheckStatus {
 #[tauri::command]
 pub async fn memory_check_status(app: tauri::AppHandle) -> Result<CheckStatus, String> {
     use tauri::Manager;
-    let model = app.state::<crate::llm::LLMState>().current_model.lock().await.clone();
+    let model = app.state::<crate::llm::LLMState>().first().current_model.lock().await.clone();
     let Some(m) = model.clone() else { return Ok(CheckStatus::default()) };
     let per_run = {
         let set = shipped_set();
@@ -485,7 +485,7 @@ async fn stretch(app: &tauri::AppHandle) -> std::time::Duration {
     use std::time::Duration;
     use tauri::Manager;
     let llm = app.state::<crate::llm::LLMState>();
-    let Some(model) = llm.current_model.lock().await.clone() else { return Duration::from_secs(300) };
+    let Some(model) = llm.first().current_model.lock().await.clone() else { return Duration::from_secs(300) };
     // Only a model that runs on this computer is checked, or ever judges.
     if !model.to_lowercase().ends_with(".gguf") || stored(app, &model).is_some() {
         return Duration::from_secs(600);
@@ -508,7 +508,7 @@ async fn stretch(app: &tauri::AppHandle) -> std::time::Duration {
     let mut order: Option<(usize, Vec<Asked>)> = None;
     while let Some((run, at)) = next_to_ask(&progress, per_run) {
         // The person is back, or another model was loaded: the rest waits.
-        if !crate::machine::would_run(crate::machine::Work::Heavy) || llm.current_model.lock().await.as_deref() != Some(model.as_str()) {
+        if !crate::machine::would_run(crate::machine::Work::Heavy) || llm.first().current_model.lock().await.as_deref() != Some(model.as_str()) {
             break;
         }
         if order.as_ref().is_none_or(|(r, _)| *r != run) {

@@ -74,8 +74,15 @@ pub struct SystemInfo {
     pub gpu_count: usize,
 }
 
-pub struct LLMState {
-    pub models_dir: Mutex<Option<PathBuf>>,
+/// The first seat: the chat engine the app has always had.
+pub(crate) const FIRST: usize = 0;
+/// The second seat: a second chat engine, for a model kept ready beside
+/// the first when the computer has room.
+pub(crate) const SECOND: usize = 1;
+
+/// One chat engine and the model it holds. The app has two seats; a model
+/// is loaded into one of them.
+pub struct Seat {
     pub current_model: Mutex<Option<String>>, // Currently loaded model filename
     /// Model a load is IN FLIGHT for. `current_model` is only written once a
     /// load completes, so for the whole load window (20s+ for big models) a
@@ -94,6 +101,93 @@ pub struct LLMState {
     /// ("cuda" | "bundled") - the Engines card reports the truth of what's
     /// serving right now, not just what's installed.
     pub spawned_backend: Mutex<Option<String>>,
+}
+
+impl Seat {
+    fn new() -> Self {
+        Self {
+            current_model: Mutex::new(None),
+            loading_model: Mutex::new(None),
+            current_mmproj: Mutex::new(None),
+            server_process: Mutex::new(None),
+            is_server_running: Mutex::new(false),
+            spawned_backend: Mutex::new(None),
+        }
+    }
+}
+
+/// What is known of a seat's engine without waiting for a lock: read from
+/// places that have no way to wait (an engine's output watcher, a sizing
+/// sum). One record for each seat.
+pub(crate) struct SeatFlags {
+    /// The context size the engine was last started with - the truth the
+    /// agent bridge must tell the agent (an inflated context_window in its
+    /// config stops its own compaction from ever firing).
+    pub ctx_size: std::sync::atomic::AtomicU32,
+    /// The process id of the engine this app started and has not seen end
+    /// (0: none). Text goes to the engine's port only while this is set:
+    /// with no engine of ours there, whatever listens on that port is
+    /// someone else's program (a developer's web server, a proxy), and it
+    /// is sent nothing.
+    pub pid: std::sync::atomic::AtomicU32,
+    /// Free graphics memory right after the model's load, in MiB (0 = not
+    /// measured): what the idle unload compares against to tell another
+    /// program's use of the card from our own model filling it.
+    pub free_after_load_mib: std::sync::atomic::AtomicU64,
+    /// Set when the engine exits during a load - it failed to fit (out of
+    /// GPU memory) or otherwise died. The start watches it to turn a dead
+    /// engine into a clear error instead of a silent hang.
+    pub load_failed: std::sync::atomic::AtomicBool,
+    /// Whether this spawn has produced ANY output line. An engine that
+    /// stays completely silent (antivirus holding the binary, GPU init
+    /// hanging in the driver) looks identical to a slow load - this lets
+    /// the wait loop say so in the log (GTX 960M field case: total silence).
+    pub any_output: std::sync::atomic::AtomicBool,
+    /// Whether the dying engine's output showed MEMORY exhaustion.
+    /// Distinguishes a genuine too-large model from an engine crash - a
+    /// crashing engine reported as "model too large" sent people hunting
+    /// for smaller models that would never help.
+    pub load_oom: std::sync::atomic::AtomicBool,
+    /// 0 = not seen; 1 = cuda-arch; 2 = vulkan-driver.
+    pub device_unsupported: std::sync::atomic::AtomicU8,
+    /// Whether the dying engine could not OPEN the model file at all: a
+    /// disk or path condition, never reported (or cached) as "too large".
+    pub open_failed: std::sync::atomic::AtomicBool,
+    /// Whether the engine REJECTED the model file itself (a conversion
+    /// newer than the engine, a bad conversion, a download that stitched
+    /// two revisions together). File-specific: it must never feed the GPU
+    /// crash ladder (field 08-24: two rejections of one bad file laddered
+    /// CUDA out on a healthy machine).
+    pub model_rejected: std::sync::atomic::AtomicBool,
+    /// Whether the operating system's program loader refused the engine
+    /// binary itself. No model can load until the OS or the app changes,
+    /// so it must never read as "too large", "crashed" or "too slow".
+    pub loader_refused: std::sync::atomic::AtomicBool,
+}
+
+impl SeatFlags {
+    const fn new() -> Self {
+        Self {
+            ctx_size: std::sync::atomic::AtomicU32::new(0),
+            pid: std::sync::atomic::AtomicU32::new(0),
+            free_after_load_mib: std::sync::atomic::AtomicU64::new(0),
+            load_failed: std::sync::atomic::AtomicBool::new(false),
+            any_output: std::sync::atomic::AtomicBool::new(false),
+            load_oom: std::sync::atomic::AtomicBool::new(false),
+            device_unsupported: std::sync::atomic::AtomicU8::new(0),
+            open_failed: std::sync::atomic::AtomicBool::new(false),
+            model_rejected: std::sync::atomic::AtomicBool::new(false),
+            loader_refused: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+}
+
+pub(crate) static SEAT_FLAGS: [SeatFlags; 2] = [SeatFlags::new(), SeatFlags::new()];
+
+pub struct LLMState {
+    pub models_dir: Mutex<Option<PathBuf>>,
+    /// The two chat engines' seats (`FIRST`, `SECOND`).
+    pub seats: [Seat; 2],
     /// Cancellation token for the active streaming request.
     /// Set to true to abort the current stream_chat_completion.
     /// Replies streaming right now, by request id. Stop is per reply: a new
@@ -126,15 +220,20 @@ pub struct LLMState {
 }
 
 impl LLMState {
+    /// A seat by its number.
+    pub fn seat(&self, which: usize) -> &Seat {
+        &self.seats[which]
+    }
+
+    /// The first seat.
+    pub fn first(&self) -> &Seat {
+        &self.seats[FIRST]
+    }
+
     pub fn new() -> Self {
         Self {
             models_dir: Mutex::new(None),
-            current_model: Mutex::new(None),
-            loading_model: Mutex::new(None),
-            current_mmproj: Mutex::new(None),
-            server_process: Mutex::new(None),
-            is_server_running: Mutex::new(false),
-            spawned_backend: Mutex::new(None),
+            seats: [Seat::new(), Seat::new()],
             live_streams: LiveStreams::default(),
             embed_process: Mutex::new(None),
             embed_running: Mutex::new(false),
@@ -399,11 +498,11 @@ pub async fn set_models_directory(
     }
     // A loaded model holds its file open - stop the server before moving.
     {
-        let mut server_process = state.server_process.lock().await;
+        let mut server_process = state.first().server_process.lock().await;
         if let Some(child) = server_process.take() {
             let _ = child.kill();
-            *state.is_server_running.lock().await = false;
-            *state.current_model.lock().await = None;
+            *state.first().is_server_running.lock().await = false;
+            *state.first().current_model.lock().await = None;
         }
     }
     let entries: Vec<PathBuf> = std::fs::read_dir(&old_dir)
@@ -1880,7 +1979,7 @@ pub(crate) async fn decide_helper_placement(app: &AppHandle) -> (HelperPlace, He
         log::info!("[helpers] kept on the processor - Settings › Engines");
         return (Cpu, Cpu);
     }
-    if !*st.is_server_running.lock().await {
+    if !*st.first().is_server_running.lock().await {
         set_helper_verdict((Cpu, Cpu));
         return (Cpu, Cpu);
     }
@@ -2229,7 +2328,7 @@ fn find_projector_for_scan(
 /// turn; if false, it reloads the model so the projector gets paired.
 #[tauri::command]
 pub async fn is_vision_ready(state: State<'_, LLMState>) -> Result<bool, String> {
-    Ok(state.current_mmproj.lock().await.is_some())
+    Ok(state.first().current_mmproj.lock().await.is_some())
 }
 
 /// Find a downloaded chat model that is vision-ready - i.e. it has its mmproj
@@ -2342,7 +2441,7 @@ pub async fn find_vision_model(
     // justify swapping between two equal vision models).
     let current = app_handle
         .state::<LLMState>()
-        .current_model
+        .first().current_model
         .lock()
         .await
         .clone();
@@ -2384,31 +2483,19 @@ pub struct VisionPick {
 /**
  * Start bundled llama-server
  */
-/// Set true when the chat server (`:8080`) exits during a load - i.e. it failed to
-/// fit (out of GPU memory) or otherwise died. `start_llama_server` watches it to
-/// turn a dead server into a clear "too large" error instead of a silent hang.
-/// The context size the chat server was last started with - the truth the
-/// agent bridge must tell the agent (an inflated context_window in its
-/// config stops its own compaction from ever firing).
-pub static CURRENT_CTX_SIZE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// The process id of the chat server this app started and has not seen end
-/// (0: none). Text goes to the chat port only while this is set: with no
-/// server of ours there, whatever listens on that port is someone else's
-/// program (a developer's web server, a proxy), and it is sent nothing.
-static OUR_CHAT_SERVER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 fn chat_server_started(pid: u32) {
-    OUR_CHAT_SERVER.store(pid, std::sync::atomic::Ordering::Relaxed);
+    SEAT_FLAGS[FIRST].pid.store(pid, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The chat server with this pid ended (a later one's record is left alone).
 fn chat_server_ended(pid: u32) {
-    let _ = OUR_CHAT_SERVER.compare_exchange(pid, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+    let _ = SEAT_FLAGS[FIRST].pid.compare_exchange(pid, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub(crate) fn our_chat_server_is_up() -> bool {
-    OUR_CHAT_SERVER.load(std::sync::atomic::Ordering::Relaxed) != 0
+    SEAT_FLAGS[FIRST].pid.load(std::sync::atomic::Ordering::Relaxed) != 0
 }
 
 /// The same record for the two helper servers (the memory model and the
@@ -2462,7 +2549,7 @@ pub async fn ensure_context(
         grew: false,
         model,
     };
-    let Some(filename) = state.current_model.lock().await.clone() else {
+    let Some(filename) = state.first().current_model.lock().await.clone() else {
         return Ok(unchanged(None));
     };
     if !filename.ends_with(".gguf") {
@@ -2487,7 +2574,7 @@ pub async fn ensure_context(
                 filename
             );
             MIN_CTX_NEXT_LOAD.store(target as u32, std::sync::atomic::Ordering::SeqCst);
-            let with_vision = state.current_mmproj.lock().await.is_some();
+            let with_vision = state.first().current_mmproj.lock().await.is_some();
             if let Err(e) = load_model(app_handle, state, filename.clone(), with_vision, "context-grow".into()).await {
                 MIN_CTX_NEXT_LOAD.store(0, std::sync::atomic::Ordering::SeqCst);
                 return Err(e);
@@ -2528,8 +2615,8 @@ pub async fn ensure_context(
 /// a session told 128K by the chat model; the agent pick loaded at 16K).
 pub(crate) async fn window_if_loaded(app: &AppHandle, filename: &str) -> Option<(u64, bool)> {
     let state = app.state::<LLMState>();
-    let loaded = state.current_model.lock().await.clone();
-    if loaded.as_deref() == Some(filename) && *state.is_server_running.lock().await {
+    let loaded = state.first().current_model.lock().await.clone();
+    if loaded.as_deref() == Some(filename) && *state.first().is_server_running.lock().await {
         return Some((current_ctx_size() as u64, true));
     }
     let dir = get_models_dir(app).ok()?;
@@ -2618,7 +2705,7 @@ pub async fn context_room(
     state: State<'_, LLMState>,
 ) -> Result<ContextRoom, String> {
     let current = current_ctx_size();
-    let Some(filename) = state.current_model.lock().await.clone() else {
+    let Some(filename) = state.first().current_model.lock().await.clone() else {
         return Ok(ContextRoom { current, ceiling: current as u64, model: None });
     };
     if !filename.ends_with(".gguf") {
@@ -2647,7 +2734,7 @@ pub async fn count_tokens_text(text: &str) -> u64 {
         return 0;
     }
     let fallback = (text.len() as f64 / 3.0).ceil() as u64;
-    if CURRENT_CTX_SIZE.load(std::sync::atomic::Ordering::Relaxed) == 0 || !our_chat_server_is_up() {
+    if SEAT_FLAGS[FIRST].ctx_size.load(std::sync::atomic::Ordering::Relaxed) == 0 || !our_chat_server_is_up() {
         return fallback;
     }
     let client = local_http();
@@ -2800,15 +2887,6 @@ fn dir_bytes(dir: &std::path::Path) -> u64 {
 /// implied now.
 pub static FORCE_RELOAD_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Reload the running model so an engine change applies now. `only_model`
-/// limits it to that GGUF (an artifact arrived/left for one model);
-/// `only_if_backend` limits it to a currently spawned backend ("mlx" when
-/// the MLX engine was removed). No model loaded: nothing to do - the next
-/// load picks the new engine anyway.
-/// Free graphics memory right after the chat model's load, in MiB (0 = not
-/// measured): what the idle unload compares against to tell another
-/// program's use of the card from our own model filling it.
-static FREE_AFTER_LOAD_MIB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Our app idle this long before the chat model may unload.
 const IDLE_UNLOAD_SECS: i64 = 15 * 60;
 /// Another program has taken at least this much of the card since our load.
@@ -2842,7 +2920,7 @@ pub fn start_idle_unload(app: &AppHandle) {
                 continue;
             }
             let st = app.state::<LLMState>();
-            if !*st.is_server_running.lock().await || st.loading_model.lock().await.is_some() {
+            if !*st.first().is_server_running.lock().await || st.first().loading_model.lock().await.is_some() {
                 continue;
             }
             if FOREGROUND_TURNS.load(std::sync::atomic::Ordering::SeqCst) > 0 || st.live_streams.count() > 0 {
@@ -2850,7 +2928,7 @@ pub fn start_idle_unload(app: &AppHandle) {
             }
             let short = crate::machine::reading().is_some_and(|r| r.memory_short);
             let card = {
-                let base = FREE_AFTER_LOAD_MIB.load(std::sync::atomic::Ordering::SeqCst);
+                let base = SEAT_FLAGS[FIRST].free_after_load_mib.load(std::sync::atomic::Ordering::SeqCst);
                 if base == 0 {
                     false
                 } else {
@@ -2877,13 +2955,13 @@ pub fn start_idle_unload(app: &AppHandle) {
             }
             let why = if short { "memory is short" } else { "another program is using the graphics card" };
             log::info!("[LLM] the chat model unloads after {} min with the app idle: {why}; the next reply loads it again", idle / 60);
-            let was = st.current_model.lock().await.clone();
+            let was = st.first().current_model.lock().await.clone();
             stop_chat_server_for_maintenance(&st).await;
             if let Some(model) = was {
                 use tauri::Emitter as _;
                 let _ = app.emit("model-load", serde_json::json!({ "state": "unloaded", "model": model, "reason": why }));
             }
-            FREE_AFTER_LOAD_MIB.store(0, std::sync::atomic::Ordering::SeqCst);
+            SEAT_FLAGS[FIRST].free_after_load_mib.store(0, std::sync::atomic::Ordering::SeqCst);
         }
     });
 }
@@ -2918,24 +2996,29 @@ mod idle_unload_tests {
 /// Returns whether a server was running (and so held the card until now).
 pub(crate) async fn stop_chat_server_for_maintenance(state: &LLMState) -> bool {
     helpers_off_card(state).await;
-    let mut server_process = state.server_process.lock().await;
+    let mut server_process = state.first().server_process.lock().await;
     let was_running = server_process.is_some();
     if let Some(child) = server_process.take() {
         let _ = child.kill();
     }
-    *state.is_server_running.lock().await = false;
-    *state.current_model.lock().await = None;
+    *state.first().is_server_running.lock().await = false;
+    *state.first().current_model.lock().await = None;
     invalidate_vram_cache().await;
     was_running
 }
 
+/// Reload the running model so an engine change applies now. `only_model`
+/// limits it to that GGUF (an artifact arrived/left for one model);
+/// `only_if_backend` limits it to a currently spawned backend ("mlx" when
+/// the MLX engine was removed). No model loaded: nothing to do - the next
+/// load picks the new engine anyway.
 pub async fn reload_for_engine_change(
     app: AppHandle,
     state: State<'_, LLMState>,
     only_model: Option<&str>,
     only_if_backend: Option<&str>,
 ) -> Result<(), String> {
-    let current = state.current_model.lock().await.clone();
+    let current = state.first().current_model.lock().await.clone();
     let Some(cur) = current else { return Ok(()) };
     if let Some(m) = only_model {
         if m != cur {
@@ -2943,11 +3026,11 @@ pub async fn reload_for_engine_change(
         }
     }
     if let Some(b) = only_if_backend {
-        if state.spawned_backend.lock().await.as_deref() != Some(b) {
+        if state.first().spawned_backend.lock().await.as_deref() != Some(b) {
             return Ok(());
         }
     }
-    let with_vision = state.current_mmproj.lock().await.is_some();
+    let with_vision = state.first().current_mmproj.lock().await.is_some();
     // A reply being written is on the engine about to be replaced: the
     // reload would restart the server under it and cut the reply off. A
     // load of another model waits for such a turn (load_model_inner); this
@@ -2974,48 +3057,13 @@ pub async fn reload_for_engine_change(
 }
 
 pub fn current_ctx_size() -> u32 {
-    let v = CURRENT_CTX_SIZE.load(std::sync::atomic::Ordering::Relaxed);
+    let v = SEAT_FLAGS[FIRST].ctx_size.load(std::sync::atomic::Ordering::Relaxed);
     if v == 0 { 8192 } else { v }
 }
 
-static CHAT_LOAD_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Whether the current chat-server spawn has produced ANY output line. A
-/// server that stays completely silent (antivirus holding the binary, GPU
-/// init hanging in the driver) looks identical to a slow load - this flag
-/// lets the wait loop say so in the log, so a diagnostic report carries
-/// evidence instead of a bare timeout (GTX 960M field case: total silence).
-static CHAT_ANY_OUTPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Whether the dying server's stderr showed MEMORY exhaustion. Distinguishes a
-/// genuine too-large model from an engine crash (e.g. an access violation) -
-/// beta 1 reported a crashing engine as "model too large", which sent the user
-/// hunting for smaller models that would never help.
-static CHAT_LOAD_OOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the dying server's stderr showed it could not OPEN the model
-/// file at all. That is a disk/path condition, not a memory one - it must
-/// never be reported (or cached) as "too large".
-/// 0 = not seen; 1 = cuda-arch; 2 = vulkan-driver. One atomic keeps the
-/// scanner lock-free like its siblings.
-static CHAT_LOAD_DEVICE_UNSUPPORTED: std::sync::atomic::AtomicU8 =
-    std::sync::atomic::AtomicU8::new(0);
-static CHAT_LOAD_OPEN_FAILED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the dying server's stderr showed the engine REJECTING the model
-/// file itself (layout mismatch: a conversion newer than the engine, a bad
-/// conversion, or a download that stitched two repo revisions together).
-/// Deterministic and file-specific - it must never feed the GPU crash
-/// ladder (field 08-24: two rejections of one bad Nemotron file laddered
-/// CUDA out on a healthy machine).
-static CHAT_LOAD_MODEL_REJECTED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the operating system's program loader refused the engine binary
-/// itself (built for a newer OS release than this machine runs, or a system
-/// library it needs is absent). No model can load until the OS or the app
-/// changes, so it must never read as "too large", "crashed" or "too slow".
-static CHAT_LOAD_LOADER_REFUSED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
 /// The program loader's own words when it will not run a binary on this OS:
 /// macOS dyld ("Symbol not found", "built for macOS 15.0 which is newer than
@@ -3352,7 +3400,7 @@ async fn start_mlx_server(
     // Conservative fixed context for the preview - the context-fit gate
     // stays honest without trusting an unprobed server default. Reading
     // the real window from the serving model is a spike follow-up.
-    CURRENT_CTX_SIZE.store(8192, std::sync::atomic::Ordering::Relaxed);
+    SEAT_FLAGS[FIRST].ctx_size.store(8192, std::sync::atomic::Ordering::Relaxed);
     log::info!(
         "[LLM] spawning chat server (MLX engine) for {} from {}",
         model_name,
@@ -3371,9 +3419,9 @@ async fn start_mlx_server(
         .map_err(|e| format!("Failed to start the MLX engine: {e}"))?;
     let mlx_pid = child.pid();
     chat_server_started(mlx_pid);
-    *state.server_process.lock().await = Some(child);
+    *state.first().server_process.lock().await = Some(child);
     **is_running = true;
-    *state.spawned_backend.lock().await = Some("mlx".to_string());
+    *state.first().spawned_backend.lock().await = Some("mlx".to_string());
     crate::gpu_safety::note_gpu_started(app_handle);
     let name_for_log = model_name.to_string();
     tauri::async_runtime::spawn(async move {
@@ -3411,11 +3459,11 @@ async fn start_mlx_server(
     // Failed to serve: remember, tear down, and tell the caller to retry -
     // the retry lands on llama.cpp (the memo makes serving_dir_for say no).
     crate::mlx_artifacts::note_mlx_serving_failed(&name_for_log);
-    if let Some(child) = state.server_process.lock().await.take() {
+    if let Some(child) = state.first().server_process.lock().await.take() {
         let _ = child.kill();
     }
     **is_running = false;
-    *state.spawned_backend.lock().await = None;
+    *state.first().spawned_backend.lock().await = None;
     Err(format!(
         "The MLX engine couldn't serve {} - it will use the standard engine instead. Try the request again.",
         name_for_log
@@ -3429,7 +3477,7 @@ pub async fn start_llama_server(
     model_filename: Option<String>,
     with_vision: bool,
 ) -> Result<(), String> {
-    let mut is_running = state.is_server_running.lock().await;
+    let mut is_running = state.first().is_server_running.lock().await;
     
     if *is_running {
         println!("[LLM] Server already running");
@@ -3535,7 +3583,7 @@ pub async fn start_llama_server(
     } else {
         ctx_size
     };
-    CURRENT_CTX_SIZE.store(ctx_size as u32, std::sync::atomic::Ordering::Relaxed);
+    SEAT_FLAGS[FIRST].ctx_size.store(ctx_size as u32, std::sync::atomic::Ordering::Relaxed);
     println!(
         "[LLM] System RAM: {:.1}GB, model size: {}, using context size: {}",
         total_ram_gb,
@@ -3586,7 +3634,7 @@ pub async fn start_llama_server(
     }
     
     // If a model is specified, load it on startup
-    *state.current_mmproj.lock().await = None;
+    *state.first().current_mmproj.lock().await = None;
     let model_specified = model_filename.is_some();
     let loading_name = model_filename.clone(); // remembered for the too-large cache
     if let Some(filename) = model_filename {
@@ -3640,7 +3688,7 @@ pub async fn start_llama_server(
                 args.push(pname.clone());
                 args.push("--no-mmproj-offload".to_string()); // vision tower on CPU
                 log::info!("[LLM] Vision: paired projector {} for {}", pname, filename);
-                *state.current_mmproj.lock().await = Some(pname);
+                *state.first().current_mmproj.lock().await = Some(pname);
             }
         } else {
             // A model was explicitly requested but its file is missing (failed
@@ -3834,13 +3882,13 @@ pub async fn start_llama_server(
     // Open until this function returns, however the load ends: only an
     // exit of the app inside it counts toward the ladder.
     let _gpu_load = crate::gpu_safety::LoadWindow::open(&app_handle);
-    CHAT_LOAD_FAILED.store(false, std::sync::atomic::Ordering::SeqCst);
-    CHAT_LOAD_OOM.store(false, std::sync::atomic::Ordering::SeqCst);
-    CHAT_LOAD_OPEN_FAILED.store(false, std::sync::atomic::Ordering::SeqCst);
-    CHAT_LOAD_DEVICE_UNSUPPORTED.store(0, std::sync::atomic::Ordering::SeqCst);
-    CHAT_LOAD_MODEL_REJECTED.store(false, std::sync::atomic::Ordering::SeqCst);
-    CHAT_LOAD_LOADER_REFUSED.store(false, std::sync::atomic::Ordering::SeqCst);
-    CHAT_ANY_OUTPUT.store(false, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[FIRST].load_failed.store(false, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[FIRST].load_oom.store(false, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[FIRST].open_failed.store(false, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[FIRST].device_unsupported.store(0, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[FIRST].model_rejected.store(false, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[FIRST].loader_refused.store(false, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[FIRST].any_output.store(false, std::sync::atomic::Ordering::SeqCst);
     // Resolve-and-spawn failures MUST be logged app-side: they return an
     // error to the frontend and otherwise leave no trace in the app log -
     // which read as a "silent stall" in field diagnostics for days.
@@ -3882,9 +3930,9 @@ pub async fn start_llama_server(
     let chat_pid = child.pid();
     chat_server_started(chat_pid);
 
-    *state.server_process.lock().await = Some(child);
+    *state.first().server_process.lock().await = Some(child);
     *is_running = true;
-    *state.spawned_backend.lock().await = Some(
+    *state.first().spawned_backend.lock().await = Some(
         match backend {
             crate::engine::Backend::Cuda => "cuda",
             crate::engine::Backend::Bundled => "bundled",
@@ -3900,7 +3948,7 @@ pub async fn start_llama_server(
         while let Some(event) = rx.recv().await {
             match event {
                 tauri_plugin_shell::process::CommandEvent::Stdout(line) => {
-                    CHAT_ANY_OUTPUT.store(true, std::sync::atomic::Ordering::SeqCst);
+                    SEAT_FLAGS[FIRST].any_output.store(true, std::sync::atomic::Ordering::SeqCst);
                     let text = String::from_utf8_lossy(&line);
                     log::info!("[llama-server] {}", text.trim_end());
                     // ggml's raw prints (e.g. the Vulkan "does not support
@@ -3908,12 +3956,12 @@ pub async fn start_llama_server(
                     // both streams so the verdict is never missed.
                     if let Some(reason) = looks_like_device_unsupported(&text) {
                         let code = if reason == "cuda-arch" { 1 } else { 2 };
-                        CHAT_LOAD_DEVICE_UNSUPPORTED
+                        SEAT_FLAGS[FIRST].device_unsupported
                             .store(code, std::sync::atomic::Ordering::SeqCst);
                     }
                 }
                 tauri_plugin_shell::process::CommandEvent::Stderr(line) => {
-                    CHAT_ANY_OUTPUT.store(true, std::sync::atomic::Ordering::SeqCst);
+                    SEAT_FLAGS[FIRST].any_output.store(true, std::sync::atomic::Ordering::SeqCst);
                     // llama.cpp logs most of its useful startup output (incl. the
                     // ggml_vulkan device lines + model load) to stderr.
                     let text = String::from_utf8_lossy(&line);
@@ -3926,20 +3974,20 @@ pub async fn start_llama_server(
                         let _ = progress_app.emit("llm-prompt-progress", serde_json::json!({ "tokens": tokens, "progress": progress }));
                     }
                     if looks_like_oom(&text) {
-                        CHAT_LOAD_OOM.store(true, std::sync::atomic::Ordering::SeqCst);
+                        SEAT_FLAGS[FIRST].load_oom.store(true, std::sync::atomic::Ordering::SeqCst);
                     }
                     if looks_like_model_rejected(&text) {
-                        CHAT_LOAD_MODEL_REJECTED.store(true, std::sync::atomic::Ordering::SeqCst);
+                        SEAT_FLAGS[FIRST].model_rejected.store(true, std::sync::atomic::Ordering::SeqCst);
                     }
                     if looks_like_open_failure(&text) {
-                        CHAT_LOAD_OPEN_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
+                        SEAT_FLAGS[FIRST].open_failed.store(true, std::sync::atomic::Ordering::SeqCst);
                     }
                     if looks_like_loader_refusal(&text) {
-                        CHAT_LOAD_LOADER_REFUSED.store(true, std::sync::atomic::Ordering::SeqCst);
+                        SEAT_FLAGS[FIRST].loader_refused.store(true, std::sync::atomic::Ordering::SeqCst);
                     }
                     if let Some(reason) = looks_like_device_unsupported(&text) {
                         let code = if reason == "cuda-arch" { 1 } else { 2 };
-                        CHAT_LOAD_DEVICE_UNSUPPORTED
+                        SEAT_FLAGS[FIRST].device_unsupported
                             .store(code, std::sync::atomic::Ordering::SeqCst);
                     }
                 }
@@ -3960,18 +4008,18 @@ pub async fn start_llama_server(
                     let own_death = matches!(payload.code, Some(code) if code != 0)
                         || matches!(payload.signal, Some(sig) if sig != 9 && sig != 15);
                     if own_death {
-                        CHAT_LOAD_FAILED.store(true, std::sync::atomic::Ordering::SeqCst);
+                        SEAT_FLAGS[FIRST].load_failed.store(true, std::sync::atomic::Ordering::SeqCst);
                         // It is gone: while it is still the engine on
                         // record, the record says so. (A load that has
                         // already put its own engine there is left alone.)
                         use tauri::Manager as _;
                         let st = progress_app.state::<LLMState>();
-                        let mut process = st.server_process.lock().await;
+                        let mut process = st.first().server_process.lock().await;
                         if process.as_ref().is_some_and(|c| c.pid() == chat_pid) {
                             process.take();
-                            *st.is_server_running.lock().await = false;
-                            let was = st.current_model.lock().await.take();
-                            *st.current_mmproj.lock().await = None;
+                            *st.first().is_server_running.lock().await = false;
+                            let was = st.first().current_model.lock().await.take();
+                            *st.first().current_mmproj.lock().await = None;
                             if let Some(model) = was {
                                 log::warn!("[LLM] the chat engine ended by itself: '{model}' is no longer loaded; the next reply loads it again");
                                 use tauri::Emitter as _;
@@ -4012,7 +4060,7 @@ pub async fn start_llama_server(
             // blocked before its first print (antivirus hold, GPU init hung
             // in the driver). Say so once, so the diagnostic report carries
             // evidence instead of a bare timeout.
-            if i == 30 && !CHAT_ANY_OUTPUT.load(Ordering::SeqCst) {
+            if i == 30 && !SEAT_FLAGS[FIRST].any_output.load(Ordering::SeqCst) {
                 log::warn!(
                     "[LLM] llama-server has produced NO output 15s after \
                      spawn - the binary may be blocked by antivirus or hung \
@@ -4049,7 +4097,7 @@ pub async fn start_llama_server(
                         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                         invalidate_vram_cache().await;
                         if let Some(after_mib) = available_vram_mib(&app).await {
-                            FREE_AFTER_LOAD_MIB.store(after_mib as u64, std::sync::atomic::Ordering::SeqCst);
+                            SEAT_FLAGS[FIRST].free_after_load_mib.store(after_mib as u64, std::sync::atomic::Ordering::SeqCst);
                             let after = after_mib as f64 / 1024.0;
                             let actual = (free_before - after).max(0.0);
                             log::info!(
@@ -4114,16 +4162,16 @@ pub async fn start_llama_server(
                 }
                 return Ok(());
             }
-            if CHAT_LOAD_LOADER_REFUSED.load(Ordering::SeqCst) {
+            if SEAT_FLAGS[FIRST].loader_refused.load(Ordering::SeqCst) {
                 log::error!("[LLM] the operating system refused the engine binary - not a model or memory problem");
                 return Err("MODEL_ENGINE_CANNOT_START".to_string());
             }
-            if CHAT_LOAD_FAILED.load(Ordering::SeqCst) {
+            if SEAT_FLAGS[FIRST].load_failed.load(Ordering::SeqCst) {
                 // Device verdict FIRST - a rejected device can also print
                 // alloc-ish lines on its way down, and "too large" would
                 // both mislead the user and wrongly poison the session
                 // cache for a model that runs fine on CPU.
-                let device_code = CHAT_LOAD_DEVICE_UNSUPPORTED.load(Ordering::SeqCst);
+                let device_code = SEAT_FLAGS[FIRST].device_unsupported.load(Ordering::SeqCst);
                 if device_code != 0 {
                     let reason = if device_code == 1 { "cuda-arch" } else { "vulkan-driver" };
                     crate::gpu_safety::note_device_unsupported(&app_handle, reason);
@@ -4134,7 +4182,7 @@ pub async fn start_llama_server(
                 // file-open failure is a disk/path condition and a silent
                 // death is a crash; caching either as "too big" made every
                 // retry refuse instantly for the wrong reason.
-                if CHAT_LOAD_OOM.load(Ordering::SeqCst) {
+                if SEAT_FLAGS[FIRST].load_oom.load(Ordering::SeqCst) {
                     // A split that still ran out of graphics memory is not a
                     // too-large model: pin every expert layer to the CPU for
                     // the rest of the session and let the loader try that
@@ -4158,10 +4206,10 @@ pub async fn start_llama_server(
                     }
                     return Err("MODEL_TOO_LARGE".to_string());
                 }
-                if CHAT_LOAD_OPEN_FAILED.load(Ordering::SeqCst) {
+                if SEAT_FLAGS[FIRST].open_failed.load(Ordering::SeqCst) {
                     return Err("MODEL_FILE_UNREADABLE".to_string());
                 }
-                if CHAT_LOAD_MODEL_REJECTED.load(Ordering::SeqCst) {
+                if SEAT_FLAGS[FIRST].model_rejected.load(Ordering::SeqCst) {
                     // The engine rejected the FILE, with its own words -
                     // deterministic and file-specific, so the GPU ladder
                     // must not count it, and the model sits out the rest
@@ -4207,7 +4255,7 @@ pub async fn start_llama_server(
 /// (its working set: weights paged in, expert layers held in RAM, KV
 /// cache), or 0 when no server runs. Read from the OS by pid.
 pub(crate) async fn outgoing_server_resident_bytes(state: &LLMState) -> u64 {
-    let pid = match state.server_process.lock().await.as_ref() {
+    let pid = match state.first().server_process.lock().await.as_ref() {
         Some(child) => child.pid(),
         None => return 0,
     };
@@ -4225,8 +4273,8 @@ pub(crate) async fn outgoing_server_resident_bytes(state: &LLMState) -> u64 {
 pub async fn stop_llama_server(
     state: State<'_, LLMState>,
 ) -> Result<(), String> {
-    let mut server_process = state.server_process.lock().await;
-    let mut is_running = state.is_server_running.lock().await;
+    let mut server_process = state.first().server_process.lock().await;
+    let mut is_running = state.first().is_server_running.lock().await;
     
     if let Some(child) = server_process.take() {
         log::info!("[LLM] stopping the chat engine");
@@ -4234,8 +4282,8 @@ pub async fn stop_llama_server(
         *is_running = false;
         // No engine, no loaded model: a load that follows names its own
         // when it is up, and one that fails leaves none named.
-        *state.current_model.lock().await = None;
-        *state.current_mmproj.lock().await = None;
+        *state.first().current_model.lock().await = None;
+        *state.first().current_mmproj.lock().await = None;
         log::info!("[LLM] the chat engine is stopped");
         // The card is being given back (sub-second by the driver's count,
         // audit 09-13): let it settle, then forget the figure read while
@@ -4964,7 +5012,7 @@ async fn load_takes_its_turn(filename: &str) -> Option<tokio::sync::SemaphorePer
 
 /// Is `model` the chat model loaded right now?
 pub(crate) async fn loaded_is(state: &LLMState, model: &str) -> bool {
-    state.current_model.lock().await.as_deref() == Some(model)
+    state.first().current_model.lock().await.as_deref() == Some(model)
 }
 
 /// What a background request does when its model is not the loaded one.
@@ -5006,10 +5054,10 @@ impl Drop for ForegroundTurn {
 /// Silent no-op when nothing is serving.
 #[tauri::command]
 pub async fn warm_chat_prompt(app: AppHandle, state: State<'_, LLMState>, system: String) -> Result<u64, String> {
-    if !*state.is_server_running.lock().await || system.trim().is_empty() {
+    if !*state.first().is_server_running.lock().await || system.trim().is_empty() {
         return Ok(0);
     }
-    if state.spawned_backend.lock().await.as_deref() == Some("mlx") {
+    if state.first().spawned_backend.lock().await.as_deref() == Some("mlx") {
         return Ok(0); // the MLX preview keeps its own cache rules
     }
     let body = serde_json::json!({
@@ -5049,7 +5097,7 @@ pub async fn warm_chat_prompt(app: AppHandle, state: State<'_, LLMState>, system
     let tokens = parsed["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
     // How fast this model reads here, known before the first question:
     // what memory gives that question is sized by it.
-    if let Some(model) = state.current_model.lock().await.clone() {
+    if let Some(model) = state.first().current_model.lock().await.clone() {
         crate::read_speed::note(&app, &model, parsed["timings"]["prompt_per_second"].as_f64(), parsed["timings"]["prompt_n"].as_u64());
     }
     log::info!(
@@ -6255,9 +6303,9 @@ async fn load_model_inner(
     static LOAD_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _load_gate = LOAD_GATE.lock().await;
     {
-        let current = state.current_model.lock().await.clone();
+        let current = state.first().current_model.lock().await.clone();
         if current.as_deref() == Some(filename.as_str())
-            && (!with_vision || state.current_mmproj.lock().await.is_some())
+            && (!with_vision || state.first().current_mmproj.lock().await.is_some())
             // A pending reading-room request means "reload with more" - not a
             // duplicate; one the running window already gives is satisfied
             // (10-15: two agent calls arriving under a session's pre-load
@@ -6399,11 +6447,11 @@ async fn load_model_inner(
 
     // Mark the load in flight so routing sees an incumbent for the whole
     // load window (cleared at the single exit below).
-    *state.loading_model.lock().await = Some(filename.clone());
+    *state.first().loading_model.lock().await = Some(filename.clone());
     // The figure kept from the last load says nothing about this one: until
     // this load is measured, its own fill of the card must not read as
     // another program's.
-    FREE_AFTER_LOAD_MIB.store(0, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[FIRST].free_after_load_mib.store(0, std::sync::atomic::Ordering::SeqCst);
 
     // Stop existing server if running - and the helpers leave the card
     // first: the incoming model gets all of it.
@@ -6432,7 +6480,7 @@ async fn load_model_inner(
     }
 
     // Reset running flag so start_llama_server doesn't skip
-    *state.is_server_running.lock().await = false;
+    *state.first().is_server_running.lock().await = false;
 
     // Start server with the model - the sentinel is armed only around the
     // load itself, and cleared on every outcome the process survives.
@@ -6455,7 +6503,7 @@ async fn load_model_inner(
                 filename
             );
             let reason = reason.to_string();
-            *state.is_server_running.lock().await = false;
+            *state.first().is_server_running.lock().await = false;
             started = start_llama_server(
                 app_handle.clone(),
                 state.clone(),
@@ -6478,7 +6526,7 @@ async fn load_model_inner(
     // layer to the CPU for this model - try that once before giving up.
     if matches!(&started, Err(e) if e == "MODEL_OOM_SPLIT") {
         log::warn!("[LLM] retrying '{}' with all expert layers on the CPU", filename);
-        *state.is_server_running.lock().await = false;
+        *state.first().is_server_running.lock().await = false;
         started = start_llama_server(
             app_handle.clone(),
             state.clone(),
@@ -6491,7 +6539,7 @@ async fn load_model_inner(
     if let Some(p) = &sentinel {
         let _ = std::fs::remove_file(p);
     }
-    *state.loading_model.lock().await = None;
+    *state.first().loading_model.lock().await = None;
     // Every load failure gets an app-side log line - errors that only
     // travel to the frontend are invisible in diagnostic reports.
     if let Err(ref e) = started {
@@ -6500,7 +6548,7 @@ async fn load_model_inner(
     started?;
 
     // Store the current model filename
-    *state.current_model.lock().await = Some(filename.clone());
+    *state.first().current_model.lock().await = Some(filename.clone());
     
     println!("[LLM] Model loaded and server restarted: {}", filename);
     Ok(())
@@ -6516,9 +6564,9 @@ pub async fn ensure_vision(
     state: State<'_, LLMState>,
     want_vision: bool,
 ) -> Result<(), String> {
-    let current = state.current_model.lock().await.clone();
+    let current = state.first().current_model.lock().await.clone();
     let Some(model) = current else { return Ok(()); };
-    let vision_loaded = state.current_mmproj.lock().await.is_some();
+    let vision_loaded = state.first().current_mmproj.lock().await.is_some();
     // Reload only when an image turn needs the projector and it isn't loaded yet.
     // (No CPU fallback now: a model either fits the GPU or is reported too-large, so
     // there's no "reclaim the GPU for text" case to handle.)
@@ -6536,7 +6584,7 @@ pub async fn ensure_vision(
 pub async fn get_current_model(
     state: State<'_, LLMState>,
 ) -> Result<Option<String>, String> {
-    let current = state.current_model.lock().await;
+    let current = state.first().current_model.lock().await;
     Ok(current.clone())
 }
 
@@ -6680,7 +6728,7 @@ pub(crate) fn last_agent_request() -> Option<serde_json::Value> {
 /// stops). Answers with the request as sent and the model's message. For
 /// measuring only: nothing is recorded and the page hears nothing.
 pub(crate) async fn chat_turn_once(state: &LLMState, messages: Vec<serde_json::Value>) -> Result<(serde_json::Value, serde_json::Value), String> {
-    let model = state.current_model.lock().await.clone().ok_or("no model is loaded")?;
+    let model = state.first().current_model.lock().await.clone().ok_or("no model is loaded")?;
     if !our_chat_server_is_up() {
         return Err("the local engine is not running".into());
     }
@@ -6714,7 +6762,7 @@ pub(crate) async fn chat_turn_once(state: &LLMState, messages: Vec<serde_json::V
 /// content, or what the engine filed as reasoning when a template that
 /// always thinks left the content empty). For memory's own judging.
 pub(crate) async fn fixed_form_once(state: &LLMState, system: &str, user: &str, schema: serde_json::Value, temperature: f64, max_tokens: u32, seed: Option<u64>) -> Result<String, String> {
-    let model = state.current_model.lock().await.clone().ok_or("no model is loaded")?;
+    let model = state.first().current_model.lock().await.clone().ok_or("no model is loaded")?;
     if !our_chat_server_is_up() {
         return Err("the local engine is not running".into());
     }
@@ -6820,7 +6868,7 @@ pub async fn stream_chat_completion(
         if !is_remote {
             if let Some(wanted) = model.clone().filter(|m| m.ends_with(".gguf")) {
                 let healthy = chat_server_health_ok().await;
-                let cur = state.current_model.lock().await.clone();
+                let cur = state.first().current_model.lock().await.clone();
                 if !healthy || cur.as_deref() != Some(wanted.as_str()) {
                     if background.unwrap_or(false) {
                         // Work nobody is waiting on never moves the engine: the
@@ -6933,7 +6981,7 @@ pub async fn stream_chat_completion(
     let model_name = if online_model.is_some() || external_model.is_some() {
         String::from("remote")
     } else {
-        let cached = state.current_model.lock().await.clone();
+        let cached = state.first().current_model.lock().await.clone();
         if let Some(name) = cached {
             name
         } else {
@@ -7093,7 +7141,7 @@ pub async fn stream_chat_completion(
     log::info!(
         "[LLM] request → model={:?} vision_ready={:?} messages=[{}]",
         model,
-        *state.current_mmproj.lock().await,
+        *state.first().current_mmproj.lock().await,
         summary.join(" ")
     );
 
@@ -7218,7 +7266,7 @@ pub async fn stream_chat_completion(
         // template on an illegal turn shape, field 08-26) can leave its one
         // slot wedged - the next request is accepted and never answered.
         // Stop it so the next turn spawns a fresh server (seconds).
-        let mlx = state.spawned_backend.lock().await.as_deref() == Some("mlx");
+        let mlx = state.first().spawned_backend.lock().await.as_deref() == Some("mlx");
         if mlx {
             log::warn!("[LLM] MLX server rejected a request ({}) - stopping it so the next turn starts clean", status);
             let _ = stop_llama_server(state.clone()).await;
@@ -7257,7 +7305,7 @@ pub async fn stream_chat_completion(
     // llama-server's `predicted_per_second` is that same span; SwiftLM's is
     // completion over prefill + generation (field 08-26: three numbers for
     // one reply), so the MLX path uses the app's own span instead.
-    let mlx_serving = state.spawned_backend.lock().await.as_deref() == Some("mlx");
+    let mlx_serving = state.first().spawned_backend.lock().await.as_deref() == Some("mlx");
     let mut first_bytes_at: Option<std::time::Instant> = None;
     let mut last_bytes_at: Option<std::time::Instant> = None;
     let finish_usage = |usage: &mut StreamUsageData, server_tps: Option<f64>, prompt_tps: Option<f64>, first: Option<std::time::Instant>, last: Option<std::time::Instant>| {
@@ -7584,7 +7632,7 @@ pub async fn stream_chat_completion(
                 // The engine dying mid-answer used to reach the person as
                 // "Stream error: error decoding response body". Say what
                 // happened, and that it is ours to fix.
-                let engine_died = CHAT_LOAD_FAILED.load(std::sync::atomic::Ordering::SeqCst)
+                let engine_died = SEAT_FLAGS[FIRST].load_failed.load(std::sync::atomic::Ordering::SeqCst)
                     || !chat_server_health_ok().await;
                 let error_msg = if engine_died {
                     log::error!("[LLM] the engine stopped while answering: {e}");

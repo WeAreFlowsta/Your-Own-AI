@@ -1082,7 +1082,7 @@ async fn memory_ask_dev(State(app): State<AppHandle>, Json(body): Json<Value>) -
     // an automatic AI is resolved to a model before memory is assembled,
     // the block is sized for that model's window.
     let mut ai = ai;
-    if let Some(loaded) = state.current_model.lock().await.clone() {
+    if let Some(loaded) = state.first().current_model.lock().await.clone() {
         ai.model = loaded;
     }
     let messages = fold_same_roles(coalesce_system(persona_messages(&app, &ai, &incoming, &question, with_memory).await));
@@ -1135,7 +1135,7 @@ async fn memory_check_dev(
         None => (1..=runs).collect(),
     };
     let state = app.state::<crate::llm::LLMState>();
-    let model = state.current_model.lock().await.clone();
+    let model = state.first().current_model.lock().await.clone();
     let mut verdicts = Vec::new();
     let mut detail = Vec::new();
     let started = std::time::Instant::now();
@@ -1670,7 +1670,7 @@ async fn chat_completions(
         let mut device_worker_model: Option<String> = None;
         let mut device_worker_where = "";
         if device_only {
-            let loaded = app.state::<crate::llm::LLMState>().current_model.lock().await.clone();
+            let loaded = app.state::<crate::llm::LLMState>().first().current_model.lock().await.clone();
             let in_flight = DEVICE_WORKERS_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst);
             let cap = device_worker_cap(crate::llm::get_system_info().ok().and_then(|i| i.total_vram_gb));
             let short = crate::llm::machine_short_now();
@@ -1866,12 +1866,12 @@ async fn chat_completions(
     // Offline: ensure the AI's model is the one loaded. Online: nothing local.
     if online_id.is_none() && external_id.is_none() {
         let state = app.state::<crate::llm::LLMState>();
-        let current = state.current_model.lock().await.clone();
+        let current = state.first().current_model.lock().await.clone();
         // v1 MLX rule: agent/project turns are served by llama.cpp even
         // when the model has an MLX artifact (the KV-rewind scar). A same-
         // model agent turn arriving while SwiftLM serves must flip engines.
         let mlx_serving = state
-            .spawned_backend
+            .first().spawned_backend
             .try_lock()
             .map(|b| b.as_deref() == Some("mlx"))
             .unwrap_or(false);
@@ -1900,11 +1900,11 @@ async fn chat_completions(
             if engine_flip && current.as_deref() == Some(ai.model.as_str()) {
                 // Same model, wrong engine: stop the MLX server so the
                 // load below actually restarts instead of "already loaded".
-                if let Some(child) = state.server_process.lock().await.take() {
+                if let Some(child) = state.first().server_process.lock().await.take() {
                     let _ = child.kill();
                 }
-                *state.is_server_running.lock().await = false;
-                *state.current_model.lock().await = None;
+                *state.first().is_server_running.lock().await = false;
+                *state.first().current_model.lock().await = None;
             }
             log::info!(
                 "[inference] switching model for AI '{}': {:?} -> {} (engine_flip: {engine_flip})",
@@ -2032,7 +2032,7 @@ async fn chat_completions(
     // act on (a PDF can be re-read as text) and tell the rail why.
     if online_id.is_none() {
         let state = app.state::<crate::llm::LLMState>();
-        let has_eyes = state.current_mmproj.lock().await.is_some();
+        let has_eyes = state.first().current_mmproj.lock().await.is_some();
         // The document reader first, when it is installed: a picture that
         // is mostly text is given as its text (in the picture's place for
         // a model that cannot see it), so only ordinary pictures are left

@@ -3424,7 +3424,7 @@ pub async fn matrix_run(
 
     // The model in use before the matrix takes the card: the memory leg
     // grades it first (it is the one the slot would hand memory work to).
-    let loaded_before: Option<String> = state.current_model.lock().await.clone();
+    let loaded_before: Option<String> = state.first().current_model.lock().await.clone();
     // The whole card belongs to the matrix: unload the chat model the safe
     // way (the same stop the engine switch uses - never mid-request).
     crate::llm::stop_chat_server_for_maintenance(&state).await;
