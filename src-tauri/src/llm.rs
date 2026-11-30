@@ -1927,6 +1927,31 @@ pub(crate) fn start_memory_pressure_watch(app: &AppHandle) {
             let short;
             (short, low_readings) = machine_is_short(free_gb, pressure, low_readings);
             MACHINE_SHORT.store(short, std::sync::atomic::Ordering::Relaxed);
+            // A model kept ready in the second seat gives way before
+            // anything else: when memory is short, and when another program
+            // has taken the graphics card since our latest load.
+            if our_engine_is_up(SECOND) && !crate::matrix::matrix_running() {
+                let st = app.state::<LLMState>();
+                let card = {
+                    let base = SEAT_FLAGS[FIRST].free_after_load_mib.load(SeqCst);
+                    if base == 0 {
+                        false
+                    } else {
+                        invalidate_vram_cache().await;
+                        match available_vram_mib(&app).await {
+                            Some(free_now) => others_took_card(base, (helpers_on_card_gb(&app, &st).await * 1024.0) as u64, free_now as u64),
+                            None => false,
+                        }
+                    }
+                };
+                if short || card {
+                    let why = if short { "memory is short" } else { "another program is using the graphics card" };
+                    if second_seat_gives_way(&app, why).await {
+                        low_readings = 0;
+                        continue;
+                    }
+                }
+            }
             if !short {
                 continue;
             }
@@ -2964,6 +2989,20 @@ fn others_took_card(free_after_load: u64, helpers_mib: u64, free_now: u64) -> bo
     free_after_load > 0 && free_after_load.saturating_sub(helpers_mib).saturating_sub(free_now) >= OTHERS_TOOK_CARD_MIB
 }
 
+/// What our own helpers hold on the card right now, in GB.
+async fn helpers_on_card_gb(app: &AppHandle, st: &LLMState) -> f64 {
+    let mut helpers = 0f64;
+    if *st.embed_place.lock().await == HelperPlace::Card {
+        let f = st.embed_model.lock().await.clone().unwrap_or_else(|| crate::corpus::EMBEDDING_MODEL_FILE.to_string());
+        helpers += helper_need_gb(app, &f, EMBED_CTX).unwrap_or(0.0);
+    }
+    if *st.util_place.lock().await == HelperPlace::Card {
+        let f = st.util_model.lock().await.clone().unwrap_or_else(|| UTILITY_MODEL_FILE.to_string());
+        helpers += helper_need_gb(app, &f, UTIL_CTX).unwrap_or(0.0);
+    }
+    helpers
+}
+
 /// Give the graphics card and the memory back: after 15 minutes with our app idle, when another program
 /// is using the card or memory is short, the chat model unloads. The next
 /// reply loads it again ("Loading ..." on its bubble). Never during a reply,
@@ -2999,15 +3038,7 @@ pub fn start_idle_unload(app: &AppHandle) {
                     invalidate_vram_cache().await;
                     match available_vram_mib(&app).await {
                         Some(free_now) => {
-                            let mut helpers = 0f64;
-                            if *st.embed_place.lock().await == HelperPlace::Card {
-                                let f = st.embed_model.lock().await.clone().unwrap_or_else(|| crate::corpus::EMBEDDING_MODEL_FILE.to_string());
-                                helpers += helper_need_gb(&app, &f, EMBED_CTX).unwrap_or(0.0);
-                            }
-                            if *st.util_place.lock().await == HelperPlace::Card {
-                                let f = st.util_model.lock().await.clone().unwrap_or_else(|| UTILITY_MODEL_FILE.to_string());
-                                helpers += helper_need_gb(&app, &f, UTIL_CTX).unwrap_or(0.0);
-                            }
+                            let helpers = helpers_on_card_gb(&app, &st).await;
                             others_took_card(base, (helpers * 1024.0) as u64, free_now as u64)
                         }
                         None => false,
@@ -6363,6 +6394,201 @@ fn held_window_satisfied() -> bool {
     false
 }
 
+// ── A second model kept ready beside the one in hand ─────────────────
+// When the computer has room, a model a turn is routed to is loaded into
+// the second seat instead of in place of the model in hand: both stay
+// ready and neither turn waits for a load. It is given the conversation
+// room its turn needs (fit::second_seat_ctx), it must fit whole with a
+// margin left, it never moves the helpers, and it gives way before
+// anything else the app holds. Where there is no room the models are
+// swapped, as they always were.
+
+/// Settings › Engines: "off" keeps one model loaded at a time.
+fn second_seat_allowed(app: &AppHandle) -> bool {
+    use tauri_plugin_store::StoreExt;
+    app.store("settings.json")
+        .ok()
+        .and_then(|s| s.get("secondModel"))
+        .and_then(|v| v.as_str().map(|s| s != "off"))
+        .unwrap_or(true)
+}
+
+/// The loads that may go into the second seat: an ordinary turn of the
+/// chat or of a program at the endpoint. A project's agent, a picture, a
+/// load that asks for more room or another engine, and maintenance all
+/// load into the first seat.
+pub(crate) fn may_load_beside(reason: &str, with_vision: bool) -> bool {
+    !with_vision && matches!(reason, "chat" | "chat-switch" | "page-ensure" | "inference-api")
+}
+
+/// The next load takes the first seat whatever the room: a turn outgrew
+/// the room its model had in the second seat.
+static SWAP_NEXT_LOAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The room `filename` would be given beside the model in hand, when it may
+/// be loaded there and fits. None: swap.
+async fn room_to_load_beside(app: &AppHandle, state: &LLMState, filename: &str, with_vision: bool, reason: &str) -> Option<u64> {
+    use std::sync::atomic::Ordering::SeqCst;
+    if SWAP_NEXT_LOAD.swap(false, SeqCst) || !may_load_beside(reason, with_vision) || !second_seat_allowed(app) {
+        return None;
+    }
+    // A model in hand, up, and not this one.
+    let in_hand = state.first().current_model.lock().await.clone()?;
+    if in_hand == filename || !chat_server_health_ok(FIRST).await {
+        return None;
+    }
+    // A load that was asked to reach a room, to restart, or to use another
+    // engine is the first seat's.
+    if SEAT_FLAGS[FIRST].min_ctx_next_load.load(SeqCst) > 0 || SEAT_FLAGS[FIRST].force_gguf_next_load.load(SeqCst) || machine_short_now() {
+        return None;
+    }
+    let dir = get_models_dir(app).ok()?;
+    let path = dir.join(filename);
+    let meta = crate::gguf::read_meta(&path).ok()?;
+    let size = crate::fit::model_bytes_on_disk(&path, &meta);
+    // What it would take alone, sized as if the engine were free.
+    let alone = crate::fit::figures_slot_free(app, &dir).await;
+    let alone_ctx = crate::fit::pinned_or_chosen_ctx(app, filename, &meta, size, alone.total_ram_gb, alone.free_vram_gb);
+    // What is free right now, with nothing counted as about to be freed
+    // but a model already in the second seat, which this one replaces.
+    let now = crate::fit::machine_figures(app).await;
+    let (free_gb, margin_gb) = crate::fit::room_beside_now(&now, HELPER_MARGIN_GB, HELPER_RAM_MARGIN_GB);
+    let (held_card, held_ram) = second_seat_holds_gb();
+    let free_gb = free_gb + if now.free_vram_gb.is_some() { held_card } else { held_ram.max(held_card) };
+    // The person's own fine-tune setting is the room it gets, here too.
+    let pinned = crate::tuning::get(app, filename).context.is_some();
+    let room = if pinned {
+        (crate::fit::model_need(&meta, size, alone_ctx).2 + margin_gb <= free_gb).then_some(alone_ctx)
+    } else {
+        crate::fit::second_seat_ctx(&meta, size, crate::fit::SECOND_SEAT_FLOOR, alone_ctx, free_gb, margin_gb)
+    };
+    match room {
+        Some(ctx) => log::info!("[LLM] '{filename}' fits beside '{in_hand}': {:.2} GB at {ctx} with {margin_gb:.2} GB kept free, {free_gb:.2} GB free now", crate::fit::model_need(&meta, size, ctx).2),
+        None => log::info!("[LLM] '{filename}' does not fit beside '{in_hand}' ({free_gb:.2} GB free now, {margin_gb:.2} GB to keep): the models are swapped"),
+    }
+    room
+}
+
+/// Load `filename` into the second seat with `ctx` of conversation room.
+/// The model in hand and the helpers are left as they are.
+async fn load_beside(app_handle: &AppHandle, state: &State<'_, LLMState>, filename: &str, ctx: u64) -> Result<(), String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    // A model already there gives its seat up.
+    if state.seat(SECOND).server_process.lock().await.is_some() {
+        log::info!("[LLM] the second seat gives up its model for '{filename}'");
+        stop_engine(state, SECOND).await.ok();
+    }
+    *state.seat(SECOND).is_server_running.lock().await = false;
+    *state.seat(SECOND).loading_model.lock().await = Some(filename.to_string());
+    SEAT_FLAGS[SECOND].max_ctx_next_load.store(ctx as u32, SeqCst);
+    SEAT_FLAGS[SECOND].min_ctx_next_load.store(0, SeqCst);
+    // The engine that runs every model file here; another engine kind in
+    // this seat is not proven yet.
+    SEAT_FLAGS[SECOND].force_gguf_next_load.store(true, SeqCst);
+    let started = start_engine(SECOND, app_handle.clone(), state.clone(), Some(filename.to_string()), false).await;
+    *state.seat(SECOND).loading_model.lock().await = None;
+    SEAT_FLAGS[SECOND].max_ctx_next_load.store(0, SeqCst);
+    SEAT_FLAGS[SECOND].force_gguf_next_load.store(false, SeqCst);
+    match started {
+        Ok(()) => {
+            *state.seat(SECOND).current_model.lock().await = Some(filename.to_string());
+            log::info!("[LLM] '{filename}' is ready beside the model in hand");
+            Ok(())
+        }
+        Err(e) => {
+            // Nothing is left half up in the seat.
+            if let Some(child) = state.seat(SECOND).server_process.lock().await.take() {
+                let _ = child.kill();
+            }
+            *state.seat(SECOND).is_server_running.lock().await = false;
+            *state.seat(SECOND).current_model.lock().await = None;
+            seat_holds_nothing(SECOND);
+            invalidate_vram_cache().await;
+            Err(e)
+        }
+    }
+}
+
+/// A model that is loaded: which seat holds it and the conversation room
+/// it has there.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedModel {
+    pub model: String,
+    /// 0 the model in hand, 1 the one kept ready beside it.
+    pub seat: usize,
+    pub context: u32,
+}
+
+/// The models loaded now, the model in hand first.
+#[tauri::command]
+pub async fn get_loaded_models(state: State<'_, LLMState>) -> Result<Vec<LoadedModel>, String> {
+    let mut out = Vec::new();
+    for seat in [FIRST, SECOND] {
+        if let Some(model) = state.seat(seat).current_model.lock().await.clone() {
+            if our_engine_is_up(seat) {
+                out.push(LoadedModel { model, seat, context: SEAT_FLAGS[seat].ctx_size.load(std::sync::atomic::Ordering::Relaxed) });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Development builds only: the second seat gives way as it does when
+/// memory is short, for the UI harness. A release answers that it is not
+/// there.
+#[tauri::command]
+pub async fn second_seat_gives_way_dev(app: AppHandle) -> Result<bool, String> {
+    if !cfg!(debug_assertions) {
+        return Err("not found".into());
+    }
+    Ok(second_seat_gives_way(&app, "asked by a test").await)
+}
+
+/// The second seat gives its memory back. Not while it is writing a reply
+/// or a load is under way. Answers whether a model was unloaded.
+pub(crate) async fn second_seat_gives_way(app: &AppHandle, why: &str) -> bool {
+    let state = app.state::<LLMState>();
+    if state.seat(SECOND).server_process.lock().await.is_none() {
+        return false;
+    }
+    // The line of replies is free: nothing is being written by either seat.
+    let Ok(_turn) = CHAT_ONE_AT_A_TIME.try_acquire() else { return false };
+    if state.seat(SECOND).loading_model.lock().await.is_some() {
+        return false;
+    }
+    let was = state.seat(SECOND).current_model.lock().await.clone();
+    stop_engine(&state, SECOND).await.ok();
+    if let Some(model) = was {
+        log::info!("[LLM] '{model}', kept ready beside the model in hand, is unloaded: {why}; a reply that needs it loads it again");
+        use tauri::Emitter as _;
+        let _ = app.emit("model-load", serde_json::json!({ "state": "unloaded", "model": model, "reason": why }));
+    }
+    true
+}
+
+/// A turn's size in tokens, from what it sends and the reply it allows:
+/// a careful over-count (three characters to a token) for deciding
+/// whether the second seat's room holds it.
+pub(crate) fn turn_tokens_estimate(sent_chars: usize, reply_tokens: u64) -> u64 {
+    (sent_chars as u64).div_ceil(3) + reply_tokens
+}
+
+/// Does a turn of this size outgrow the room its model has in the second
+/// seat? Then the model takes the first seat, at the room it has alone.
+pub(crate) fn outgrows_second_seat(seat: usize, turn_tokens: u64) -> bool {
+    seat == SECOND && turn_tokens > SEAT_FLAGS[SECOND].ctx_size.load(std::sync::atomic::Ordering::Relaxed) as u64
+}
+
+/// Move a model from the second seat to the first: its turn needs more
+/// room than it was given beside the other model.
+pub(crate) async fn take_the_first_seat(app: &AppHandle, model: &str, turn_tokens: u64) -> Result<(), String> {
+    let state = app.state::<LLMState>();
+    log::info!("[LLM] a turn of about {turn_tokens} tokens outgrows the room '{model}' has beside the other model ({}): it takes the first seat", SEAT_FLAGS[SECOND].ctx_size.load(std::sync::atomic::Ordering::Relaxed));
+    SWAP_NEXT_LOAD.store(true, std::sync::atomic::Ordering::SeqCst);
+    load_model(app.clone(), state, model.to_string(), false, "chat".to_string()).await
+}
+
 #[tauri::command]
 pub async fn load_model(
     app_handle: AppHandle,
@@ -6448,6 +6674,17 @@ async fn load_model_inner(
             log::info!("[LLM] '{}' already loaded and healthy - nothing to do", filename);
             return Ok(());
         }
+        // Ready in the second seat, and this load is one that may be served
+        // from there: nothing to do either.
+        if !with_vision
+            && may_load_beside(&reason, with_vision)
+            && !SWAP_NEXT_LOAD.load(std::sync::atomic::Ordering::SeqCst)
+            && state.seat(SECOND).current_model.lock().await.as_deref() == Some(filename.as_str())
+            && chat_server_health_ok(SECOND).await
+        {
+            log::info!("[LLM] '{}' already ready beside the model in hand - nothing to do", filename);
+            return Ok(());
+        }
     }
     // The reply in progress ends first, whoever asked for it, and none
     // starts until this load is done.
@@ -6460,6 +6697,25 @@ async fn load_model_inner(
             "model-load",
             serde_json::json!({ "state": "loading", "model": filename, "reason": reason }),
         );
+    }
+    // Beside the model in hand when there is room; a load that fails there
+    // is tried as a swap, as every load was before.
+    if let Some(ctx) = room_to_load_beside(&app_handle, &state, &filename, with_vision, &reason).await {
+        match load_beside(&app_handle, &state, &filename, ctx).await {
+            Ok(()) => return Ok(()),
+            Err(e) => log::warn!("[LLM] '{filename}' could not be loaded beside the model in hand ({e}): the models are swapped"),
+        }
+    }
+    // A swap: the model kept ready in the second seat gives way first. The
+    // model coming in is sized as if both seats were free.
+    if state.seat(SECOND).server_process.lock().await.is_some() {
+        let was = state.seat(SECOND).current_model.lock().await.clone();
+        log::info!("[LLM] the switch to '{}' unloads {:?}, kept ready in the second seat", filename, was);
+        stop_engine(&state, SECOND).await.ok();
+        if let Some(model) = was {
+            use tauri::Emitter as _;
+            let _ = app_handle.emit("model-load", serde_json::json!({ "state": "unloaded", "model": model, "reason": "another model needs the room" }));
+        }
     }
 
     let models_dir = get_models_dir(&app_handle)?;
@@ -6953,6 +7209,9 @@ pub async fn stream_chat_completion(
     // when no helper is installed): it yields to the person's turns.
     background: Option<bool>,
 ) -> Result<(), String> {
+    // What this turn sends, in characters: for deciding whether the room
+    // its model has holds it.
+    let sent_chars = serde_json::to_string(&messages).map(|m| m.len()).unwrap_or(0) + system_prompt.as_deref().map_or(0, str::len);
     // The person's own replies count as activity; work nobody is waiting
     // on (memory extraction riding the chat model) does not.
     if background != Some(true) {
@@ -7326,6 +7585,15 @@ pub async fn stream_chat_completion(
                 _turn = Some(CHAT_ONE_AT_A_TIME.acquire().await.map_err(|e| e.to_string())?);
             }
             seat = seat_with(&state, &wanted).await.unwrap_or(FIRST);
+            // A turn too long for the room its model has beside the other
+            // one: the model takes the first seat, at the room it has alone.
+            let turn_tokens = turn_tokens_estimate(sent_chars, max_tokens.unwrap_or(1024) as u64);
+            if outgrows_second_seat(seat, turn_tokens) {
+                _turn = None;
+                take_the_first_seat(&app, &wanted, turn_tokens).await?;
+                _turn = Some(CHAT_ONE_AT_A_TIME.acquire().await.map_err(|e| e.to_string())?);
+                seat = seat_with(&state, &wanted).await.unwrap_or(FIRST);
+            }
         }
     }
     // The token this online reply started with: its Stop is sent with it.
@@ -8841,6 +9109,30 @@ mod load_turn_tests {
         seat_holds_nothing(SECOND);
         assert_eq!(second_seat_holds_gb(), (0.0, 0.0));
         assert_eq!(SEAT_FLAGS[FIRST].free_after_load_mib.load(std::sync::atomic::Ordering::SeqCst), 0, "the figure from before no longer describes the card");
+    }
+
+    #[test]
+    fn only_an_ordinary_turn_may_be_loaded_beside_the_model_in_hand() {
+        for reason in ["chat", "chat-switch", "page-ensure", "inference-api"] {
+            assert!(may_load_beside(reason, false), "{reason}");
+            assert!(!may_load_beside(reason, true), "{reason} with a picture reader is the first seat's");
+        }
+        for reason in ["agent-session", "vision-sidecar", "context-grow", "engine-switch", "fine-tune", "ensure-vision", "matrix-headroom", "anything else"] {
+            assert!(!may_load_beside(reason, false), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_turn_longer_than_the_second_seats_room_takes_the_first_seat() {
+        // Three characters to a token, and the reply it allows.
+        assert_eq!(turn_tokens_estimate(9_000, 1_024), 4_024);
+        assert_eq!(turn_tokens_estimate(0, 400), 400);
+        SEAT_FLAGS[SECOND].ctx_size.store(8192, std::sync::atomic::Ordering::Relaxed);
+        assert!(!outgrows_second_seat(SECOND, 8_192));
+        assert!(outgrows_second_seat(SECOND, 8_193));
+        // The first seat's model is never moved for this.
+        assert!(!outgrows_second_seat(FIRST, 1_000_000));
+        SEAT_FLAGS[SECOND].ctx_size.store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[tokio::test]

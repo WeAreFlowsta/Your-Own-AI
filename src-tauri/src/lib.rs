@@ -815,6 +815,8 @@ pub fn run() {
             llm::is_model_too_big,
             llm::is_model_rejected,
             llm::get_current_model,
+            llm::get_loaded_models,
+            llm::second_seat_gives_way_dev,
             llm::is_llama_server_running,
             llm::is_llama_server_ready,
             llm::model_thinks_natively,
