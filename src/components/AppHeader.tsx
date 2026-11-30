@@ -197,6 +197,30 @@ export default component$<AppHeaderProps>(
     const usageTicker = useSignal<UsageSummary | null>(null);
     const usageTickerOn = useSignal(false);
 
+    // A second model can be kept ready beside the one that answers. The
+    // chip names the one answering; its tooltip names the other too.
+    const alsoReady = useSignal<string | null>(null);
+    // eslint-disable-next-line qwik/no-use-visible-task
+    useVisibleTask$(({ track, cleanup }) => {
+      const shown = track(() => currentModel);
+      let stop: (() => void) | undefined;
+      let gone = false;
+      const read = async () => {
+        const { alsoReadyBeside } = await import("../utils/loadedModel");
+        const other = shown ? await alsoReadyBeside(shown) : null;
+        if (!gone) alsoReady.value = other;
+      };
+      void read();
+      void import("@tauri-apps/api/event").then(({ listen }) => listen("model-load", () => void read())).then((un) => {
+        if (gone) un();
+        else stop = un;
+      });
+      cleanup(() => {
+        gone = true;
+        stop?.();
+      });
+    });
+
     // eslint-disable-next-line qwik/no-use-visible-task
     useVisibleTask$(({ cleanup }) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -328,7 +352,10 @@ export default component$<AppHeaderProps>(
                 data-testid="header-model-chip"
                 data-state={modelTooBig ? "too-big" : isModelLoading ? "loading" : "loaded"}
                 class="text-xs text-[var(--text-secondary)] hidden md:flex items-center gap-2 px-3 h-9 bg-[var(--bg-dropdown)] rounded-full border border-[var(--border-subtle)]"
-                title="The model loaded on this device right now"
+                data-also-ready={alsoReady.value ?? ""}
+                title={alsoReady.value
+                  ? `Answering now: ${currentModel.replace(".gguf", "").replace(/-/g, " ")}. Also ready: ${alsoReady.value.replace(".gguf", "").replace(/-/g, " ")}.`
+                  : "The model loaded on this device right now"}
               >
                 <span
                   class={`w-2 h-2 rounded-full ${

@@ -2637,8 +2637,22 @@ pub async fn ensure_context(
     app_handle: AppHandle,
     state: State<'_, LLMState>,
     min_tokens: u32,
+    // The model the turn is for, when the caller knows it. One kept ready
+    // beside the model in hand has the room it was given there: a turn it
+    // holds needs nothing, and a longer one moves it to the first seat.
+    model: Option<String>,
 ) -> Result<EnsureContextResult, String> {
     const REPLY_ROOM: u64 = 1024;
+    if let Some(m) = model.as_deref().filter(|m| m.ends_with(".gguf")) {
+        if seat_with(&state, m).await == Some(SECOND) {
+            let need = (min_tokens as u64).saturating_add(REPLY_ROOM);
+            let have = SEAT_FLAGS[SECOND].ctx_size.load(std::sync::atomic::Ordering::Relaxed);
+            if have as u64 >= need {
+                return Ok(EnsureContextResult { ctx: have, grew: false, model: Some(m.to_string()) });
+            }
+            take_the_first_seat(&app_handle, m, need).await?;
+        }
+    }
     let unchanged = |model: Option<String>| EnsureContextResult {
         ctx: current_ctx_size(),
         grew: false,
@@ -6534,6 +6548,39 @@ pub async fn get_loaded_models(state: State<'_, LLMState>) -> Result<Vec<LoadedM
     Ok(out)
 }
 
+/// The seat whose model wrote, or is writing, the latest reply.
+static ANSWERING_SEAT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(FIRST);
+
+/// A reply starts in this seat.
+pub(crate) fn note_answering(seat: usize) {
+    ANSWERING_SEAT.store(seat, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The model that is answering: the one whose seat wrote the latest reply,
+/// while it is still loaded; otherwise the model in hand. What the
+/// header's chip names. None when no model is loaded.
+#[tauri::command]
+pub async fn get_answering_model(state: State<'_, LLMState>) -> Result<Option<String>, String> {
+    let latest = ANSWERING_SEAT.load(std::sync::atomic::Ordering::Relaxed);
+    for seat in [latest, FIRST, SECOND] {
+        if our_engine_is_up(seat) {
+            if let Some(model) = state.seat(seat).current_model.lock().await.clone() {
+                return Ok(Some(model));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Is this model loaded and its engine answering, in either seat?
+#[tauri::command]
+pub async fn is_model_ready(state: State<'_, LLMState>, model: String) -> Result<bool, String> {
+    Ok(match seat_with(&state, &model).await {
+        Some(seat) => chat_server_health_ok(seat).await,
+        None => false,
+    })
+}
+
 /// Development builds only: the second seat gives way as it does when
 /// memory is short, for the UI harness. A release answers that it is not
 /// there.
@@ -6567,11 +6614,17 @@ pub(crate) async fn second_seat_gives_way(app: &AppHandle, why: &str) -> bool {
     true
 }
 
-/// A turn's size in tokens, from what it sends and the reply it allows:
-/// a careful over-count (three characters to a token) for deciding
-/// whether the second seat's room holds it.
+/// The room kept for the reply when deciding whether the second seat
+/// holds a turn. The chat allows a reply as long as its whole room, which
+/// no turn uses: counted in full, every turn would outgrow the seat.
+const SECOND_SEAT_REPLY_ROOM: u64 = 2048;
+
+/// A turn's size in tokens, from what it sends and the reply it allows
+/// (up to the room kept for a reply): a careful over-count of what is
+/// sent (three characters to a token) for deciding whether the second
+/// seat's room holds it.
 pub(crate) fn turn_tokens_estimate(sent_chars: usize, reply_tokens: u64) -> u64 {
-    (sent_chars as u64).div_ceil(3) + reply_tokens
+    (sent_chars as u64).div_ceil(3) + reply_tokens.min(SECOND_SEAT_REPLY_ROOM)
 }
 
 /// Does a turn of this size outgrow the room its model has in the second
@@ -7595,6 +7648,9 @@ pub async fn stream_chat_completion(
                 seat = seat_with(&state, &wanted).await.unwrap_or(FIRST);
             }
         }
+    }
+    if is_local {
+        note_answering(seat);
     }
     // The token this online reply started with: its Stop is sent with it.
     // After an identity switch the session check refuses a fresh one, and a
@@ -9127,6 +9183,10 @@ mod load_turn_tests {
         // Three characters to a token, and the reply it allows.
         assert_eq!(turn_tokens_estimate(9_000, 1_024), 4_024);
         assert_eq!(turn_tokens_estimate(0, 400), 400);
+        // The chat allows a reply as long as its whole room: the room kept
+        // for a reply is what counts, or an ordinary turn would not fit.
+        assert_eq!(turn_tokens_estimate(3_000, 8_192), 1_000 + 2_048);
+        assert!(turn_tokens_estimate(3_000, 8_192) < 8_192);
         SEAT_FLAGS[SECOND].ctx_size.store(8192, std::sync::atomic::Ordering::Relaxed);
         assert!(!outgrows_second_seat(SECOND, 8_192));
         assert!(outgrows_second_seat(SECOND, 8_193));

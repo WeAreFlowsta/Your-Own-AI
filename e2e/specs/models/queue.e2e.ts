@@ -27,7 +27,7 @@ describe("two AIs on one engine", () => {
   after(async () => { await resetAiModels(); });
 
   it("queues the second local reply visibly and lets both finish", async function () {
-    this.timeout(1_200_000);
+    this.timeout(2_400_000);
     await waitForChat();
     const second = resolve(homedir(), ".local/share/com.solar.yourowai/models", SECOND_MODEL);
     if (!(await invoke<boolean>("path_is_file", { path: second }))) {
@@ -110,7 +110,9 @@ describe("two AIs on one engine", () => {
       const ts = await turns();
       if (Date.now() - lastNote > 20_000) { lastNote = Date.now(); console.log(`e2e: waiting ${JSON.stringify(ts)}`); }
       return ts.length >= 2 && ts.every((t) => t.state === "done");
-    }, { timeout: 600_000, interval: 1000, timeoutMsg: "the two turns never both finished" });
+      // The long reply is as long as the model makes it (11,000 to 35,000
+      // characters seen), on whatever this computer writes at.
+    }, { timeout: 1_500_000, interval: 1000, timeoutMsg: "the two turns never both finished" });
     const done = await turns();
     console.log(`e2e: both done ${JSON.stringify(done)}`);
     const teresa = done.find((t) => t.id !== reeves.id)!;

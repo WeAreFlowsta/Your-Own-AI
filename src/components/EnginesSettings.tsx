@@ -285,6 +285,8 @@ export default component$(() => {
   // generation layer every AI inherits unless it sets its own.
   const threads = useSignal<number | null>(null);
   const helperPlacement = useSignal<"auto" | "cpu">("auto");
+  // A second chat model kept ready beside the one in hand, when there is room.
+  const secondModel = useSignal<"auto" | "off">("auto");
   // null until checked: the dropdown shows unless the files are KNOWN missing.
   const helpersInstalled = useSignal<boolean | null>(null);
   const maxThreads = useSignal(32);
@@ -309,12 +311,27 @@ export default component$(() => {
       threads.value = t || null;
       const hp = await store.get<string>("helperPlacement");
       helperPlacement.value = hp === "cpu" ? "cpu" : "auto";
+      secondModel.value = (await store.get<string>("secondModel")) === "off" ? "off" : "auto";
     } catch { /* fresh */ }
   });
   // Where the memory model and the helper model run. Automatic: on the
   // graphics card after a chat model loads when the measured room allows,
   // back to the processor before a model switch. The one door for people
   // who want the whole card for the chat model.
+  const setSecondModel = $(async (v: string) => {
+    secondModel.value = v === "off" ? "off" : "auto";
+    try {
+      const { load } = await import("@tauri-apps/plugin-store");
+      const store = await load("settings.json");
+      await store.set("secondModel", secondModel.value);
+      await store.save();
+      tuneNote.value = secondModel.value === "off"
+        ? "Saved - one model is loaded at a time, from the next model switch."
+        : "Saved - a second model is kept ready when there is room, from the next model switch.";
+    } catch (e) {
+      tuneNote.value = `Could not save: ${e}`;
+    }
+  });
   const setHelperPlacement = $(async (v: string) => {
     helperPlacement.value = v === "cpu" ? "cpu" : "auto";
     try {
@@ -681,6 +698,23 @@ export default component$(() => {
                 </p>
               </>
             )}
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs text-[var(--text-muted)] mb-1" for="second-model">A second model kept ready</label>
+            <ThemedSelect
+              id="second-model"
+              value={secondModel.value}
+              options={[
+                { value: 'auto', label: 'Automatic - when this computer has room for both' },
+                { value: 'off', label: 'Off - one model loaded at a time' },
+              ]}
+              onChange$={(v) => setSecondModel(v)}
+            />
+            <p class="mt-1 text-[11px] text-[var(--text-muted)]">
+              When a reply goes to a different model than the one loaded, Automatic loads it beside the first
+              if both fit with memory to spare, so neither has to load again. One reply is written at a time.
+              The second model is unloaded first whenever memory is short or another program needs the graphics card.
+            </p>
           </div>
           <div class="sm:col-span-2">
             <TuneSlider label="Worker threads (next model load)" value={threads.value}

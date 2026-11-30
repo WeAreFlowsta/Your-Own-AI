@@ -1125,12 +1125,15 @@ export function useChat(props: UseChatProps) {
       let loadedNow: string | null = currentModel;
       if (!isOnlineModel && !isExternalModel && preferredModel) {
         try {
-          const rustModel = await invoke<string | null>("get_current_model");
-          const ready = rustModel === preferredModel && (await invoke<boolean>("is_llama_server_ready"));
-          loadedNow = ready ? rustModel : null;
+          // Ready in either seat: a model kept beside the one in hand
+          // answers with no load.
+          const ready = await invoke<boolean>("is_model_ready", { model: preferredModel });
+          loadedNow = ready ? preferredModel : null;
         } catch {
           loadedNow = null;
         }
+        // The chip names the model that answers. No load, so no pulse.
+        if (loadedNow && props.currentModel.value !== loadedNow) props.currentModel.value = loadedNow;
       }
       // One engine on this computer, one model at a time: a second local
       // reply on a DIFFERENT model waits, visibly, for the running one -
@@ -1587,6 +1590,7 @@ export function useChat(props: UseChatProps) {
           const { invoke } = await import("@tauri-apps/api/core");
           const r = await invoke<{ ctx: number; grew: boolean }>("ensure_context", {
             minTokens: tokens,
+            model: preferredModel && preferredModel.endsWith(".gguf") ? preferredModel : null,
           });
           roomCtx = r.ctx;
           if (r.grew) console.log(`[LLM] reading room: context grown to ${r.ctx} for a ~${tokens}-token turn`);
@@ -3003,7 +3007,7 @@ export function useChat(props: UseChatProps) {
     const estTokens = await turnTokensFor([], msg.groundingSource.documentText, msg.content, 0);
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("ensure_context", { minTokens: estTokens });
+      await invoke("ensure_context", { minTokens: estTokens, model: null });
     } catch (e) {
       const raw = e instanceof Error ? e.message : String(e);
       let code = "";

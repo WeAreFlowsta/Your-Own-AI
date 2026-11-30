@@ -816,6 +816,8 @@ pub fn run() {
             llm::is_model_rejected,
             llm::get_current_model,
             llm::get_loaded_models,
+            llm::get_answering_model,
+            llm::is_model_ready,
             llm::second_seat_gives_way_dev,
             llm::is_llama_server_running,
             llm::is_llama_server_ready,
