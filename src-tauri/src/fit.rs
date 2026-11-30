@@ -249,6 +249,18 @@ pub fn choose_ctx(
     pick
 }
 
+/// The memory a model loaded BESIDE the one in hand must fit in, with
+/// nothing counted as about to be freed: what is free right now, and the
+/// margin that must stay free after it. On a graphics card: the card's
+/// free memory. Otherwise (a computer with no card, an Apple Silicon Mac)
+/// the computer's own.
+pub fn room_beside_now(figures: &MachineFigures, card_margin_gb: f64, ram_margin_gb: f64) -> (f64, f64) {
+    match figures.free_vram_gb {
+        Some(free) => (free, card_margin_gb),
+        None => (figures.avail_ram_gb, ram_margin_gb),
+    }
+}
+
 /// The least conversation room a model kept beside another is given.
 pub const SECOND_SEAT_FLOOR: u64 = 8192;
 
@@ -685,6 +697,11 @@ pub async fn figures_slot_free(app: &AppHandle, dir: &std::path::Path) -> Machin
         .filter(|c| c.actual_gb > 0.1)
         .map(|c| c.actual_gb)
         .unwrap_or(0.0);
+    // A model kept ready beside the incumbent gives way before anything
+    // else: what its engine holds is handed back too.
+    let (beside_vram_gb, beside_ram_gb) = crate::llm::second_seat_holds_gb();
+    let reclaim_gb = reclaim_gb + beside_vram_gb;
+    let reclaim_ram_gb = reclaim_ram_gb + beside_ram_gb;
     let raw_vram = free_vram_gb;
     let raw_ram = free_ram_gb;
     let (free_vram_gb, free_ram_gb) = reclaim_adjust(free_vram_gb, free_ram_gb, total_ram_gb, reclaim_gb, reclaim_ram_gb);
@@ -1286,6 +1303,16 @@ mod tests {
         let (_, kv_l, _) = model_need(&l, 4 * 1024 * 1024 * 1024, 8192);
         let expected = 8.0 * 6.0 * (64.0 + 64.0) * 8192.0 * 2.0 / (1024.0 * 1024.0 * 1024.0);
         assert!((kv_l - expected).abs() < 0.01, "sum-based KV: {kv_l} vs {expected}");
+    }
+
+    #[test]
+    fn the_room_beside_is_what_is_free_now_in_the_pool_models_load_into() {
+        // A card: its free memory and the card's margin.
+        let card = MachineFigures { total_ram_gb: 32.0, avail_ram_gb: 22.0, free_vram_gb: Some(2.1) };
+        assert_eq!(room_beside_now(&card, 0.75, 1.0), (2.1, 0.75));
+        // No card (or an Apple Silicon Mac): the computer's own memory.
+        let shared = MachineFigures { total_ram_gb: 16.0, avail_ram_gb: 6.3, free_vram_gb: None };
+        assert_eq!(room_beside_now(&shared, 0.75, 1.0), (6.3, 1.0));
     }
 
     #[test]

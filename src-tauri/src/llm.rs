@@ -165,6 +165,13 @@ pub(crate) struct SeatFlags {
     /// binary itself. No model can load until the OS or the app changes,
     /// so it must never read as "too large", "crashed" or "too slow".
     pub loader_refused: std::sync::atomic::AtomicBool,
+    /// What this seat's engine holds on the graphics card, in MiB (0: none
+    /// or not known): the estimate from the moment of the load, then the
+    /// measured figure. The other seat's sums read it, so one seat's model
+    /// is never taken for another program's use of the card.
+    pub held_vram_mib: std::sync::atomic::AtomicU64,
+    /// What this seat's engine holds in the computer's own memory, in MiB.
+    pub held_ram_mib: std::sync::atomic::AtomicU64,
     // What the next load into this seat is asked for. Each is read once, by
     // that load. They are kept for each seat so a load into one seat never
     // takes what was asked of the other.
@@ -201,6 +208,8 @@ impl SeatFlags {
             open_failed: std::sync::atomic::AtomicBool::new(false),
             model_rejected: std::sync::atomic::AtomicBool::new(false),
             loader_refused: std::sync::atomic::AtomicBool::new(false),
+            held_vram_mib: std::sync::atomic::AtomicU64::new(0),
+            held_ram_mib: std::sync::atomic::AtomicU64::new(0),
             min_ctx_next_load: std::sync::atomic::AtomicU32::new(0),
             max_ctx_next_load: std::sync::atomic::AtomicU32::new(0),
             force_reload_next: std::sync::atomic::AtomicBool::new(false),
@@ -2531,6 +2540,29 @@ pub(crate) fn our_chat_server_is_up() -> bool {
     our_engine_is_up(FIRST)
 }
 
+/// A seat's engine is gone: it holds no memory. When it was the second
+/// seat's, the figure the idle rule compares against (what was free after
+/// our latest load) no longer describes the card, and is forgotten.
+pub(crate) fn seat_holds_nothing(seat: usize) {
+    SEAT_FLAGS[seat].held_vram_mib.store(0, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[seat].held_ram_mib.store(0, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[seat].free_after_load_mib.store(0, std::sync::atomic::Ordering::SeqCst);
+    if seat == SECOND {
+        SEAT_FLAGS[FIRST].free_after_load_mib.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// What the second seat's engine holds, in GB: (on the card, in the
+/// computer's own memory). It gives way before anything else the app
+/// holds, so a sum made "as if the chat engine were free" counts it too.
+pub(crate) fn second_seat_holds_gb() -> (f64, f64) {
+    let gb = |v: &std::sync::atomic::AtomicU64| v.load(std::sync::atomic::Ordering::SeqCst) as f64 / 1024.0;
+    if !our_engine_is_up(SECOND) {
+        return (0.0, 0.0);
+    }
+    (gb(&SEAT_FLAGS[SECOND].held_vram_mib), gb(&SEAT_FLAGS[SECOND].held_ram_mib))
+}
+
 /// The seat that holds `model` now, when one does.
 pub(crate) async fn seat_with(state: &LLMState, model: &str) -> Option<usize> {
     for seat in [FIRST, SECOND] {
@@ -3028,13 +3060,19 @@ mod idle_unload_tests {
 /// Returns whether a server was running (and so held the card until now).
 pub(crate) async fn stop_chat_server_for_maintenance(state: &LLMState) -> bool {
     helpers_off_card(state).await;
-    let mut server_process = state.first().server_process.lock().await;
-    let was_running = server_process.is_some();
-    if let Some(child) = server_process.take() {
-        let _ = child.kill();
+    // Both seats: the whole card and the files are given back.
+    let mut was_running = false;
+    for seat in [SECOND, FIRST] {
+        let mut server_process = state.seat(seat).server_process.lock().await;
+        was_running |= server_process.is_some();
+        if let Some(child) = server_process.take() {
+            let _ = child.kill();
+        }
+        *state.seat(seat).is_server_running.lock().await = false;
+        *state.seat(seat).current_model.lock().await = None;
+        *state.seat(seat).current_mmproj.lock().await = None;
+        seat_holds_nothing(seat);
     }
-    *state.first().is_server_running.lock().await = false;
-    *state.first().current_model.lock().await = None;
     invalidate_vram_cache().await;
     was_running
 }
@@ -3611,6 +3649,7 @@ pub(crate) async fn start_engine(
     // A model kept beside another takes the room its turn needs, not all it
     // could hold. The least a turn asked for (above) still stands.
     let max_ctx = SEAT_FLAGS[seat].max_ctx_next_load.swap(0, std::sync::atomic::Ordering::SeqCst) as u64;
+    let sized_alone = ctx_size;
     let ctx_size: u64 = match room_beside(ctx_size, min_ctx, max_ctx) {
         given if given < ctx_size => {
             log::info!("[LLM] context {given} - the room this load is given beside the other model (alone it would take {ctx_size})");
@@ -3618,6 +3657,9 @@ pub(crate) async fn start_engine(
         }
         _ => ctx_size,
     };
+    // A load held to less room than the model takes alone: its footprint is
+    // this seat's, and is not kept as the model's own measured figure.
+    let room_was_given = ctx_size < sized_alone;
     // A fine-tune pin wins over the sizing AND over a growth request: the
     // person said this number. Clamped to the model's trained context.
     let ctx_size: u64 = if let Some(pin) = model_filename
@@ -3981,6 +4023,9 @@ pub(crate) async fn start_engine(
     };
     let chat_pid = child.pid();
     chat_server_started(seat, chat_pid);
+    // What this seat's engine will hold on the card, until it is measured.
+    SEAT_FLAGS[seat].held_ram_mib.store(0, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[seat].held_vram_mib.store(load_plan.map_or(0, |(predicted, _, _)| (predicted * 1024.0) as u64), std::sync::atomic::Ordering::SeqCst);
 
     *state.seat(seat).server_process.lock().await = Some(child);
     *is_running = true;
@@ -4069,6 +4114,7 @@ pub(crate) async fn start_engine(
                         let mut process = st.seat(seat).server_process.lock().await;
                         if process.as_ref().is_some_and(|c| c.pid() == chat_pid) {
                             process.take();
+                            seat_holds_nothing(seat);
                             *st.seat(seat).is_server_running.lock().await = false;
                             let was = st.seat(seat).current_model.lock().await.take();
                             *st.seat(seat).current_mmproj.lock().await = None;
@@ -4150,8 +4196,14 @@ pub(crate) async fn start_engine(
                         invalidate_vram_cache().await;
                         if let Some(after_mib) = available_vram_mib(&app).await {
                             SEAT_FLAGS[seat].free_after_load_mib.store(after_mib as u64, std::sync::atomic::Ordering::SeqCst);
+                            // The idle rule compares against what was free
+                            // after our latest load, whichever seat it was into.
+                            SEAT_FLAGS[FIRST].free_after_load_mib.store(after_mib as u64, std::sync::atomic::Ordering::SeqCst);
                             let after = after_mib as f64 / 1024.0;
                             let actual = (free_before - after).max(0.0);
+                            if actual >= predicted * 0.2 {
+                                SEAT_FLAGS[seat].held_vram_mib.store((actual * 1024.0) as u64, std::sync::atomic::Ordering::SeqCst);
+                            }
                             log::info!(
                                 "[LLM] footprint measured: '{model}' at {ctx_size}{}{}: predicted {predicted:.2} GB, measured {actual:.2} GB (free {free_before:.2} -> {after:.2}, {})",
                                 if kv_q8_now { " compact cache" } else { "" },
@@ -4166,6 +4218,8 @@ pub(crate) async fn start_engine(
                                 log::info!(
                                     "[LLM] footprint measurement implausible ({actual:.2} GB for a {predicted:.2} GB load) - keeping the estimate"
                                 );
+                            } else if room_was_given {
+                                log::info!("[LLM] footprint of '{model}' beside the other model: {actual:.2} GB at {ctx_size} (not kept as its figure when loaded alone)");
                             } else {
                                 load_calibration_write(&app, &model, LoadCalibration {
                                     ctx: ctx_size,
@@ -4202,6 +4256,10 @@ pub(crate) async fn start_engine(
                             "[LLM] main memory held: '{model}' at {ctx_size}{}: {actual:.2} GB resident (by pid)",
                             match moe_n { Some(n) => format!(", {n} expert layers on CPU"), None => String::new() }
                         );
+                        SEAT_FLAGS[seat].held_ram_mib.store((actual * 1024.0) as u64, std::sync::atomic::Ordering::SeqCst);
+                        if room_was_given {
+                            return;
+                        }
                         load_calibration_write(&app, &processor_record_key(&model), LoadCalibration {
                             ctx: ctx_size,
                             kv_q8: kv_q8_now,
@@ -4344,6 +4402,7 @@ pub(crate) async fn stop_engine(
         // when it is up, and one that fails leaves none named.
         *state.seat(seat).current_model.lock().await = None;
         *state.seat(seat).current_mmproj.lock().await = None;
+        seat_holds_nothing(seat);
         log::info!("[LLM] the chat engine is stopped");
         // The card is being given back (sub-second by the driver's count,
         // audit 09-13): let it settle, then forget the figure read while
@@ -8765,6 +8824,23 @@ mod load_turn_tests {
         SEAT_FLAGS[SECOND].max_ctx_next_load.store(8192, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(SEAT_FLAGS[FIRST].max_ctx_next_load.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert_eq!(SEAT_FLAGS[SECOND].max_ctx_next_load.swap(0, std::sync::atomic::Ordering::SeqCst), 8192);
+    }
+
+    #[test]
+    fn what_the_second_seat_holds_counts_only_while_its_engine_is_ours() {
+        // (Only this test touches the second seat's engine record.)
+        SEAT_FLAGS[SECOND].held_vram_mib.store(3686, std::sync::atomic::Ordering::SeqCst);
+        SEAT_FLAGS[SECOND].held_ram_mib.store(512, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(second_seat_holds_gb(), (0.0, 0.0), "no engine of ours there: nothing held");
+        chat_server_started(SECOND, 4242);
+        let (card, ram) = second_seat_holds_gb();
+        assert!((card - 3.6).abs() < 0.01 && (ram - 0.5).abs() < 0.01, "{card} {ram}");
+        // The latest load was the second seat's: the idle rule's figure is its.
+        SEAT_FLAGS[FIRST].free_after_load_mib.store(2100, std::sync::atomic::Ordering::SeqCst);
+        chat_server_ended(SECOND, 4242);
+        seat_holds_nothing(SECOND);
+        assert_eq!(second_seat_holds_gb(), (0.0, 0.0));
+        assert_eq!(SEAT_FLAGS[FIRST].free_after_load_mib.load(std::sync::atomic::Ordering::SeqCst), 0, "the figure from before no longer describes the card");
     }
 
     #[tokio::test]
