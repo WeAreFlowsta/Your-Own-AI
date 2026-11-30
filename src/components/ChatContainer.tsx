@@ -1,4 +1,5 @@
-import { component$, useSignal, useVisibleTask$, type Signal, type QRL, $ } from '@builder.io/qwik';
+import { component$, useSignal, useVisibleTask$, type Signal, type QRL, $, useTask$ } from '@builder.io/qwik';
+import { anchorTop, atRest, moveList, restingTop } from "../utils/viewFollow";
 import type { AgentPermissionMode } from '../utils/agentPermissions';
 import type { UserDefinedAI, AgentPermission } from '../types';
 import { AgentPermissionCard } from './AgentPermissionCard';
@@ -100,58 +101,109 @@ const getDisplayImageUrl$ = $((model: SelectedAiModel | undefined): string | und
 export default component$<ChatContainerProps>((props) => {
   const { messages } = props;
 
-  // Follow-the-tip scroll for agent turns. The view tracks the newest
-  // output while the user is "attached"; scrolling up detaches instantly
-  // (the tip leaving the viewport is the signal - no programmatic-scroll
-  // bookkeeping needed); scrolling back until the tip is visible
-  // re-attaches. Normal chat is untouched: everything gates on
-  // agentStreaming.
+  // Where the view rests, in a chat and in a project alike (the rule is in
+  // utils/viewFollow): the question at the top while the reply is shorter
+  // than the page, then the reply's end just above the bottom of the page,
+  // through anything that changes the height. `tipAttached`: the view is
+  // following; a person who scrolls up is left where they are until they
+  // come back down.
   const tipRef = useSignal<HTMLDivElement>();
   const tipAttached = useSignal(true);
+  const lastLoadingId = useSignal("");
 
-  const tipBelowFold = $((): { below: boolean; el: HTMLDivElement } | null => {
-    const el = tipRef.value;
-    const container = el?.closest('.overflow-y-auto') as HTMLElement | null;
-    if (!el || !container) return null;
-    const below =
-      el.getBoundingClientRect().top > container.getBoundingClientRect().bottom + 4;
-    return { below, el };
+  // A reply just started: the view follows it, wherever the person had
+  // scrolled to before they sent.
+  useTask$(({ track }) => {
+    const last = track(() => props.messages[props.messages.length - 1]);
+    if (last?.isLoading && last.id !== lastLoadingId.value) {
+      lastLoadingId.value = last.id;
+      tipAttached.value = true;
+    }
   });
 
   // eslint-disable-next-line qwik/no-use-visible-task
-  useVisibleTask$(async ({ track }) => {
-    track(() => props.messages);
-    const streaming = track(() => props.agentStreaming);
-    if (!streaming) {
-      tipAttached.value = true; // reset for the next turn
-      return;
+  useVisibleTask$(({ track, cleanup }) => {
+    // The list is on the page only once there is a message.
+    if (!track(() => props.messages.length > 0)) return;
+    let list: HTMLElement | null = null;
+    let watched: Element | null = null;
+    /** Where this code last put the view. A scroll that ends there is its
+     *  own; one that ends anywhere else is the person's. (Told apart by
+     *  place and not by time: while a reply is written fast the view is
+     *  moved many times a second, and no moment is far from one of them.) */
+    let put = -1;
+    const sizes = new ResizeObserver(() => rest());
+
+    const resting = (): number | null => {
+      if (!list) return null;
+      const all = list.querySelectorAll('[data-testid="chat-message"]');
+      const last = all[all.length - 1] as HTMLElement | undefined;
+      if (!last) return null;
+      const before = all[all.length - 2] as HTMLElement | undefined;
+      const question = last.dataset.role === "user" || !before ? last : before;
+      const end = (last.querySelector("[data-reply-end]") as HTMLElement | null) ?? last;
+      const top = list.getBoundingClientRect().top - list.scrollTop;
+      return restingTop(
+        anchorTop(question.getBoundingClientRect().top - top, last.getBoundingClientRect().top - top, list.clientHeight),
+        end.getBoundingClientRect().bottom - top,
+        list.clientHeight,
+        list.scrollHeight - list.clientHeight,
+      );
+    };
+    /** Put the view at its resting place, at once, when it is following. */
+    function rest() {
+      if (!list || !tipAttached.value) return;
+      const to = resting();
+      if (to === null || Math.abs(list.scrollTop - to) <= 1) return;
+      // At once: the list scrolls smoothly by its own style, and a move
+      // that is still animating when the next words arrive falls behind.
+      moveList(list, to);
+      put = list.scrollTop;
     }
-    if (!tipAttached.value) return;
-    // A turn that JUST started has nothing to follow - the pearl idles right
-    // under the question, and the send anchor owns the view. On narrow
-    // screens the wrapped question pushes the pearl below the fold, and
-    // following it here yanked the question straight back off the top.
-    // Follow only once there is real progress to track.
-    const last = props.messages[props.messages.length - 1];
-    if (last?.agentTurn && !(last.agentLog ?? []).length && !last.content) return;
-    requestAnimationFrame(async () => {
-      const tip = await tipBelowFold();
-      if (tip?.below) tip.el.scrollIntoView({ behavior: 'auto', block: 'end' });
+    const scrolled = () => {
+      if (!list || Math.abs(list.scrollTop - put) <= 1) return;
+      const to = resting();
+      if (to !== null) tipAttached.value = atRest(list.scrollTop, to);
+    };
+    const follow = () => {
+      tipAttached.value = true;
+      rest();
+    };
+    // A conversation opened on a message that was found rests there.
+    const leave = () => {
+      tipAttached.value = false;
+    };
+    /** The list as it is on the page now (opening a project puts a new one there). */
+    const attach = () => {
+      if (list?.isConnected && watched?.isConnected) return;
+      list?.removeEventListener("scroll", scrolled);
+      sizes.disconnect();
+      list = document.querySelector("[data-chat-list]") as HTMLElement | null;
+      watched = list?.firstElementChild ?? null;
+      if (!list || !watched) return;
+      list.addEventListener("scroll", scrolled, { passive: true });
+      sizes.observe(watched);
+      sizes.observe(list);
+      rest();
+    };
+    attach();
+    const checking = setInterval(attach, 400);
+    window.addEventListener("yoai-view-follow", follow);
+    window.addEventListener("yoai-view-leave", leave);
+    cleanup(() => {
+      clearInterval(checking);
+      sizes.disconnect();
+      list?.removeEventListener("scroll", scrolled);
+      window.removeEventListener("yoai-view-follow", follow);
+      window.removeEventListener("yoai-view-leave", leave);
     });
   });
 
-  const handleScroll = $(async () => {
-    if (!props.agentStreaming) return;
-    const tip = await tipBelowFold();
-    if (tip) tipAttached.value = !tip.below;
-  });
-
   const jumpToTip = $(() => {
-    tipAttached.value = true;
     // The rail's own scroller (Detailed while working) jumps to its newest
     // row too, or the page lands on the pearl with the rows still hidden.
     window.dispatchEvent(new CustomEvent("yoai-rail-jump"));
-    tipRef.value?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    window.dispatchEvent(new CustomEvent("yoai-view-follow"));
   });
 
   // Create QRL setters from signals for child components that expect QRL callbacks
@@ -229,7 +281,7 @@ export default component$<ChatContainerProps>((props) => {
     <div class="flex-1 flex flex-col min-h-0">
       {/* Global select-to-remember chip (one listener; no per-message chrome). */}
       <SelectionRemember />
-      <div class="flex-1 overflow-y-auto p-4 scroll-smooth relative" onScroll$={handleScroll}>
+      <div class="flex-1 overflow-y-auto p-4 scroll-smooth relative" data-chat-list>
         <ConversationView
           messages={props.messages}
           messagesEndRef={props.messagesEndRef}

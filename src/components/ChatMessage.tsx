@@ -8,6 +8,7 @@ import {
   $,
 } from '@builder.io/qwik';
 import 'highlight.js/styles/vs2015.css';
+import { anchorTop, moveList } from '../utils/viewFollow';
 import { renderMarkdown } from '../utils/renderMarkdown';
 import { Message } from '../types';
 import {
@@ -1078,29 +1079,10 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
   // Agent work rail: collapsed-stub expansion, shared by the stub itself
   // and the action bar's Steps button.
   const agentRailOpen = useSignal(false);
-  const agentWasLoading = useSignal(false);
 
-  // Settle-on-fold: when an agent turn finishes, its story collapses to the
-  // stub - a large height change no matter what. Use that moment for one
-  // deliberate move: question, stub, and the answer's first lines to the
-  // top, the same resting position every turn. Agent turns only.
-  // eslint-disable-next-line qwik/no-use-visible-task
-  useVisibleTask$(({ track }) => {
-    const loading = track(() => props.message.isLoading);
-    if (
-      props.message.agentTurn &&
-      agentWasLoading.value &&
-      !loading &&
-      props.isLast &&
-      rootRef.value
-    ) {
-      requestAnimationFrame(() => {
-        const question = rootRef.value?.previousElementSibling as HTMLElement | null;
-        question?.scrollIntoView({ behavior: 'auto', block: 'start' });
-      });
-    }
-    agentWasLoading.value = !!loading;
-  });
+  // When an agent turn finishes, its story collapses to the stub: a large
+  // change in height. The view follows it as it follows any other (see
+  // ChatContainer): nothing here moves it.
 
   const statusMessages = [
     'Synthesizing information',
@@ -1305,8 +1287,15 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
         if (container && props.isLast && props.message.role === 'assistant') {
           root.style.minHeight = `${container.clientHeight}px`;
         }
-        const question = root.previousElementSibling as HTMLElement | null;
-        question?.scrollIntoView({ behavior: 'instant', block: 'start' });
+        // The list itself is moved, to the place the view's one rule
+        // gives a new question (utils/viewFollow), and the view is told
+        // to follow from there.
+        const question = (root.previousElementSibling as HTMLElement | null) ?? root;
+        if (container) {
+          const top = container.getBoundingClientRect().top - container.scrollTop;
+          moveList(container, Math.max(0, anchorTop(question.getBoundingClientRect().top - top, root.getBoundingClientRect().top - top, container.clientHeight)));
+        }
+        window.dispatchEvent(new CustomEvent('yoai-view-follow'));
       });
     }
   });
@@ -1782,6 +1771,10 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
         )}
 
       </div>
+      {/* The end of the reply's own content: under it is only the space
+          kept so a new question can reach the top of the page. The view
+          follows this, not the bottom of that space. */}
+      <div data-reply-end="1" />
     </div>
   );
 });
