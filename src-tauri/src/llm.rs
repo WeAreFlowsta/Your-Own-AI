@@ -6614,11 +6614,17 @@ pub(crate) async fn second_seat_gives_way(app: &AppHandle, why: &str) -> bool {
     true
 }
 
-/// A turn's size in tokens, from what it sends and the reply it allows:
-/// a careful over-count (three characters to a token) for deciding
-/// whether the second seat's room holds it.
+/// The room kept for the reply when deciding whether the second seat
+/// holds a turn. The chat allows a reply as long as its whole room, which
+/// no turn uses: counted in full, every turn would outgrow the seat.
+const SECOND_SEAT_REPLY_ROOM: u64 = 2048;
+
+/// A turn's size in tokens, from what it sends and the reply it allows
+/// (up to the room kept for a reply): a careful over-count of what is
+/// sent (three characters to a token) for deciding whether the second
+/// seat's room holds it.
 pub(crate) fn turn_tokens_estimate(sent_chars: usize, reply_tokens: u64) -> u64 {
-    (sent_chars as u64).div_ceil(3) + reply_tokens
+    (sent_chars as u64).div_ceil(3) + reply_tokens.min(SECOND_SEAT_REPLY_ROOM)
 }
 
 /// Does a turn of this size outgrow the room its model has in the second
@@ -9177,6 +9183,10 @@ mod load_turn_tests {
         // Three characters to a token, and the reply it allows.
         assert_eq!(turn_tokens_estimate(9_000, 1_024), 4_024);
         assert_eq!(turn_tokens_estimate(0, 400), 400);
+        // The chat allows a reply as long as its whole room: the room kept
+        // for a reply is what counts, or an ordinary turn would not fit.
+        assert_eq!(turn_tokens_estimate(3_000, 8_192), 1_000 + 2_048);
+        assert!(turn_tokens_estimate(3_000, 8_192) < 8_192);
         SEAT_FLAGS[SECOND].ctx_size.store(8192, std::sync::atomic::Ordering::Relaxed);
         assert!(!outgrows_second_seat(SECOND, 8_192));
         assert!(outgrows_second_seat(SECOND, 8_193));
