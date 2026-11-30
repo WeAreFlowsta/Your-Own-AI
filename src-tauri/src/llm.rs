@@ -6439,11 +6439,28 @@ pub(crate) fn may_load_beside(reason: &str, with_vision: bool) -> bool {
 /// the room its model had in the second seat.
 static SWAP_NEXT_LOAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Models that could not be loaded beside another in this run of the app.
+/// The sums said they fit and the load failed: a second try costs the
+/// same wait and fails the same way, so they are swapped from then on.
+static FAILED_BESIDE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn failed_beside(filename: &str) -> bool {
+    FAILED_BESIDE.lock().map(|f| f.iter().any(|m| m == filename)).unwrap_or(false)
+}
+
+fn note_failed_beside(filename: &str) {
+    if let Ok(mut f) = FAILED_BESIDE.lock() {
+        if !f.iter().any(|m| m == filename) {
+            f.push(filename.to_string());
+        }
+    }
+}
+
 /// The room `filename` would be given beside the model in hand, when it may
 /// be loaded there and fits. None: swap.
 pub(crate) async fn room_to_load_beside(app: &AppHandle, state: &LLMState, filename: &str, with_vision: bool, reason: &str) -> Option<u64> {
     use std::sync::atomic::Ordering::SeqCst;
-    if SWAP_NEXT_LOAD.swap(false, SeqCst) || !may_load_beside(reason, with_vision) || !second_seat_allowed(app) {
+    if SWAP_NEXT_LOAD.swap(false, SeqCst) || !may_load_beside(reason, with_vision) || !second_seat_allowed(app) || failed_beside(filename) {
         return None;
     }
     // A model in hand, up, and not this one.
@@ -6483,8 +6500,36 @@ pub(crate) async fn room_to_load_beside(app: &AppHandle, state: &LLMState, filen
     room
 }
 
+/// Start the second seat's engine with `filename`, on the standard engine
+/// or (when `allow_mlx`, and the model has an MLX version) on MLX.
+async fn start_second_seat(app_handle: &AppHandle, state: &State<'_, LLMState>, filename: &str, ctx: u64, allow_mlx: bool) -> Result<(), String> {
+    use std::sync::atomic::Ordering::SeqCst;
+    *state.seat(SECOND).is_server_running.lock().await = false;
+    *state.seat(SECOND).loading_model.lock().await = Some(filename.to_string());
+    SEAT_FLAGS[SECOND].max_ctx_next_load.store(ctx as u32, SeqCst);
+    SEAT_FLAGS[SECOND].min_ctx_next_load.store(0, SeqCst);
+    SEAT_FLAGS[SECOND].force_gguf_next_load.store(!allow_mlx, SeqCst);
+    let started = start_engine(SECOND, app_handle.clone(), state.clone(), Some(filename.to_string()), false).await;
+    *state.seat(SECOND).loading_model.lock().await = None;
+    SEAT_FLAGS[SECOND].max_ctx_next_load.store(0, SeqCst);
+    SEAT_FLAGS[SECOND].force_gguf_next_load.store(false, SeqCst);
+    if started.is_err() {
+        // Nothing is left half up in the seat.
+        if let Some(child) = state.seat(SECOND).server_process.lock().await.take() {
+            let _ = child.kill();
+        }
+        *state.seat(SECOND).is_server_running.lock().await = false;
+        *state.seat(SECOND).current_model.lock().await = None;
+        seat_holds_nothing(SECOND);
+        invalidate_vram_cache().await;
+    }
+    started
+}
+
 /// Load `filename` into the second seat with `ctx` of conversation room.
-/// The model in hand and the helpers are left as they are.
+/// The model in hand and the helpers are left as they are. A model with an
+/// MLX version is served by MLX there, as it is in the first seat; if that
+/// does not start, the standard engine is tried once before giving up.
 pub(crate) async fn load_beside(app_handle: &AppHandle, state: &State<'_, LLMState>, filename: &str, ctx: u64) -> Result<(), String> {
     use std::sync::atomic::Ordering::SeqCst;
     // A model already there gives its seat up.
@@ -6492,32 +6537,31 @@ pub(crate) async fn load_beside(app_handle: &AppHandle, state: &State<'_, LLMSta
         log::info!("[LLM] the second seat gives up its model for '{filename}'");
         stop_engine(state, SECOND).await.ok();
     }
-    *state.seat(SECOND).is_server_running.lock().await = false;
-    *state.seat(SECOND).loading_model.lock().await = Some(filename.to_string());
-    SEAT_FLAGS[SECOND].max_ctx_next_load.store(ctx as u32, SeqCst);
-    SEAT_FLAGS[SECOND].min_ctx_next_load.store(0, SeqCst);
-    // The engine that runs every model file here; another engine kind in
-    // this seat is not proven yet.
-    SEAT_FLAGS[SECOND].force_gguf_next_load.store(true, SeqCst);
-    let started = start_engine(SECOND, app_handle.clone(), state.clone(), Some(filename.to_string()), false).await;
-    *state.seat(SECOND).loading_model.lock().await = None;
-    SEAT_FLAGS[SECOND].max_ctx_next_load.store(0, SeqCst);
-    SEAT_FLAGS[SECOND].force_gguf_next_load.store(false, SeqCst);
+    let mlx = crate::mlx_artifacts::serving_dir_for(app_handle, filename).is_some();
+    let mut started = start_second_seat(app_handle, state, filename, ctx, mlx).await;
+    if let (true, Err(e)) = (mlx, &started) {
+        log::warn!("[LLM] '{filename}' did not start on MLX beside the model in hand ({e}): trying the standard engine there");
+        started = start_second_seat(app_handle, state, filename, ctx, false).await;
+    }
     match started {
         Ok(()) => {
             *state.seat(SECOND).current_model.lock().await = Some(filename.to_string());
+            // An engine start that measures nothing (MLX) leaves the seat
+            // with no figure: the sum that let the model in stands for it.
+            if SEAT_FLAGS[SECOND].held_vram_mib.load(SeqCst) == 0 && SEAT_FLAGS[SECOND].held_ram_mib.load(SeqCst) == 0 {
+                let predicted_mib = get_models_dir(app_handle)
+                    .ok()
+                    .map(|dir| dir.join(filename))
+                    .and_then(|path| crate::gguf::read_meta(&path).ok().map(|meta| (crate::fit::model_bytes_on_disk(&path, &meta), meta)))
+                    .map_or(0, |(size, meta)| (crate::fit::model_need(&meta, size, ctx).2 * 1024.0) as u64);
+                let on_card = crate::fit::machine_figures(app_handle).await.free_vram_gb.is_some();
+                if on_card { &SEAT_FLAGS[SECOND].held_vram_mib } else { &SEAT_FLAGS[SECOND].held_ram_mib }.store(predicted_mib, SeqCst);
+            }
             log::info!("[LLM] '{filename}' is ready beside the model in hand");
             Ok(())
         }
         Err(e) => {
-            // Nothing is left half up in the seat.
-            if let Some(child) = state.seat(SECOND).server_process.lock().await.take() {
-                let _ = child.kill();
-            }
-            *state.seat(SECOND).is_server_running.lock().await = false;
-            *state.seat(SECOND).current_model.lock().await = None;
-            seat_holds_nothing(SECOND);
-            invalidate_vram_cache().await;
+            note_failed_beside(filename);
             Err(e)
         }
     }
@@ -9165,6 +9209,16 @@ mod load_turn_tests {
         seat_holds_nothing(SECOND);
         assert_eq!(second_seat_holds_gb(), (0.0, 0.0));
         assert_eq!(SEAT_FLAGS[FIRST].free_after_load_mib.load(std::sync::atomic::Ordering::SeqCst), 0, "the figure from before no longer describes the card");
+    }
+
+    #[test]
+    fn a_model_that_failed_beside_another_is_remembered_for_this_run() {
+        assert!(!failed_beside("made-up-a.gguf"));
+        note_failed_beside("made-up-a.gguf");
+        note_failed_beside("made-up-a.gguf");
+        assert!(failed_beside("made-up-a.gguf"));
+        assert!(!failed_beside("made-up-b.gguf"));
+        assert_eq!(FAILED_BESIDE.lock().unwrap().iter().filter(|m| m.as_str() == "made-up-a.gguf").count(), 1);
     }
 
     #[test]
