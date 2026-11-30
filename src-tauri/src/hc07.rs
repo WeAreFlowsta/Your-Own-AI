@@ -542,6 +542,25 @@ impl Cells07 {
         self.entries_all_counted(agent_hex, conversation_anchor).await.map(|(items, _, _)| items)
     }
 
+    /// [`Self::entries_all`], with `each_page` as the longest one page may
+    /// take: a conversation of many pages is given the time its length
+    /// needs, and a page that stalls still ends the read.
+    pub async fn entries_all_paced(&self, agent_hex: &str, conversation_anchor: &ExternalHash, each_page: std::time::Duration) -> Result<Vec<(RecordView, Vec<u8>)>, String> {
+        let mut out = Vec::new();
+        let mut after = None;
+        loop {
+            let input = EntriesPage { conversation_anchor: conversation_anchor.clone(), after, limit: 500 };
+            let page = tokio::time::timeout(each_page, self.entries_page(agent_hex, &input))
+                .await
+                .unwrap_or_else(|_| Err(format!("no answer within {} s", each_page.as_secs())))?;
+            out.extend(page.items);
+            match page.next {
+                Some(n) => after = Some(n),
+                None => return Ok(out),
+            }
+        }
+    }
+
     /// [`Self::entries_all`], with how many entries the conversation lists
     /// and how many of those have no record on this device yet.
     pub async fn entries_all_counted(&self, agent_hex: &str, conversation_anchor: &ExternalHash) -> Result<(Vec<(RecordView, Vec<u8>)>, u32, u32), String> {

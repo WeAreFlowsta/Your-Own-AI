@@ -1817,9 +1817,10 @@ async fn entries_sealed(manager: &crate::holochain::HolochainManager, key: &[u8;
         }
         BackupSource::V07 => {
             let anchor = holochain_types::prelude::ExternalHash::from_raw_32(crate::transcript_ids::conversation_anchor(key, conversation_id).to_vec());
-            let items = tokio::time::timeout(timeout, crate::hc07::app_cells().entries_all(agent, &anchor))
-                .await
-                .unwrap_or_else(|_| Err(format!("no answer within {} s", timeout.as_secs())))?;
+            // The time is each page's (500 messages), as on the 0.6 line: a
+            // conversation of many thousand messages needs more than one
+            // page's time in all, and was cut off by it.
+            let items = crate::hc07::app_cells().entries_all_paced(agent, &anchor, timeout).await?;
             Ok(items.iter().filter_map(|(view, _)| sealed_v2(key, view)).collect())
         }
     }
