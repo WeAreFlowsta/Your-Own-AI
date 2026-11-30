@@ -779,7 +779,20 @@ export default component$(() => {
         } else {
           loaded = await loadConversationMessages(target.agentKey, target.hash, ai, target.source);
         }
-        while (loaded.messages.length === 0 && !loaded.failed && !loaded.copiedFrom && !turnHere && emptyMayBeWarmup() && resumeGeneration.value === gen) {
+        // Nothing yet, and the records may still be loading (just after the
+        // app starts), or the read ran out of time on a computer that is
+        // busy: it is asked again, where the person can see it is still
+        // opening, until it answers, they start something else, or ten
+        // minutes pass. A read that was refused for the conversation's
+        // length is not asked again: it opens from the kept words, below.
+        const openingSince = Date.now();
+        const ranOutOfTime = () => !!loaded.failed && !loaded.tooLong && Date.now() - openingSince < 600_000;
+        const startedElse = () => chatState.messages.length > 0 || chatState.isLoading;
+        while (
+          loaded.messages.length === 0 && !loaded.tooLong && !loaded.copiedFrom && !turnHere &&
+          (loaded.failed ? ranOutOfTime() : emptyMayBeWarmup()) &&
+          resumeGeneration.value === gen && !startedElse()
+        ) {
           resumeState.value = "warming";
           await new Promise((r) => setTimeout(r, WARMUP_POLL_MS));
           loaded = await loadConversationMessages(target.agentKey, target.hash, ai, target.source);
