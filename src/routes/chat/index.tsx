@@ -7,7 +7,7 @@ import { toggleAgentView } from "../../utils/agentView";
  * Migrated from React ChatPage.tsx
  */
 
-import { useComputed$, component$, useSignal, useContext, useVisibleTask$, $, useTask$ } from "@builder.io/qwik";
+import { useComputed$, component$, useSignal, useContext, useVisibleTask$, $, useTask$, useStore } from "@builder.io/qwik";
 import { type DocumentHead, useNavigate } from "@builder.io/qwik-city";
 import { invoke } from "@tauri-apps/api/core";
 import { setMedicalOnlineAlways } from "../../utils/medicalModel";
@@ -27,6 +27,10 @@ import {
   listAllConversations,
   listAllConversationsCached,
   loadConversationMessages,
+  loadConversationFromText,
+  messagesFromText,
+  LONG_FROM_TEXT,
+  TEXT_PAGE,
   getConversationFolder,
   rememberConversationFolder,
   rememberReadWithoutFolder,
@@ -43,7 +47,7 @@ import {
   withoutUnansweredPlaceholder,
 } from "../../utils/conversationResume";
 import { emptyMayBeWarmup, noteRecordsSeen, WARMUP_POLL_MS } from "../../utils/recordsWarmup";
-import { getConversationArrival, getConversations, getHistoryArrival, waitForHolochainReady } from "../../utils/holochainTranscripts";
+import { fillConversationText, getConversationArrival, getConversations, getConversationText, getConversationTextPage, getHistoryArrival, waitForHolochainReady } from "../../utils/holochainTranscripts";
 
 /** How often a copy on screen (an item in the open drawer, or the
  *  conversation open read-only) asks whether its records have arrived. */
@@ -469,6 +473,16 @@ export default component$(() => {
   // "Open what is here" on a partly arrived conversation: the resume
   // generation it was asked for.
   const openPartial = useSignal(0);
+  // A long conversation opened from the words kept on this computer shows
+  // its newest part: the conversation, the sequence of the first message
+  // on the page, and whether earlier ones are still to show. They are put
+  // above as the person goes up, and a first few by themselves.
+  const earlier = useStore<{ hash: string | null; firstSeq: number; more: boolean; busy: boolean; servedBy?: string }>({
+    hash: null,
+    firstSeq: 0,
+    more: false,
+    busy: false,
+  });
   // The drawer's line while history from another device is still on its way.
   const historyArriving = useSignal<string | null>(null);
   // A resume whose records read came back empty/failed - shown as a
@@ -581,6 +595,72 @@ export default component$(() => {
 
   /** Re-enter a conversation: rebuild the messages from its transcript and
    *  keep appending to the same hash. */
+  /** Put the messages before the first one on the page above it, from the
+   *  words kept on this computer, keeping what the person is looking at
+   *  where it is. */
+  const showEarlier = $(async () => {
+    const hash = earlier.hash;
+    if (!hash || hash !== chatState.conversationHash || !earlier.more || earlier.busy) return;
+    earlier.busy = true;
+    try {
+      const page = await getConversationTextPage(hash, earlier.firstSeq, TEXT_PAGE);
+      if (earlier.hash !== hash || chatState.conversationHash !== hash) return;
+      if (page.length === 0) {
+        earlier.more = false;
+        return;
+      }
+      const container = messagesEndRef.value?.closest(".overflow-y-auto") as HTMLElement | null;
+      const fromBottom = container ? container.scrollHeight - container.scrollTop : 0;
+      const shown = container?.querySelectorAll('[data-testid="chat-message"]').length ?? 0;
+      const first = page[0].sequence;
+      chatState.messages = [...messagesFromText(page, selectedAi.value, earlier.servedBy), ...chatState.messages];
+      earlier.firstSeq = first;
+      earlier.more = first > 0;
+      if (!container) return;
+      // Once the new messages are on the page, the view goes back to the
+      // same distance from the end: nothing moves under the person. Set at
+      // once, not animated (the list scrolls smoothly by its own style).
+      for (let tries = 0; tries < 40; tries++) {
+        await new Promise((r) => requestAnimationFrame(() => r(null)));
+        if (container.querySelectorAll('[data-testid="chat-message"]').length > shown) break;
+      }
+      const smooth = container.style.scrollBehavior;
+      container.style.scrollBehavior = "auto";
+      container.scrollTop = container.scrollHeight - fromBottom;
+      container.style.scrollBehavior = smooth;
+    } finally {
+      earlier.busy = false;
+    }
+  });
+
+  // Earlier messages of a long conversation: a first few by themselves once
+  // it has opened, and the rest as the person nears the top of what is here.
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(({ track, cleanup }) => {
+    const hash = track(() => earlier.hash);
+    if (!hash) return;
+    // Heard on the document as the list's own scroll passes down to it:
+    // the list may not be on the page yet when the conversation opens.
+    const near = () => {
+      const container = messagesEndRef.value?.closest(".overflow-y-auto") as HTMLElement | null;
+      if (container && container.scrollTop < 1500) void showEarlier();
+    };
+    document.addEventListener("scroll", near, { capture: true, passive: true });
+    // By themselves, up to a few screens of them: more than that on the
+    // page costs the page its speed, and is one scroll away.
+    const filling = setInterval(() => {
+      if (earlier.hash !== hash || !earlier.more || chatState.messages.length >= TEXT_PAGE * 3) {
+        clearInterval(filling);
+        return;
+      }
+      if (!chatState.isLoading) void showEarlier();
+    }, 1200);
+    cleanup(() => {
+      document.removeEventListener("scroll", near, { capture: true });
+      clearInterval(filling);
+    });
+  });
+
   /** Unconditional instant jump to the newest message - for OPENING a
    *  conversation, where "continue where I left off" lives at the bottom.
    *  Fires once per open, before the user starts reading, so it does not
@@ -662,6 +742,7 @@ export default component$(() => {
         // the next click, chunk cached, opened fine).
         await resetChat();
         copiedFrom.value = null;
+        earlier.hash = null;
         // A reply of this conversation still running at the root (or done
         // moments ago): show it NOW - setting the hash makes `attached`
         // render it - and read the records behind it. A records read while
@@ -685,11 +766,51 @@ export default component$(() => {
         // SUCCEED empty while the cell loads its records. Bailing silently
         // there made "Continue" a dead click - poll through the window with
         // a visible state instead (utils/recordsWarmup).
-        loaded = await loadConversationMessages(target.agentKey, target.hash, ai, target.source);
-        while (loaded.messages.length === 0 && !loaded.copiedFrom && !turnHere && emptyMayBeWarmup() && resumeGeneration.value === gen) {
+        // An imported conversation of many messages opens from the words
+        // this computer keeps of it (it has nothing else: no sources, no
+        // steps): its newest part at once, in place of a read of every
+        // record, which takes minutes at that length.
+        const imported = !!target.source?.startsWith("import:");
+        const servedBy = imported ? "imported" : undefined;
+        const kept = imported && !turnHere ? await getConversationText(target.hash) : null;
+        if (kept && kept.whole && kept.held >= LONG_FROM_TEXT) {
+          loaded = await loadConversationFromText(target.hash, ai, kept, servedBy, target.seq);
+          uiLog(`resume ${who}: a long conversation, opened from the ${kept.held.toLocaleString()} messages kept here`);
+        } else {
+          loaded = await loadConversationMessages(target.agentKey, target.hash, ai, target.source);
+        }
+        while (loaded.messages.length === 0 && !loaded.failed && !loaded.copiedFrom && !turnHere && emptyMayBeWarmup() && resumeGeneration.value === gen) {
           resumeState.value = "warming";
           await new Promise((r) => setTimeout(r, WARMUP_POLL_MS));
           loaded = await loadConversationMessages(target.agentKey, target.hash, ai, target.source);
+        }
+        // Too long to read whole, and its words are not all kept here yet:
+        // they are read now, a part at a time, where the person can see how
+        // far it has got, and the conversation opens when they are in.
+        if (loaded.tooLong && !turnHere) {
+          const listed = loaded.tooLong;
+          uiLog(`resume ${who}: ${listed.toLocaleString()} messages, too long to read whole - reading its words to this computer`);
+          let filled: Awaited<ReturnType<typeof fillConversationText>> | undefined;
+          // All of it kept here already: it opens now, and the read that
+          // looks for anything newer goes on behind it.
+          const have = await getConversationText(target.hash);
+          const read = fillConversationText(target.agentKey, target.hash);
+          if (have && have.whole && have.held >= listed) filled = have;
+          else void read.then((f) => { filled = f; });
+          const superseded = () => resumeGeneration.value !== gen || chatState.messages.length > 0 || chatState.isLoading;
+          while (filled === undefined && !superseded()) {
+            const now = await getConversationText(target.hash);
+            arrivalNote.value = {
+              what: "Opening a long conversation…",
+              then: `${(now?.held ?? 0).toLocaleString()} of ${(now?.listed || listed).toLocaleString()} messages read. It opens here by itself.`,
+              partial: false,
+            };
+            resumeState.value = "arriving";
+            await new Promise((r) => setTimeout(r, 1500));
+          }
+          if (filled && !superseded()) {
+            loaded = await loadConversationFromText(target.hash, ai, filled, servedBy, target.seq);
+          }
         }
         // Not all of it is on this computer: its messages (all, or the
         // rest) are on another of the person's devices and arrive by
@@ -701,6 +822,10 @@ export default component$(() => {
         const waitingSince = Date.now();
         let waited = false;
         while (!turnHere && !movedOn() && openPartial.value !== gen && Date.now() - waitingSince < ARRIVAL_MAX_MS) {
+          // A read that failed says nothing about where the messages are:
+          // the plain "taking longer than usual" line below, never a wait
+          // for another computer.
+          if (loaded.failed || loaded.fromText) break;
           let note: { what: string; then: string; partial: boolean } | null = null;
           const none = loaded.messages.length === 0;
           if (loaded.copiedFrom) {
@@ -866,6 +991,11 @@ export default component$(() => {
       chatState.conversationHash = target.hash;
       chatState.cacheKey = target.hash;
       chatState.messageSequence = nextSequence;
+      earlier.hash = loaded.fromText ? target.hash : null;
+      earlier.firstSeq = loaded.fromText?.firstSeq ?? 0;
+      earlier.more = !!loaded.fromText?.more;
+      earlier.busy = false;
+      earlier.servedBy = target.source?.startsWith("import:") ? "imported" : undefined;
       // Land on the last message - it's where continuing happens; a search
       // hit lands on the message it found instead.
       if (typeof target.seq === "number") {
@@ -885,18 +1015,41 @@ export default component$(() => {
         aiId: ai.id,
         title: firstUser?.content.slice(0, 80) ?? "Conversation",
       });
-      // Worked in a folder? Ask before switching the workspace - never
-      // silently swap it. The transcript's own record wins; the client map
-      // covers conversations from before the transcript carried it.
+      // Worked in a folder? Its project is opened with it. The transcript's
+      // own record wins; the client map covers conversations from before
+      // the transcript carried it.
       // A folder the person chose for it on THIS computer comes first: the
       // record names the path on the computer that wrote it, which may be
       // another of theirs.
       const here = async (p?: string) => !!p && (await invoke<boolean>("path_is_dir", { path: p }).catch(() => false));
       const chosenHere = getConversationFolder(target.hash);
-      const folder = (await here(chosenHere)) ? chosenHere : (folderPath ?? chosenHere);
+      let folder = (await here(chosenHere)) ? chosenHere : (folderPath ?? chosenHere);
+      // No folder of its own on this computer (an imported session, or a
+      // conversation from another of the person's computers): the folder
+      // of its project here, when there is one.
+      if (!(await here(folder))) {
+        const found = await invoke<string | null>("conversation_project_folder", {
+          agentKey: target.agentKey,
+          conversationHash: target.hash,
+          knownFolders: readRecentFolders(),
+        }).catch(() => null);
+        if (found) folder = found;
+      }
       if (folder && !folder.includes("tool-sessions") && folder !== agentState.folderPath && resumeGeneration.value === gen) {
         if (await here(folder)) {
-          resumeFolderAsk.value = folder;
+          // Opening a conversation is the person saying which project they
+          // want: it opens at once. The one time it asks first is while
+          // the project that is open still has work running, so that work
+          // is never cut off under them. Without the add-on that runs
+          // projects, the conversation is simply read.
+          if (!buildInstalled.value) {
+            uiLog(`resume ${who}: its project is here; the project add-on is not installed, so it is read`);
+          } else if (agentState.folderPath && liveAgentTurn()) {
+            resumeFolderAsk.value = folder;
+          } else {
+            uiLog(`resume ${who}: opening its project`);
+            await openFolder$(folder);
+          }
         } else if (!readsWithoutFolder(target.hash)) {
           // Its folder is not on this computer: say where it is and let the
           // person point at it here, or read without it. Never made, never
@@ -3324,14 +3477,15 @@ export default component$(() => {
         }}
       />
 
-      {/* Resumed a conversation that worked in a folder: ask before
-          switching the workspace - never silently swap it. */}
+      {/* Resumed a conversation that worked in another folder while the
+          open project still has work running: ask before taking its place.
+          With nothing running, the project opens at once (see the resume). */}
       <ConfirmModal
         isOpen={resumeFolderAsk.value !== null}
         title="Open this conversation's project?"
         message={`This conversation worked in ${
-          resumeFolderAsk.value?.split("/").filter(Boolean).pop() ?? "a folder"
-        }. Open that project to keep building?`}
+          resumeFolderAsk.value?.split(/[\\/]/).filter(Boolean).pop() ?? "a folder"
+        }. Your AI is still working in the project that is open. Open this conversation's project in its place?`}
         confirmLabel="Open project"
         cancelLabel="Just read"
         onConfirm$={async () => {

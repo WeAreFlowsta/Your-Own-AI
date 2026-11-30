@@ -5,7 +5,7 @@
  * as living navigation.
  */
 import { v4 as uuidv4 } from "uuid";
-import { getConversations, getConversationsCached, getCopyTranscript, getTranscript } from "./holochainTranscripts";
+import { getConversations, getConversationsCached, getConversationTextPage, getCopyTranscript, readTranscript, tooLongFor, type ConversationText, type ConversationTextEntry } from "./holochainTranscripts";
 import type {
   HolochainConversation,
   HolochainTranscriptEntry,
@@ -133,11 +133,18 @@ export async function loadConversationMessages(
   conversationHash: string,
   ai: SelectedAiModel,
   source?: string | null,
-): Promise<{ messages: Message[]; nextSequence: number; folderPath?: string; copiedFrom?: string }> {
+): Promise<LoadedConversation> {
   const copiedFrom = copiedFromDevice({ source });
-  const entries = copiedFrom
-    ? await getCopyTranscript(conversationHash, copiedFrom)
-    : await getTranscript(agentKey, conversationHash);
+  // A read that failed is not an empty conversation: `failed` says why.
+  let failed: string | undefined;
+  let entries: HolochainTranscriptEntry[];
+  if (copiedFrom) {
+    entries = await getCopyTranscript(conversationHash, copiedFrom);
+  } else {
+    const read = await readTranscript(agentKey, conversationHash);
+    entries = read.entries;
+    failed = read.failed;
+  }
   // Two devices that appended while apart can share a sequence number:
   // time, then the hash, settles the order the same way everywhere.
   entries.sort((a, b) => a.sequence - b.sequence || a.timestamp - b.timestamp || a.hash.localeCompare(b.hash));
@@ -243,7 +250,74 @@ export async function loadConversationMessages(
       error: UNANSWERED_PLACEHOLDER,
     });
   }
-  return { messages, nextSequence, folderPath, copiedFrom: copiedFrom ?? undefined };
+  return { messages, nextSequence, folderPath, copiedFrom: copiedFrom ?? undefined, failed, tooLong: tooLongFor(failed) };
+}
+
+/** A conversation as the chat page takes it. */
+export interface LoadedConversation {
+  messages: Message[];
+  nextSequence: number;
+  folderPath?: string;
+  copiedFrom?: string;
+  /** The read itself failed (so no messages does not mean an empty conversation). */
+  failed?: string;
+  /** It failed because the conversation is too long to read whole: how many messages it lists. */
+  tooLong?: number;
+  /** Opened from the words kept on this computer, a part at a time: the
+   *  sequence of the first message here, with earlier ones still to show. */
+  fromText?: { firstSeq: number; more: boolean };
+}
+
+/** How many messages of a long conversation are put on the page at a time. */
+export const TEXT_PAGE = 200;
+/** The most messages put on the page to reach a search hit. */
+export const TEXT_HIT_REACH = 1000;
+/** A conversation with this many messages kept opens from them, its newest
+ *  part first, in place of a read of every record. */
+export const LONG_FROM_TEXT = 1000;
+
+/** Messages for the chat page from the words this computer keeps. */
+export function messagesFromText(entries: ConversationTextEntry[], ai: SelectedAiModel, servedBy?: string): Message[] {
+  return entries.map((e): Message =>
+    e.role === "user"
+      ? { id: uuidv4(), sequence: e.sequence, role: "user", content: e.content, model: "user" }
+      : {
+          id: uuidv4(),
+          sequence: e.sequence,
+          role: "assistant",
+          content: e.content,
+          model: ai.id,
+          aiLabel: ai.label,
+          aiImageUrl: ai.imageUrl || undefined,
+          servedBy,
+          stopped: e.stopped || undefined,
+        },
+  );
+}
+
+/** A part of a long conversation, from the words kept on this computer:
+ *  its newest messages, back to `aroundSeq` (a search hit) when given. The
+ *  next message's sequence comes from the newest one kept. */
+export async function loadConversationFromText(
+  conversationHash: string,
+  ai: SelectedAiModel,
+  text: ConversationText,
+  servedBy?: string,
+  aroundSeq?: number,
+): Promise<LoadedConversation> {
+  // A search hit: from a little before it to the newest message, when that
+  // is not too many to put on the page; a hit further back opens the newest
+  // part, and the hit is reached by going up.
+  const reach = typeof aroundSeq === "number" ? text.last_seq - aroundSeq + 60 : 0;
+  const limit = reach > TEXT_PAGE && reach <= TEXT_HIT_REACH ? reach : TEXT_PAGE;
+  const entries = await getConversationTextPage(conversationHash, null, limit);
+  const messages = messagesFromText(entries, ai, servedBy);
+  const firstSeq = entries.length > 0 ? entries[0].sequence : 0;
+  return {
+    messages,
+    nextSequence: text.last_seq + 1,
+    fromText: { firstSeq, more: entries.length > 0 && firstSeq > 0 },
+  };
 }
 
 /** A resend from an offer or a retry (just this once, dig deeper, answer

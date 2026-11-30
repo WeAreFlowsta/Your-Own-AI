@@ -101,6 +101,47 @@ pub(crate) fn save(profile_root: &Path, records: &Records) -> Result<(), String>
     std::fs::rename(&beside, &path).map_err(|e| e.to_string())
 }
 
+/// The folder, on this computer, of the project a conversation was held in.
+/// A session imported here names its own folder; any other conversation
+/// that carries a project's identity (imported on another computer, or by
+/// hand) is matched to a folder already known here with the same identity.
+/// None when there is no such folder: a path is never guessed.
+pub(crate) fn folder_here(
+    records: &Records,
+    conversation: &str,
+    project: Option<&str>,
+    known: &[String],
+    is_folder: &dyn Fn(&str) -> bool,
+    identity_of: &dyn Fn(&str) -> String,
+) -> Option<String> {
+    let imported = records.sessions.iter().filter(|s| s.conversation == conversation).filter_map(|s| s.folder.clone()).find(|f| is_folder(f));
+    if imported.is_some() {
+        return imported;
+    }
+    let project = project.filter(|p| !p.is_empty())?;
+    known.iter().find(|f| is_folder(f) && identity_of(f) == project).cloned()
+}
+
+/// See `folder_here`. `known_folders`: the project folders opened on this
+/// computer before.
+#[tauri::command]
+pub fn conversation_project_folder(app: tauri::AppHandle, agent_key: String, conversation_hash: String, known_folders: Vec<String>) -> Option<String> {
+    let records = crate::profile::root(&app).map(|root| load(&root)).unwrap_or_default();
+    let project = crate::conversation_cache::read_cache(&app, &agent_key)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|c| c.hash == conversation_hash)
+        .and_then(|c| c.project);
+    folder_here(
+        &records,
+        &conversation_hash,
+        project.as_deref(),
+        &known_folders,
+        &|f| Path::new(f).is_dir(),
+        &|f| crate::project_identity::identity_without_writing(Path::new(f)),
+    )
+}
+
 /// What a session's file holds past a place in it.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Stretch {
@@ -351,23 +392,22 @@ pub(crate) async fn take(app: &tauri::AppHandle, tool: &str, session: &str, path
             }
             let founding = crate::commands_holochain::founding_key_for(app, &ai_id);
             let conversation = crate::conversation_import::start_imported(manager, &ai_id, &founding, &key, &meta).await?;
-            crate::conversation_cache::append_to_cache(
-                app,
-                &ai_id,
-                crate::commands_holochain::ConversationInfo {
-                    hash: conversation.clone(),
-                    ai_personality_id: ai_id.clone(),
-                    ai_personality_name: ai_name.to_string(),
-                    model_used: "imported".to_string(),
-                    started_at,
-                    last_active_at: Some(started_at),
-                    title: Some(title),
-                    source: Some(source),
-                    project: meta["project"].as_str().map(String::from),
-                    project_name: meta["project_name"].as_str().map(String::from),
-                    agent_key: ai_id.clone(),
-                },
-            );
+            let listed = crate::commands_holochain::ConversationInfo {
+                hash: conversation.clone(),
+                ai_personality_id: ai_id.clone(),
+                ai_personality_name: ai_name.to_string(),
+                model_used: "imported".to_string(),
+                started_at,
+                last_active_at: Some(started_at),
+                title: Some(title),
+                source: Some(source),
+                project: meta["project"].as_str().map(String::from),
+                project_name: meta["project_name"].as_str().map(String::from),
+                agent_key: ai_id.clone(),
+            };
+            // Known to the words kept for search from its first message.
+            crate::transcript_search::note_started(app, &listed);
+            crate::conversation_cache::append_to_cache(app, &ai_id, listed);
             rec.conversation = conversation;
             rec.title = rec.title.or(meta["title"].as_str().map(String::from));
             taken.started = true;
@@ -455,6 +495,26 @@ pub async fn tool_session_take_dev(app: tauri::AppHandle, path: String, ai_id: S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_conversations_project_folder_is_found_on_this_computer_or_not_at_all() {
+        let session = |conversation: &str, folder: Option<&str>| SessionRecord { tool: "claude-code".into(), session: format!("s-{conversation}"), folder: folder.map(String::from), conversation: conversation.into(), ..Default::default() };
+        let records = Records { sessions: vec![session("c1", Some("/work/bakery")), session("c2", Some("/gone/away")), session("c3", None)] };
+        let here = |f: &str| f.starts_with("/work/");
+        let identity = |f: &str| format!("git:{}", f.rsplit('/').next().unwrap_or(""));
+        let known = vec!["/work/ferry".to_string(), "/gone/bakery".to_string(), "/work/other-bakery".to_string()];
+        // The session imported here names its folder.
+        assert_eq!(folder_here(&records, "c1", None, &known, &here, &identity).as_deref(), Some("/work/bakery"));
+        // Its folder is gone: a folder known here with the same identity.
+        assert_eq!(folder_here(&records, "c2", Some("git:ferry"), &known, &here, &identity).as_deref(), Some("/work/ferry"));
+        // Imported on another computer: by identity alone.
+        assert_eq!(folder_here(&records, "elsewhere", Some("git:ferry"), &known, &here, &identity).as_deref(), Some("/work/ferry"));
+        // The same identity on a folder that is not on this computer is not a match.
+        assert_eq!(folder_here(&records, "elsewhere", Some("git:bakery"), &known, &here, &identity), None);
+        // No folder and no project: nothing, never a guess.
+        assert_eq!(folder_here(&records, "c3", None, &known, &here, &identity), None);
+        assert_eq!(folder_here(&records, "c3", Some(""), &known, &here, &identity), None);
+    }
     use std::io::Write;
 
     fn scratch(name: &str) -> PathBuf {

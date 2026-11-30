@@ -243,15 +243,90 @@ export async function getTranscript(
   agentKey: string,
   conversationHash: string,
 ): Promise<HolochainTranscriptEntry[]> {
+  return (await readTranscript(agentKey, conversationHash)).entries;
+}
+
+/** What a whole read answers for a conversation too long to read in one go,
+ *  followed by the number of messages it lists. */
+const TOO_LONG = "too long to read whole: ";
+
+/** How many messages a failed read says the conversation lists, when it
+ *  failed because the conversation is too long to read whole. */
+export function tooLongFor(failed: string | undefined): number | undefined {
+  if (!failed?.startsWith(TOO_LONG)) return undefined;
+  const n = Number(failed.slice(TOO_LONG.length).trim());
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+/** A conversation's messages, and why there are none when the read itself
+ *  failed: a failed read is not an empty conversation. */
+export async function readTranscript(
+  agentKey: string,
+  conversationHash: string,
+): Promise<{ entries: HolochainTranscriptEntry[]; failed?: string }> {
   try {
-    return await invoke<HolochainTranscriptEntry[]>(
-      "get_conversation_transcript",
-      { agentKey, conversationHash },
-    );
+    return {
+      entries: await invoke<HolochainTranscriptEntry[]>(
+        "get_conversation_transcript",
+        { agentKey, conversationHash },
+      ),
+    };
   } catch (e) {
     console.warn("[Holochain] Failed to get transcript:", e);
     uiLog(`transcript ${agentKey.slice(0, 8)}../${conversationHash.slice(0, 12)}.. read threw: ${String(e).slice(0, 200)}`, "warn");
+    return { entries: [], failed: String(e) };
+  }
+}
+
+/** How much of a conversation's words this computer keeps (for search):
+ *  messages `held`, whether that is the `whole` conversation, how many the
+ *  conversation `listed` at the last read, and the highest sequence held. */
+export interface ConversationText {
+  held: number;
+  whole: boolean;
+  listed: number;
+  last_seq: number;
+}
+
+/** One message as this computer keeps its words. */
+export interface ConversationTextEntry {
+  sequence: number;
+  role: string;
+  content: string;
+  timestamp: number;
+  stopped: boolean;
+}
+
+export async function getConversationText(conversationHash: string): Promise<ConversationText | null> {
+  try {
+    return await invoke<ConversationText>("conversation_text_state", { conversationHash });
+  } catch {
+    return null;
+  }
+}
+
+/** The `limit` messages before sequence `before` (null: the newest), oldest first. */
+export async function getConversationTextPage(
+  conversationHash: string,
+  before: number | null,
+  limit: number,
+): Promise<ConversationTextEntry[]> {
+  try {
+    return await invoke<ConversationTextEntry[]>("conversation_text_page", { conversationHash, before, limit });
+  } catch (e) {
+    uiLog(`conversation ${conversationHash.slice(0, 12)}..: its kept words could not be read: ${String(e).slice(0, 160)}`, "warn");
     return [];
+  }
+}
+
+/** Read a conversation's words onto this computer now, from where the last
+ *  read stopped to its end. Resolves when it is whole, null when it failed. */
+export async function fillConversationText(agentKey: string, conversationHash: string): Promise<ConversationText | null> {
+  try {
+    return await invoke<ConversationText>("conversation_text_fill", { agentKey, conversationHash });
+  } catch (e) {
+    uiLog(`conversation ${conversationHash.slice(0, 12)}..: reading its words stopped: ${String(e).slice(0, 160)}`, "warn");
+    return null;
   }
 }
 

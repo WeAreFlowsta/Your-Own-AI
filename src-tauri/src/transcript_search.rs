@@ -83,21 +83,8 @@ fn cache_path(app: &AppHandle) -> Result<PathBuf, String> {
 /// again - it is a cache, rebuildable by design, never the source of truth.
 const CACHE_VERSION: i64 = 2;
 
-fn open_cache(app: &AppHandle) -> Result<Connection, String> {
-    let conn = Connection::open(cache_path(app)?).map_err(|e| format!("search cache: {e}"))?;
-    let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
-    if version != CACHE_VERSION {
-        conn.execute_batch("DROP TABLE IF EXISTS convs; DROP TABLE IF EXISTS entries;")
-            .map_err(|e| format!("search cache reset: {e}"))?;
-        conn.pragma_update(None, "user_version", CACHE_VERSION).map_err(|e| e.to_string())?;
-        if version != 0 {
-            log::info!("[search] cache was layout {version}, now {CACHE_VERSION}: emptied, read again on the next search");
-        }
-    }
-    conn.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         CREATE TABLE IF NOT EXISTS convs (
+/// The cache's tables. `reads`: where the read of a conversation has got to.
+const TABLES: &str = "CREATE TABLE IF NOT EXISTS convs (
            k TEXT PRIMARY KEY,
            entries INTEGER NOT NULL,
            meta_enc BLOB NOT NULL,
@@ -108,8 +95,27 @@ fn open_cache(app: &AppHandle) -> Result<Connection, String> {
            seq INTEGER NOT NULL,
            blob_enc BLOB NOT NULL,
            PRIMARY KEY (k, seq)
-         );",
-    )
+         );
+         CREATE TABLE IF NOT EXISTS reads (
+           k TEXT PRIMARY KEY,
+           after INTEGER,
+           whole INTEGER NOT NULL DEFAULT 0,
+           listed INTEGER NOT NULL DEFAULT 0
+         );";
+
+fn open_cache(app: &AppHandle) -> Result<Connection, String> {
+    let conn = Connection::open(cache_path(app)?).map_err(|e| format!("search cache: {e}"))?;
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
+    if version != CACHE_VERSION {
+        conn.execute_batch("DROP TABLE IF EXISTS convs; DROP TABLE IF EXISTS entries; DROP TABLE IF EXISTS reads;")
+            .map_err(|e| format!("search cache reset: {e}"))?;
+        conn.pragma_update(None, "user_version", CACHE_VERSION).map_err(|e| e.to_string())?;
+        if version != 0 {
+            log::info!("[search] cache was layout {version}, now {CACHE_VERSION}: emptied, read again on the next search");
+        }
+    }
+    conn.execute_batch(&format!("PRAGMA journal_mode = WAL; {TABLES}"))
     .map_err(|e| format!("search cache schema: {e}"))?;
     Ok(conn)
 }
@@ -259,6 +265,15 @@ pub async fn transcript_search_build(app: AppHandle, agent_key: String) -> Resul
     Ok(())
 }
 
+/// How one conversation's read ended in `build`.
+enum Read {
+    /// Read whole in one call: to be stored.
+    Whole(Box<crate::commands_holochain::ConversationInfo>, i64, Vec<crate::commands_holochain::TranscriptEntryInfo>),
+    /// Read by page, which keeps what it reads itself. `true`: asked to stop.
+    ByPage(bool),
+    Failed,
+}
+
 async fn build(app: &AppHandle, agent_key: &str) -> Result<(), String> {
     use futures::stream::{self, StreamExt};
     let key = data_key(app)?;
@@ -292,41 +307,54 @@ async fn build(app: &AppHandle, agent_key: &str) -> Result<(), String> {
         if touched_since <= cached_touch(app, &k) && !grown {
             done += 1;
         } else {
-            to_read.push((c, touched_since));
+            to_read.push((c, touched_since, grown));
         }
     }
     let _ = app.emit("transcript-search-progress", SearchProgress { done, total, finished: false, cancelled: false });
+    let by_page = reads_by_page(app, agent_key).await;
     // The cost of a read is the conductor's per-call latency, not the size of
     // a conversation (measured: ~580 ms each, 2-6 messages) - so several run
     // at once. Four: enough to hide the latency, few enough to leave the
     // conductor room for the chat.
     let read_count = to_read.len();
-    let mut reads = stream::iter(to_read.into_iter().map(|(c, touched)| {
+    let mut reads = stream::iter(to_read.into_iter().map(|(c, touched, grown)| {
         let app = app.clone();
         async move {
             if CANCEL.load(Ordering::SeqCst) {
                 return None;
             }
-            let entries = crate::commands_holochain::get_conversation_transcript(c.agent_key.clone(), c.hash.clone(), app.state()).await.unwrap_or_default();
-            Some((c, touched, entries))
+            // A read that fails keeps nothing as the conversation's words:
+            // kept as empty, it would never be read again.
+            if by_page {
+                let read = read_conversation_by_page(&app, &key, &c, touched, grown).await;
+                if let Err(e) = &read {
+                    log::warn!("[search] a conversation's read by page stopped ({e}); it carries on from its place next time");
+                }
+                return Some(Read::ByPage(matches!(read, Ok(PageRead::Stopped))));
+            }
+            match crate::commands_holochain::get_conversation_transcript(c.agent_key.clone(), c.hash.clone(), app.state()).await {
+                Ok(entries) => Some(Read::Whole(Box::new(c), touched, entries)),
+                Err(e) => {
+                    log::warn!("[search] a conversation could not be read ({e}); it is read again next time");
+                    Some(Read::Failed)
+                }
+            }
         }
     }))
     .buffer_unordered(4);
     let mut cancelled = false;
     while let Some(item) = reads.next().await {
-        let Some((c, touched, entries)) = item else { cancelled = true; break };
-        let meta = ConvMeta {
-            hash: c.hash.clone(),
-            agent_key: c.agent_key.clone(),
-            ai_id: c.ai_personality_id.clone(),
-            ai_name: c.ai_personality_name.clone(),
-            title: c.title.clone(),
-            source: c.source.clone(),
-            started_at: c.started_at,
-            project: c.project.clone(),
-            project_name: c.project_name.clone(),
+        let (c, touched, entries) = match item {
+            None | Some(Read::ByPage(true)) => { cancelled = true; break }
+            Some(Read::ByPage(false)) | Some(Read::Failed) => {
+                done += 1;
+                let _ = app.emit("transcript-search-progress", SearchProgress { done, total, finished: false, cancelled: false });
+                continue;
+            }
+            Some(Read::Whole(c, touched, entries)) => (*c, touched, entries),
         };
-        store_conversation(app, &key, &c.hash, &meta, entries.iter().map(|e| (e.sequence, EntryText { role: e.role.clone(), at: e.timestamp, content: e.content.clone(), given: e.given.as_ref().is_some_and(crate::memory_block::GivenRecord::gave_exchanges), stopped: e.stopped == Some(true), health: crate::memory_health::marked(e.health, e.routing_reason.as_deref()) })), touched)?;
+        let meta = meta_of(&c);
+        store_conversation(app, &key, &c.hash, &meta, entries.iter().map(|e| (e.sequence, entry_text(e))), touched)?;
         done += 1;
         let _ = app.emit("transcript-search-progress", SearchProgress { done, total, finished: false, cancelled: false });
     }
@@ -583,10 +611,340 @@ pub fn note_recorded(app: &AppHandle, hash: &str, seq: u32, role: &str, content:
     let Ok(blob) = enc(&key, &plain) else { return };
     let _ = cache.execute("INSERT OR REPLACE INTO entries (k, seq, blob_enc) VALUES (?1, ?2, ?3)", params![k, seq, blob]);
     let _ = cache.execute("UPDATE convs SET entries = entries + 1, touched = ?2 WHERE k = ?1", params![k, at]);
+    // A conversation read to its end stays read to its end: the next read
+    // by page starts after this message, which was written just now.
+    let _ = cache.execute("UPDATE reads SET after = ?2 WHERE k = ?1 AND whole = 1", params![k, now_micros()]);
     let guard = INDEX.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, idx)) = guard.as_ref() {
         let _ = index_insert(idx, hash, seq, &e, &meta);
     }
+}
+
+/// A conversation this computer is about to write itself (an import): known
+/// to the cache from its first message, so each one goes in as it is
+/// recorded and the conversation never has to be read back.
+pub(crate) fn note_started(app: &AppHandle, c: &crate::commands_holochain::ConversationInfo) {
+    let Ok(key) = data_key(app) else { return };
+    let Ok(cache) = open_cache(app) else { return };
+    let k = keyed(&key, &c.hash);
+    let Ok(blob) = serde_json::to_vec(&meta_of(c)).map_err(|e| e.to_string()).and_then(|m| enc(&key, &m)) else { return };
+    let _ = cache.execute("INSERT OR IGNORE INTO convs (k, entries, meta_enc, touched) VALUES (?1, 0, ?2, ?3)", params![k, blob, c.started_at]);
+    let _ = cache.execute("INSERT OR IGNORE INTO reads (k, after, whole, listed) VALUES (?1, ?2, 1, 0)", params![k, now_micros()]);
+}
+
+fn now_micros() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0)
+}
+
+fn meta_of(c: &crate::commands_holochain::ConversationInfo) -> ConvMeta {
+    ConvMeta {
+        hash: c.hash.clone(),
+        agent_key: c.agent_key.clone(),
+        ai_id: c.ai_personality_id.clone(),
+        ai_name: c.ai_personality_name.clone(),
+        title: c.title.clone(),
+        source: c.source.clone(),
+        started_at: c.started_at,
+        project: c.project.clone(),
+        project_name: c.project_name.clone(),
+    }
+}
+
+fn entry_text(e: &crate::commands_holochain::TranscriptEntryInfo) -> EntryText {
+    EntryText {
+        role: e.role.clone(),
+        at: e.timestamp,
+        content: e.content.clone(),
+        given: e.given.as_ref().is_some_and(crate::memory_block::GivenRecord::gave_exchanges),
+        stopped: e.stopped == Some(true),
+        health: crate::memory_health::marked(e.health, e.routing_reason.as_deref()),
+    }
+}
+
+// ------------------------------------------------- reading a page at a time
+//
+// A conversation is read from the records 500 messages at a time. One too
+// long to read in one go (an imported session of many thousand messages)
+// is read across as many calls as it takes: each page is kept as it comes,
+// with the place the next one starts, so a read that is stopped (the app
+// closed, the conductor busy) carries on from there and never starts over.
+
+/// Where the read of a conversation has got to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    /// The next page starts after this moment (None: at the first message).
+    after: Option<i64>,
+    /// The read reached the conversation's end.
+    whole: bool,
+    /// Messages the conversation listed at the last page read.
+    listed: u32,
+}
+
+fn place_of(cache: &Connection, k: &str) -> Option<Place> {
+    cache
+        .query_row("SELECT after, whole, listed FROM reads WHERE k = ?1", params![k], |r| {
+            Ok(Place { after: r.get::<_, Option<i64>>(0)?, whole: r.get::<_, i64>(1)? != 0, listed: r.get::<_, i64>(2)? as u32 })
+        })
+        .optional()
+        .ok()
+        .flatten()
+}
+
+fn set_place(cache: &Connection, k: &str, place: Place) -> Result<(), String> {
+    cache
+        .execute(
+            "INSERT OR REPLACE INTO reads (k, after, whole, listed) VALUES (?1, ?2, ?3, ?4)",
+            params![k, place.after, place.whole as i64, place.listed],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// One page of a conversation's messages into the cache, with the place the
+/// next page starts. `first`: the read starts at the first message, so
+/// whatever was held for the conversation goes first (an older read, cut
+/// short or made before the place was kept). Returns how many were kept.
+fn keep_page(cache: &mut Connection, key: &[u8; 32], k: &str, entries: &[(u32, EntryText)], first: bool, place: Place) -> Result<usize, String> {
+    let tx = cache.transaction().map_err(|e| e.to_string())?;
+    if first {
+        tx.execute("DELETE FROM entries WHERE k = ?1", params![k]).map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM convs WHERE k = ?1", params![k]).map_err(|e| e.to_string())?;
+    }
+    let mut n = 0usize;
+    for (seq, e) in entries {
+        if e.content.trim().is_empty() {
+            continue;
+        }
+        let blob = enc(key, &serde_json::to_vec(e).map_err(|e| e.to_string())?)?;
+        tx.execute("INSERT OR REPLACE INTO entries (k, seq, blob_enc) VALUES (?1, ?2, ?3)", params![k, seq, blob]).map_err(|e| e.to_string())?;
+        n += 1;
+    }
+    set_place(&tx, k, place)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
+/// The read reached the end: the conversation is known to the cache, with
+/// the count of what is held.
+fn keep_whole(cache: &Connection, key: &[u8; 32], k: &str, meta: &ConvMeta, touched: i64) -> Result<(), String> {
+    let meta_blob = enc(key, &serde_json::to_vec(meta).map_err(|e| e.to_string())?)?;
+    cache
+        .execute(
+            "INSERT OR REPLACE INTO convs (k, entries, meta_enc, touched) VALUES (?1, (SELECT count(*) FROM entries WHERE k = ?1), ?2, ?3)",
+            params![k, meta_blob, touched],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// How much of a conversation's words this computer holds.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct TextState {
+    /// Messages held.
+    pub held: u32,
+    /// All of it is held (as far as the last read knew).
+    pub whole: bool,
+    /// Messages the conversation listed at the last page read (0: unknown).
+    pub listed: u32,
+    /// The highest sequence held, -1 when none.
+    pub last_seq: i64,
+}
+
+fn text_state(cache: &Connection, k: &str) -> TextState {
+    let (held, last_seq): (i64, Option<i64>) =
+        cache.query_row("SELECT count(*), max(seq) FROM entries WHERE k = ?1", params![k], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or((0, None));
+    let known: bool = cache.query_row("SELECT 1 FROM convs WHERE k = ?1", params![k], |_| Ok(true)).optional().ok().flatten().unwrap_or(false);
+    let place = place_of(cache, k);
+    TextState {
+        held: held as u32,
+        // Known with no place kept: read whole before places were.
+        whole: known && place.map_or(true, |p| p.whole),
+        listed: place.map_or(0, |p| p.listed),
+        last_seq: last_seq.unwrap_or(-1),
+    }
+}
+
+/// One message as the cache holds it, for a conversation opened from it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct TextEntry {
+    pub sequence: u32,
+    pub role: String,
+    pub content: String,
+    pub timestamp: i64,
+    pub stopped: bool,
+}
+
+/// The `limit` messages before sequence `before` (None: the newest), oldest first.
+fn text_page(cache: &Connection, key: &[u8; 32], k: &str, before: Option<i64>, limit: u32) -> Result<Vec<TextEntry>, String> {
+    let mut st = cache
+        .prepare("SELECT seq, blob_enc FROM entries WHERE k = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3")
+        .map_err(|e| e.to_string())?;
+    let rows = st
+        .query_map(params![k, before.unwrap_or(i64::MAX), limit], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))
+        .map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for (seq, blob) in rows.flatten() {
+        let e: EntryText = serde_json::from_slice(&dec(key, &blob)?).map_err(|e| e.to_string())?;
+        out.push(TextEntry { sequence: seq as u32, role: e.role, content: e.content, timestamp: e.at, stopped: e.stopped });
+    }
+    out.reverse();
+    Ok(out)
+}
+
+/// Conversations being read by page right now (by row key): one reader each.
+static READING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn claim(k: &str) -> bool {
+    let mut reading = READING.lock().unwrap_or_else(|e| e.into_inner());
+    if reading.iter().any(|r| r == k) {
+        return false;
+    }
+    reading.push(k.to_string());
+    true
+}
+
+fn release(k: &str) {
+    READING.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| r != k);
+}
+
+/// This AI's conversations are read a page at a time: it lives on the 0.7
+/// line alone (with a 0.6 cell the whole read falls back on it).
+async fn reads_by_page(app: &AppHandle, agent_key: &str) -> bool {
+    let hc: State<'_, Arc<HolochainState>> = app.state();
+    let Ok(manager) = hc.get() else { return false };
+    !manager.is_provisioned(agent_key).await && crate::conductor::ports(flowsta_hc_lines::Line::V07).is_some()
+}
+
+/// How a read by page ended.
+#[derive(Debug, PartialEq)]
+pub(crate) enum PageRead {
+    /// At the conversation's end, with how many messages this read kept.
+    Whole(usize),
+    /// Asked to stop: it carries on from its place next time.
+    Stopped,
+    /// Another reader has this conversation.
+    Busy,
+}
+
+/// Read a conversation into the cache from where the last read stopped, to
+/// its end. An error leaves what was read, and its place.
+async fn read_by_page(app: &AppHandle, key: &[u8; 32], c: &crate::commands_holochain::ConversationInfo, touched: i64) -> Result<PageRead, String> {
+    let k = keyed(key, &c.hash);
+    if !claim(&k) {
+        return Ok(PageRead::Busy);
+    }
+    let r = read_by_page_claimed(app, key, c, &k, touched).await;
+    release(&k);
+    r
+}
+
+async fn read_by_page_claimed(app: &AppHandle, key: &[u8; 32], c: &crate::commands_holochain::ConversationInfo, k: &str, touched: i64) -> Result<PageRead, String> {
+    let meta = meta_of(c);
+    let mut after = place_of(&open_cache(app)?, k).and_then(|p| p.after);
+    let from_start = after.is_none();
+    let mut first = true;
+    let mut kept = 0usize;
+    loop {
+        if CANCEL.load(Ordering::SeqCst) {
+            return Ok(PageRead::Stopped);
+        }
+        let page = crate::commands_holochain::transcript_page_07(key, &c.agent_key, &c.hash, after, 500).await?;
+        let end = page.next.is_none();
+        let entries: Vec<(u32, EntryText)> = page.entries.iter().map(|e| (e.sequence, entry_text(e))).collect();
+        // At the end the place is the last record's own time: a message
+        // written after it is filed after it.
+        let next = page.next.or(page.last_written).or(after);
+        let place = Place { after: next, whole: end, listed: page.listed };
+        if first && from_start && end {
+            // All of it in one page: replaced whole, in one step.
+            store_conversation(app, key, &c.hash, &meta, entries.into_iter(), touched)?;
+            set_place(&open_cache(app)?, k, place)?;
+            return Ok(PageRead::Whole(page.entries.len()));
+        }
+        let mut cache = open_cache(app)?;
+        kept += keep_page(&mut cache, key, k, &entries, first && from_start, place)?;
+        first = false;
+        if end {
+            keep_whole(&cache, key, k, &meta, touched)?;
+            drop(cache);
+            index_again(app, key, k, &meta);
+            log::info!("[search] a conversation read by page to its end: {kept} message(s) kept this time, {} listed", page.listed);
+            return Ok(PageRead::Whole(kept));
+        }
+        after = next;
+    }
+}
+
+/// The loaded index takes a conversation again from what the cache holds.
+fn index_again(app: &AppHandle, key: &[u8; 32], k: &str, meta: &ConvMeta) {
+    let guard = INDEX.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((_, idx)) = guard.as_ref() else { return };
+    let Ok(cache) = open_cache(app) else { return };
+    let _ = idx.execute("DELETE FROM e WHERE hash = ?1", params![meta.hash]);
+    let Ok(mut st) = cache.prepare("SELECT seq, blob_enc FROM entries WHERE k = ?1") else { return };
+    let Ok(rows) = st.query_map(params![k], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, Vec<u8>>(1)?))) else { return };
+    for (seq, blob) in rows.flatten() {
+        if let Some(e) = dec(key, &blob).ok().and_then(|p| serde_json::from_slice::<EntryText>(&p).ok()) {
+            let _ = index_insert(idx, &meta.hash, seq, &e, meta);
+        }
+    }
+}
+
+/// A read by page that found nothing new for a conversation another
+/// computer says has grown: an older message arrived late, filed before
+/// the place kept. Read again from the first message, once.
+async fn read_conversation_by_page(app: &AppHandle, key: &[u8; 32], c: &crate::commands_holochain::ConversationInfo, touched: i64, grown: bool) -> Result<PageRead, String> {
+    let read = read_by_page(app, key, c, touched).await?;
+    if read == PageRead::Whole(0) && grown {
+        let k = keyed(key, &c.hash);
+        let _ = open_cache(app)?.execute("DELETE FROM reads WHERE k = ?1", params![k]);
+        return read_by_page(app, key, c, touched).await;
+    }
+    Ok(read)
+}
+
+/// How much of a conversation's words this computer holds.
+#[tauri::command]
+pub fn conversation_text_state(app: AppHandle, conversation_hash: String) -> Result<TextState, String> {
+    let key = data_key(&app)?;
+    Ok(text_state(&open_cache(&app)?, &keyed(&key, &conversation_hash)))
+}
+
+/// A part of a conversation from the words kept on this computer: the
+/// `limit` messages before sequence `before` (None: its newest), oldest first.
+#[tauri::command]
+pub fn conversation_text_page(app: AppHandle, conversation_hash: String, before: Option<i64>, limit: u32) -> Result<Vec<TextEntry>, String> {
+    let key = data_key(&app)?;
+    text_page(&open_cache(&app)?, &key, &keyed(&key, &conversation_hash), before, limit.min(1000))
+}
+
+/// Read a conversation's words onto this computer now, from where the last
+/// read stopped to its end, and answer how much is held. While another
+/// reader has it, waits for that one.
+#[tauri::command]
+pub async fn conversation_text_fill(app: AppHandle, agent_key: String, conversation_hash: String) -> Result<TextState, String> {
+    let key = data_key(&app)?;
+    let k = keyed(&key, &conversation_hash);
+    if !reads_by_page(&app, &agent_key).await {
+        return Err("this AI's conversations are read whole".into());
+    }
+    let convs = crate::commands_holochain::get_conversations(app.clone(), agent_key.clone(), app.state(), Some(86_400), Some("opening a long conversation".into())).await?;
+    let c = convs.into_iter().find(|c| c.hash == conversation_hash).ok_or("the conversation is not listed")?;
+    let touched = c.last_active_at.unwrap_or(c.started_at);
+    let waiting = std::time::Instant::now();
+    loop {
+        // A stop asked of the background read is not a stop asked of this one.
+        match read_by_page(&app, &key, &c, touched).await? {
+            PageRead::Whole(_) => break,
+            PageRead::Stopped | PageRead::Busy => {
+                if waiting.elapsed() > std::time::Duration::from_secs(1800) {
+                    return Err("the read did not finish".into());
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        }
+    }
+    Ok(text_state(&open_cache(&app)?, &k))
 }
 
 /// A conversation deleted from the records leaves the cache and the loaded
@@ -598,6 +956,7 @@ pub fn forget_conversation(app: &AppHandle, hash: &str) {
     if let Ok(cache) = open_cache(app) {
         let _ = cache.execute("DELETE FROM entries WHERE k = ?1", params![k]);
         let _ = cache.execute("DELETE FROM convs WHERE k = ?1", params![k]);
+        let _ = cache.execute("DELETE FROM reads WHERE k = ?1", params![k]);
     }
     let guard = INDEX.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, idx)) = guard.as_ref() {
@@ -623,6 +982,7 @@ fn drop_missing(app: &AppHandle, key: &[u8; 32], ais: &std::collections::HashSet
     for (k, hash) in &gone {
         let _ = cache.execute("DELETE FROM entries WHERE k = ?1", params![k]);
         let _ = cache.execute("DELETE FROM convs WHERE k = ?1", params![k]);
+        let _ = cache.execute("DELETE FROM reads WHERE k = ?1", params![k]);
         let guard = INDEX.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, idx)) = guard.as_ref() {
             let _ = idx.execute("DELETE FROM e WHERE hash = ?1", params![hash]);
@@ -795,6 +1155,120 @@ fn found(q: &str, ai_id: Option<&str>, limit: Option<u32>, building: bool) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(TABLES).unwrap();
+        c
+    }
+
+    fn said(n: u32) -> Vec<(u32, EntryText)> {
+        (0..n).map(|i| (i, EntryText { role: if i % 2 == 0 { "user" } else { "assistant" }.into(), at: 1_000 + i64::from(i), content: format!("message {i}"), given: false, stopped: false, health: false })).collect()
+    }
+
+    fn meta() -> ConvMeta {
+        ConvMeta { hash: "h1".into(), agent_key: "a".into(), ai_id: "ai".into(), ai_name: "Reeves".into(), title: None, source: Some("import:claude-code".into()), started_at: 1, project: None, project_name: None }
+    }
+
+    #[test]
+    fn a_long_conversation_is_kept_a_page_at_a_time_and_is_whole_only_at_its_end() {
+        let key = [7u8; 32];
+        let mut c = scratch();
+        let all = said(1200);
+        // The first page: held, with its place, and not yet a conversation
+        // the cache knows.
+        let kept = keep_page(&mut c, &key, "k", &all[..500], true, Place { after: Some(50), whole: false, listed: 1200 }).unwrap();
+        assert_eq!(kept, 500);
+        assert_eq!(text_state(&c, "k"), TextState { held: 500, whole: false, listed: 1200, last_seq: 499 });
+        assert_eq!(place_of(&c, "k"), Some(Place { after: Some(50), whole: false, listed: 1200 }));
+        // Stopped here and started again: the next page goes on from the
+        // place, and what was read is still there.
+        keep_page(&mut c, &key, "k", &all[500..1000], false, Place { after: Some(90), whole: false, listed: 1200 }).unwrap();
+        assert_eq!(text_state(&c, "k").held, 1000);
+        keep_page(&mut c, &key, "k", &all[1000..], false, Place { after: Some(120), whole: true, listed: 1200 }).unwrap();
+        // Read to its end, but known to the cache only once it is said so.
+        assert!(!text_state(&c, "k").whole);
+        keep_whole(&c, &key, "k", &meta(), 99).unwrap();
+        assert_eq!(text_state(&c, "k"), TextState { held: 1200, whole: true, listed: 1200, last_seq: 1199 });
+        let entries: i64 = c.query_row("SELECT entries FROM convs WHERE k = 'k'", [], |r| r.get(0)).unwrap();
+        assert_eq!(entries, 1200);
+    }
+
+    #[test]
+    fn a_read_from_the_first_message_replaces_what_an_older_read_left() {
+        let key = [7u8; 32];
+        let mut c = scratch();
+        let all = said(30);
+        keep_page(&mut c, &key, "k", &all, true, Place { after: Some(9), whole: true, listed: 30 }).unwrap();
+        keep_whole(&c, &key, "k", &meta(), 5).unwrap();
+        keep_page(&mut c, &key, "k", &all[..10], true, Place { after: Some(3), whole: false, listed: 40 }).unwrap();
+        assert_eq!(text_state(&c, "k"), TextState { held: 10, whole: false, listed: 40, last_seq: 9 });
+        // Another conversation's words are not touched.
+        keep_page(&mut c, &key, "other", &all, true, Place { after: None, whole: true, listed: 30 }).unwrap();
+        keep_page(&mut c, &key, "k", &all[..5], true, Place { after: Some(1), whole: false, listed: 40 }).unwrap();
+        assert_eq!(text_state(&c, "other").held, 30);
+    }
+
+    #[test]
+    fn a_conversation_kept_before_places_were_is_whole() {
+        let key = [7u8; 32];
+        let mut c = scratch();
+        keep_page(&mut c, &key, "k", &said(4), true, Place { after: None, whole: true, listed: 4 }).unwrap();
+        keep_whole(&c, &key, "k", &meta(), 5).unwrap();
+        c.execute("DELETE FROM reads WHERE k = 'k'", []).unwrap();
+        assert!(text_state(&c, "k").whole);
+        // Nothing kept and nothing known: not whole.
+        assert_eq!(text_state(&c, "none"), TextState { held: 0, whole: false, listed: 0, last_seq: -1 });
+    }
+
+    #[test]
+    fn the_newest_part_comes_first_and_earlier_parts_follow_in_order() {
+        let key = [7u8; 32];
+        let mut c = scratch();
+        keep_page(&mut c, &key, "k", &said(1200), true, Place { after: None, whole: true, listed: 1200 }).unwrap();
+        let newest = text_page(&c, &key, "k", None, 200).unwrap();
+        assert_eq!(newest.len(), 200);
+        assert_eq!((newest[0].sequence, newest[199].sequence), (1000, 1199));
+        assert_eq!(newest[199].content, "message 1199");
+        assert_eq!(newest[0].role, "user");
+        // The part before the first one shown, and so on to the start.
+        let before = text_page(&c, &key, "k", Some(i64::from(newest[0].sequence)), 200).unwrap();
+        assert_eq!((before[0].sequence, before[199].sequence), (800, 999));
+        let first = text_page(&c, &key, "k", Some(100), 200).unwrap();
+        assert_eq!((first.len(), first[0].sequence, first[99].sequence), (100, 0, 99));
+        assert!(text_page(&c, &key, "k", Some(0), 200).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_empty_message_is_not_kept_and_a_read_twice_is_kept_once() {
+        let key = [7u8; 32];
+        let mut c = scratch();
+        let mut some = said(6);
+        some[2].1.content = "   ".into();
+        assert_eq!(keep_page(&mut c, &key, "k", &some, true, Place { after: Some(1), whole: false, listed: 6 }).unwrap(), 5);
+        // The last message of a page read again at the start of the next.
+        keep_page(&mut c, &key, "k", &some[5..], false, Place { after: Some(2), whole: true, listed: 6 }).unwrap();
+        assert_eq!(text_state(&c, "k").held, 5);
+    }
+
+    #[test]
+    fn a_read_refused_for_length_says_how_long() {
+        use crate::commands_holochain::{too_long, TOO_LONG};
+        assert_eq!(too_long(&format!("{TOO_LONG}17046")), Some(17046));
+        assert_eq!(too_long("no answer within 60 s"), None);
+        assert_eq!(too_long(TOO_LONG), None);
+    }
+
+    #[test]
+    fn one_reader_at_a_time_has_a_conversation() {
+        assert!(claim("reader-test"));
+        assert!(!claim("reader-test"));
+        assert!(claim("reader-test-other"));
+        release("reader-test");
+        assert!(claim("reader-test"));
+        release("reader-test");
+        release("reader-test-other");
+    }
 
     #[test]
     fn a_typed_query_becomes_a_safe_prefix_match() {
