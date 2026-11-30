@@ -633,7 +633,7 @@ pub async fn start_build_agent(
         }
         if local_window {
             let serving = crate::router::local_agent_serving_model(&app_handle, ai_model.as_deref().unwrap_or("")).await;
-            let loaded = app_handle.state::<crate::llm::LLMState>().current_model.lock().await.clone();
+            let loaded = app_handle.state::<crate::llm::LLMState>().first().current_model.lock().await.clone();
             // A model already at the room is left alone: `ensure_context`
             // adds its own reply margin to what it is asked for, so asking
             // for AGENT_ROOM of a model at exactly AGENT_ROOM meant "grow",

@@ -1059,8 +1059,8 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
     // the pick mid-load (0.4.0-beta.1 field find).
     let current = {
         let st = app.state::<crate::llm::LLMState>();
-        let loading = st.loading_model.lock().await.clone();
-        let loaded = st.current_model.lock().await.clone();
+        let loading = st.first().loading_model.lock().await.clone();
+        let loaded = st.first().current_model.lock().await.clone();
         loading.or(loaded)
     };
     if let Some(cur) = current.filter(|c| !c.starts_with("online:")) {

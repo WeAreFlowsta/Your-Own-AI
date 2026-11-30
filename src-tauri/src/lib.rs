@@ -571,7 +571,7 @@ async fn read_file_for_context(
 /// before any model has loaded.
 #[tauri::command]
 async fn get_context_window_size() -> Result<u64, String> {
-    let live = llm::CURRENT_CTX_SIZE.load(std::sync::atomic::Ordering::Relaxed);
+    let live = crate::llm::SEAT_FLAGS[crate::llm::FIRST].ctx_size.load(std::sync::atomic::Ordering::Relaxed);
     if live > 0 {
         return Ok(live as u64);
     }
@@ -1375,8 +1375,8 @@ pub(crate) fn stop_everything(app_handle: &AppHandle) {
     let llm_state = app_handle.state::<LLMState>();
 
     // Use blocking lock since we're in sync context
-    let mut server_process = llm_state.server_process.blocking_lock();
-    let mut is_running = llm_state.is_server_running.blocking_lock();
+    let mut server_process = llm_state.first().server_process.blocking_lock();
+    let mut is_running = llm_state.first().is_server_running.blocking_lock();
 
     if let Some(child) = server_process.take() {
         if let Err(e) = child.kill() {

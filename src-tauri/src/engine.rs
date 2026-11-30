@@ -257,8 +257,8 @@ pub async fn engine_status(
     app: AppHandle,
     state: tauri::State<'_, crate::llm::LLMState>,
 ) -> Result<EngineStatus, String> {
-    let running_backend = if *state.is_server_running.lock().await {
-        state.spawned_backend.lock().await.clone()
+    let running_backend = if *state.first().is_server_running.lock().await {
+        state.first().spawned_backend.lock().await.clone()
     } else {
         None
     };

@@ -261,7 +261,7 @@ async fn run(app: &AppHandle, force: bool, queue: Vec<String>, mut report: Repor
         return Ok(refuse(report, "tidying is turned off"));
     }
     let llm = app.state::<crate::llm::LLMState>();
-    let Some(model) = llm.current_model.lock().await.clone() else { return Ok(refuse(report, "no model is loaded")) };
+    let Some(model) = llm.first().current_model.lock().await.clone() else { return Ok(refuse(report, "no model is loaded")) };
     report.model = Some(model.clone());
     let checked = crate::memory_check::stored(app, &model);
     if !force && !checked.as_ref().is_some_and(|c| c.may_tidy) {

@@ -266,7 +266,7 @@ async fn run(app: &AppHandle, force: bool, queue: Vec<Waiting>, mut report: Repo
         return Ok(refuse(report, "keeping is turned off"));
     }
     let llm = app.state::<crate::llm::LLMState>();
-    let Some(model) = llm.current_model.lock().await.clone() else { return Ok(refuse(report, "no model is loaded")) };
+    let Some(model) = llm.first().current_model.lock().await.clone() else { return Ok(refuse(report, "no model is loaded")) };
     report.model = Some(model.clone());
     if !force && !crate::memory_check::stored(app, &model).is_some_and(|c| c.may_keep) {
         return Ok(refuse(report, "the loaded model has not passed the check"));
