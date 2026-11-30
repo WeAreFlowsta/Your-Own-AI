@@ -289,6 +289,109 @@
     background: #f0f0f4;
   }
 
+  /* Primary: a white button with black text and icon. The
+     secondary and danger kinds keep their own fill and text. */
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal),
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal):hover {
+    color: var(--btn-primary-text);
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal) .shader-inner-fill {
+    background: var(--btn-primary-fill);
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal):hover .btn-content {
+    animation: none;
+    color: var(--btn-primary-text);
+  }
+
+  /* Primary, hover: the button lifts a little, a soft blue
+     glow gathers round it and inside it, and one band of light crosses it
+     once. The blues are the ocean blue of the Flowsta symbol. */
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal) {
+    transition: color 200ms ease, transform 500ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 400ms ease-out;
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal) .shader-inner-fill {
+    overflow: hidden;
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal) .shader-inner-fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 30%, var(--btn-primary-sweep) 50%, transparent 70%);
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal):not([disabled]):hover {
+    transform: scale(1.03);
+    box-shadow: var(--btn-primary-glow);
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal):not([disabled]):hover .shader-inner-fill {
+    background: var(--btn-primary-tint), var(--btn-primary-fill);
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal):not([disabled]):hover .shader-inner-fill::after {
+    opacity: 1;
+    animation: primary-light-once 0.8s ease-out forwards;
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal):not([disabled]):active {
+    transform: scale(0.97);
+  }
+  @keyframes primary-light-once {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal):not([disabled]):hover {
+      transform: none;
+    }
+    :is(.theme-dark, .theme-light) .btn-liquid-metal:not(.btn-secondary-metal):not(.btn-danger-metal):not([disabled]):hover .shader-inner-fill::after {
+      animation: none;
+      opacity: 0;
+    }
+  }
+
+  /* Every button has the same plain border as a field. The
+     secondary button is a field in every other way too: the page's fill
+     and the field's text color, which stay as they are on hover. */
+  :is(.theme-dark, .theme-light) .btn-liquid-metal,
+  :is(.theme-dark, .theme-light) .btn-liquid-metal.btn-secondary-metal,
+  :is(.theme-dark, .theme-light) .btn-liquid-metal.btn-danger-metal {
+    background: var(--border-field) !important;
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal.btn-secondary-metal,
+  :is(.theme-dark, .theme-light) .btn-liquid-metal.btn-secondary-metal:hover .btn-content {
+    color: var(--btn-secondary-text);
+  }
+  /* The secondary button's border, a mid grey. Drawn as one line, not
+     as a white shape with a dark one laid over it: two rounded edges one
+     pixel apart leave a ring of uneven thickness, which shows as a jagged
+     circle when the ring is light on black. */
+  :is(.theme-dark, .theme-light) .btn-liquid-metal.btn-secondary-metal.btn-secondary-metal {
+    background: var(--bg-main) !important;
+    box-shadow: inset 0 0 0 1px var(--btn-secondary-border);
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal.btn-secondary-metal .shader-inner-fill {
+    background: transparent !important;
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal.btn-secondary-metal:not([disabled]):hover {
+    box-shadow: none;
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal.btn-secondary-metal:not([disabled]):hover .shader-inner-fill {
+    background: var(--bg-main) !important;
+  }
+
+  /* Hover: the ring around a button takes the ocean blue
+     gradient of the Flowsta symbol, in place of the moving metal. */
+  :is(.theme-dark, .theme-light) .btn-liquid-metal .shader-border {
+    display: none;
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal.btn-liquid-metal:hover .btn-content {
+    animation: none;
+  }
+  :is(.theme-dark, .theme-light) .btn-liquid-metal:not([disabled]):hover,
+  :is(.theme-dark, .theme-light) .btn-liquid-metal.btn-secondary-metal:not([disabled]):hover,
+  :is(.theme-dark, .theme-light) .btn-liquid-metal.btn-danger-metal:not([disabled]):hover {
+    background: var(--highlight) !important;
+  }
+
 
   /* CSS metallic gradient border by default */
   .theme-dark .btn-liquid-metal {
@@ -424,6 +527,27 @@
   --map-project-4: #fb7185;
   --map-project-5: #22d3ee;
   --map-project-6: #fb923c;
+  /* The plain border of a field and of a button. */
+  --border-field: #363e51;
+  /* The primary button, and what gathers on it on hover. */
+  --btn-primary-fill: #ffffff;
+  --btn-primary-text: #000000;
+  --btn-primary-glow: 0 6px 24px rgba(var(--hl-a), 0.4), 0 0 16px rgba(var(--hl-b), 0.3);
+  --btn-primary-tint: radial-gradient(circle at 50% 50%, rgba(var(--hl-a), 0.22) 0%, rgba(var(--hl-b), 0.12) 45%, transparent 75%);
+  --btn-primary-sweep: rgba(var(--hl-a), 0.5);
+  /* The secondary button. */
+  --btn-secondary-text: #c8c8ce;
+  --btn-secondary-border: #6e6e78;
+  /* The highlight: the color of a hover, of a field being typed in, of
+     a slider's handle, of a switch that is on and of a link. The person picks it in Settings, Appearance; these
+     are the ocean blue it starts on. Each is a gradient of the Flowsta
+     symbol with the stops that vanish on this theme's ground left out, one
+     plain color from it, and its two glow colors as r, g, b. */
+  --highlight: linear-gradient(135deg, #0284c7 0%, #38bdf8 35%, #7dd3fc 70%, #a5b4fc 100%);
+  --highlight-solid: #38bdf8;
+  --highlight-link: #38bdf8;
+  --hl-a: 56, 189, 248;
+  --hl-b: 125, 211, 252;
   --bg-main: #000000;
   --bg-header-footer: #000000;
   --bg-card: #27272a;
@@ -443,7 +567,7 @@
   --text-muted: #71717a;
   --text-dropdown: #e4e4e7;
   --text-dropdown-active: #818cf8;
-  --text-link: #818cf8;
+  --text-link: var(--highlight-link);
   --text-button-primary: #18181b;
   --text-button-primary-hover: #ffffff;
   --text-button-secondary: #e4e4e7;
@@ -479,7 +603,7 @@
     /* --- Dark Theme Variables --- */
     --bg-main: #000000;
     --bg-header-footer: #000000;
-    --bg-card: #27272a;
+    --bg-card: #0e1014;
     --bg-user-message: #0f0f12;
     --bg-assistant-message: #000000;
     --bg-input: #161616;
@@ -496,7 +620,7 @@
     --text-muted: #97979e;
     --text-dropdown: #d1d5db;
     --text-dropdown-active: #ffffff;
-    --text-link: #38bdf8;
+    --text-link: var(--highlight-link);
     --text-button-primary: #000000;
     --text-button-primary-hover: #ffffff;
     --text-button-secondary: #ffffff;
@@ -504,13 +628,13 @@
     --text-logout: #f87171;
     --text-logout-active: #ef4444;
     --text-status-pulse: #ffffff;
-    --border-subtle: #3f3f46;
+    --border-subtle: #1e222c;
     --border-user-bubble: #52525b;
     --border-input: #52525b;
     --input-wrapper-border-color: var(--border-input);
     --border-dropdown: #141414;
     --border-divider: #333338;
-    --border-primary: #141414;
+    --border-primary: #1e222c;
     --border-primary-hover: #71717a;
     --border-secondary: #3f3f46;
     --border-secondary-hover: #52525b;
@@ -545,7 +669,7 @@
     --text-muted: #97979e;
     --text-dropdown: #d1d5db;
     --text-dropdown-active: #ffffff;
-    --text-link: #38bdf8;
+    --text-link: var(--highlight-link);
     --text-button-primary: #000000;
     --text-button-primary-hover: #ffffff;
     --text-button-secondary: #ffffff;
@@ -581,11 +705,21 @@
     --map-project-4: #be123c;
     --map-project-5: #0e7490;
     --map-project-6: #c2410c;
-    --bg-main: #fafafc;
-    --bg-header-footer: #fafafc;
-    --bg-card: #f0f0f4;
+    /* The dark theme turned over: a white page, cards just off white,
+       a dark primary button, and the deeper end of the highlight. */
+    --border-field: #cdd3de;
+    --btn-primary-fill: #1f2937;
+    --btn-primary-text: #ffffff;
+    --btn-primary-glow: 0 6px 24px rgba(var(--hl-a), 0.35), 0 0 16px rgba(var(--hl-b), 0.3);
+    --btn-primary-tint: radial-gradient(circle at 50% 50%, rgba(var(--hl-b), 0.32) 0%, rgba(var(--hl-a), 0.16) 45%, transparent 75%);
+    --btn-primary-sweep: rgba(var(--hl-b), 0.45);
+    --btn-secondary-text: #3f3f46;
+    --btn-secondary-border: #9c9ca6;
+    --bg-main: #ffffff;
+    --bg-header-footer: #ffffff;
+    --bg-card: #f6f7f9;
     --bg-user-message: #f7f7fb;
-    --bg-assistant-message: #fafafc;
+    --bg-assistant-message: #ffffff;
     --bg-input: #ffffff;
     --bg-dropdown: #ffffff;
     /* ~10% darker than the white dropdown (mirrors dark theme's #000→#18181b);
@@ -602,7 +736,7 @@
     --text-muted: #696e75;
     --text-dropdown: #374151;
     --text-dropdown-active: #111827;
-    --text-link: #0284c7;
+    --text-link: var(--highlight-link);
     --text-button-primary: #ffffff;
     --text-button-primary-hover: #ffffff;
     --text-button-secondary: #1f2937;
@@ -610,12 +744,12 @@
     --text-logout: #dc2626;
     --text-logout-active: #b91c1c;
     --text-status-pulse: #1f2937;
-    --border-subtle: #ced2da;
+    --border-subtle: #e2e5eb;
     --border-user-bubble: #ced2da;
     --border-input: #ced2da;
     --border-dropdown: #d1d5db;
     --border-divider: #e5e7eb;
-    --border-primary: #1a1a1d;
+    --border-primary: #e2e5eb;
     --border-primary-hover: #a0a0a0;
     --border-secondary: #e5e7eb;
     --border-secondary-hover: #d1d5db;
@@ -837,6 +971,51 @@ main {
   .theme-light .liquid-metal-border {
     background: linear-gradient(90deg, #a0a0a8, #d0d0d8, #b8b8c0, #d0d0d8, #a0a0a8);
   }
+  /* A plain border on fields, with no gradient and no moving
+     metal on hover. */
+  :is(.theme-dark, .theme-light) .liquid-metal-border {
+    background: var(--border-field);
+    transition: background 150ms ease;
+  }
+  :is(.theme-dark, .theme-light) .liquid-metal-border:hover,
+  :is(.theme-dark, .theme-light) .liquid-metal-border:focus-within {
+    background: var(--highlight);
+  }
+  :is(.theme-dark, .theme-light) .liquid-metal-border-shader {
+    display: none;
+  }
+  /* Every field that draws its own border has the same
+     border as the wrapped fields above, and the same ocean blue border
+     when the pointer is on it or it is being typed in. The gradient is
+     laid under the field's own fill, so only the border shows it. */
+  :is(.theme-dark, .theme-light) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), textarea):not(.liquid-metal-border *),
+  :is(.theme-dark, .theme-light) select:not(.liquid-metal-border *) {
+    border-color: var(--border-field);
+    --field-fill: var(--bg-input);
+  }
+  :is(.theme-dark, .theme-light) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), textarea):not(.liquid-metal-border *).bg-\[var\(--bg-main\)\] {
+    --field-fill: var(--bg-main);
+  }
+  :is(.theme-dark, .theme-light) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), textarea):not(.liquid-metal-border *).bg-\[var\(--bg-card\)\] {
+    --field-fill: var(--bg-card);
+  }
+  :is(.theme-dark, .theme-light) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), textarea):not(.liquid-metal-border *):not(:disabled):hover,
+  :is(.theme-dark, .theme-light) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), textarea):not(.liquid-metal-border *):not(:disabled):focus {
+    border-color: transparent;
+    background-image: linear-gradient(var(--field-fill), var(--field-fill)), var(--highlight);
+    background-origin: border-box;
+    background-clip: padding-box, border-box;
+    box-shadow: none;
+    outline: none;
+  }
+  /* A dropdown keeps its own arrow picture, so its border takes one blue
+     of the gradient. */
+  :is(.theme-dark, .theme-light) select:not(.liquid-metal-border *):not(:disabled):hover,
+  :is(.theme-dark, .theme-light) select:not(.liquid-metal-border *):not(:disabled):focus {
+    border-color: var(--highlight-solid);
+    box-shadow: none;
+    outline: none;
+  }
   .liquid-metal-border-inner {
     position: relative;
     border-radius: inherit;
@@ -982,4 +1161,100 @@ main {
 }
 .theme-light .action-icon-running {
   background: rgba(2, 132, 199, 0.14) !important;
+}
+
+/* The highlights a person can pick, from the gradients of the Flowsta
+   symbol. The first value of each is for the dark theme, the second for
+   the light one. They sit on the page's root, so every theme rule that
+   builds on them follows the pick. */
+:root.theme-light {
+  --highlight: linear-gradient(135deg, #0c4a6e 0%, #0284c7 40%, #38bdf8 80%, #818cf8 100%);
+  --highlight-solid: #0284c7;
+  --highlight-link: #0284c7;
+  --hl-a: 2, 132, 199;
+  --hl-b: 56, 189, 248;
+}
+:root[data-highlight="blue-purple"] {
+  --highlight: linear-gradient(135deg, #3b82f6 0%, #60a5fa 25%, #818cf8 50%, #a78bfa 75%, #c084fc 100%);
+  --highlight-solid: #818cf8;
+  --highlight-link: #818cf8;
+  --hl-a: 129, 140, 248;
+  --hl-b: 192, 132, 252;
+}
+:root[data-highlight="blue-purple"].theme-light {
+  --highlight: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 35%, #818cf8 70%, #a855f7 100%);
+  --highlight-solid: #6366f1;
+  --highlight-link: #7c3aed;
+  --hl-a: 59, 130, 246;
+  --hl-b: 129, 140, 248;
+}
+:root[data-highlight="cyan"] {
+  --highlight: linear-gradient(135deg, #06b6d4 0%, #22d3ee 50%, #a5f3fc 100%);
+  --highlight-solid: #22d3ee;
+  --highlight-link: #22d3ee;
+  --hl-a: 34, 211, 238;
+  --hl-b: 165, 243, 252;
+}
+:root[data-highlight="cyan"].theme-light {
+  --highlight: linear-gradient(135deg, #164e63 0%, #0e7490 35%, #06b6d4 70%, #22d3ee 100%);
+  --highlight-solid: #0e7490;
+  --highlight-link: #0e7490;
+  --hl-a: 14, 116, 144;
+  --hl-b: 6, 182, 212;
+}
+:root[data-highlight="cyberpunk"] {
+  --highlight: linear-gradient(135deg, #06b6d4 0%, #22d3ee 25%, #a78bfa 50%, #e879f9 75%, #ec4899 100%);
+  --highlight-solid: #e879f9;
+  --highlight-link: #e879f9;
+  --hl-a: 232, 121, 249;
+  --hl-b: 34, 211, 238;
+}
+:root[data-highlight="cyberpunk"].theme-light {
+  --highlight: linear-gradient(135deg, #06b6d4 0%, #22d3ee 25%, #a78bfa 50%, #e879f9 75%, #ec4899 100%);
+  --highlight-solid: #a855f7;
+  --highlight-link: #a855f7;
+  --hl-a: 168, 85, 247;
+  --hl-b: 236, 72, 153;
+}
+:root[data-highlight="emerald"] {
+  --highlight: linear-gradient(135deg, #10b981 0%, #34d399 50%, #6ee7b7 100%);
+  --highlight-solid: #34d399;
+  --highlight-link: #34d399;
+  --hl-a: 52, 211, 153;
+  --hl-b: 110, 231, 183;
+}
+:root[data-highlight="emerald"].theme-light {
+  --highlight: linear-gradient(135deg, #064e3b 0%, #059669 35%, #10b981 70%, #34d399 100%);
+  --highlight-solid: #059669;
+  --highlight-link: #059669;
+  --hl-a: 5, 150, 105;
+  --hl-b: 16, 185, 129;
+}
+:root[data-highlight="sunset"] {
+  --highlight: linear-gradient(135deg, #f97316 0%, #fb923c 25%, #fbbf24 50%, #fb7185 75%, #ec4899 100%);
+  --highlight-solid: #fb923c;
+  --highlight-link: #fb923c;
+  --hl-a: 251, 146, 60;
+  --hl-b: 251, 113, 133;
+}
+:root[data-highlight="sunset"].theme-light {
+  --highlight: linear-gradient(135deg, #f97316 0%, #fb923c 25%, #fbbf24 50%, #fb7185 75%, #ec4899 100%);
+  --highlight-solid: #f97316;
+  --highlight-link: #f97316;
+  --hl-a: 249, 115, 22;
+  --hl-b: 236, 72, 153;
+}
+:root[data-highlight="rainbow"] {
+  --highlight: linear-gradient(135deg, #f472b6 0%, #fb8260 17%, #fbbf24 33%, #66ce7c 50%, #2bd3c4 67%, #60a5fa 83%, #c882fa 100%);
+  --highlight-solid: #60a5fa;
+  --highlight-link: #60a5fa;
+  --hl-a: 96, 165, 250;
+  --hl-b: 244, 114, 182;
+}
+:root[data-highlight="rainbow"].theme-light {
+  --highlight: linear-gradient(135deg, #f472b6 0%, #fb8260 17%, #fbbf24 33%, #66ce7c 50%, #2bd3c4 67%, #60a5fa 83%, #c882fa 100%);
+  --highlight-solid: #60a5fa;
+  --highlight-link: #312e81;
+  --hl-a: 96, 165, 250;
+  --hl-b: 244, 114, 182;
 }

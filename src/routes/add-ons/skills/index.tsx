@@ -609,7 +609,7 @@ export default component$(() => {
                       {store.recommended.filter((r) => r.group === g && !store.skills.some((s) => s.name === r.name)).map((r) => {
                         const installed = false;
                         return (
-                          <div key={r.name} class="flex items-start justify-between gap-3 rounded-xl bg-[var(--bg-main)] px-3 py-2">
+                          <div key={r.name} class="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2">
                             <div class="min-w-0">
                               <p class="text-sm font-medium text-[var(--text-primary)]">{r.title}</p>
                               <p class="text-xs text-[var(--text-secondary)]">{r.blurb}</p>

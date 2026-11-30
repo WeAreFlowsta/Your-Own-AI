@@ -525,9 +525,10 @@ const ActionBar = component$<ActionBarProps>((props) => {
         {/* Action buttons (right-aligned, shown when data available) */}
         {hasButtons && !showStatus && (
           <>
-          <div class="flex items-center space-x-2">
+          <div class="flex items-center gap-2">
             {hasSteps && (
               <LiquidMetalButton
+                variant="secondary"
                 onClick$={() => {
                   props.railOpen!.value = !props.railOpen!.value;
                 }}
@@ -543,6 +544,7 @@ const ActionBar = component$<ActionBarProps>((props) => {
             )}
             {hasTokens && (
               <LiquidMetalButton
+                variant="secondary"
                 onClick$={() => toggleSection$('tokens')}
                 class="px-3 py-1 text-xs flex items-center"
                 aria-expanded={openSection.value === 'tokens'}
@@ -561,6 +563,7 @@ const ActionBar = component$<ActionBarProps>((props) => {
               !props.message.agentTurn &&
               !!props.message.content && (
                 <LiquidMetalButton
+                  variant="secondary"
                   onClick$={() => props.onRouteRetry$!('tools')}
                   class="px-3 py-1 text-xs flex items-center"
                   title="Ask the same question again, this time with this AI's tools"
@@ -570,6 +573,7 @@ const ActionBar = component$<ActionBarProps>((props) => {
               )}
             {props.message.role === 'assistant' && !!props.message.content && (
               <LiquidMetalButton
+                variant="secondary"
                 onClick$={keepReply}
                 class="px-3 py-1 text-xs flex items-center"
                 title="Keep this exchange in memory, for your AIs to use later"
@@ -582,6 +586,7 @@ const ActionBar = component$<ActionBarProps>((props) => {
             )}
             {hasModelInfo && (
               <LiquidMetalButton
+                variant="secondary"
                 onClick$={() => toggleSection$('model')}
                 class="px-3 py-1 text-xs flex items-center"
                 aria-expanded={openSection.value === 'model'}
@@ -594,6 +599,7 @@ const ActionBar = component$<ActionBarProps>((props) => {
             {hasMemoryButton && (
               <span class="contents" data-testid="given-line" data-kind={memoryLine?.kind ?? 'sent-only'}>
                 <LiquidMetalButton
+                  variant="secondary"
                   onClick$={() => toggleSection$('given')}
                   class="px-3 py-1 text-xs flex items-center"
                   aria-expanded={openSection.value === 'given'}
@@ -608,6 +614,7 @@ const ActionBar = component$<ActionBarProps>((props) => {
             )}
             {hasThoughts && (
               <LiquidMetalButton
+                variant="secondary"
                 onClick$={() => toggleSection$('thoughts')}
                 class="px-3 py-1 text-xs flex items-center"
                 aria-expanded={openSection.value === 'thoughts'}
@@ -620,6 +627,7 @@ const ActionBar = component$<ActionBarProps>((props) => {
             )}
             {(hasSources || hasWebNote || hasGrounded || hasLibrary || !!props.message.groundingNote) && (
               <LiquidMetalButton
+                variant="secondary"
                 onClick$={() => toggleSection$('sources')}
                 testId="reply-sources"
                 class="px-3 py-1 text-xs flex items-center"
@@ -637,6 +645,7 @@ const ActionBar = component$<ActionBarProps>((props) => {
             )}
             {canGround && (
               <LiquidMetalButton
+                variant="secondary"
                 onClick$={() => { openSection.value = 'sources'; props.onGround$!(); }}
                 class="px-3 py-1 text-xs flex items-center"
                 aria-label="Check this answer's claims against the attached document"

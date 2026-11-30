@@ -1,7 +1,6 @@
-import { component$, useSignal, useVisibleTask$, $, useContext } from "@builder.io/qwik";
+import { component$, useSignal, useVisibleTask$, $ } from "@builder.io/qwik";
 import { invoke } from "@tauri-apps/api/core";
 import LiquidMetalButton from "./LiquidMetalButton";
-import { ThemeContext } from "../routes/layout";
 import { LuCheck, LuCopy, LuChevronDown, LuLink } from "@qwikest/icons/lucide";
 import { getLocalCustomAis } from "../utils/localAiStorage";
 
@@ -50,7 +49,6 @@ interface LanStatus {
  * present the auto-minted access key as their API key.
  */
 export default component$(() => {
-  const { theme } = useContext(ThemeContext);
   const copiedKey = useSignal("");
   const showHow = useSignal(false);
   const ais = useSignal<{ name: string; model: string }[]>([]);
@@ -165,10 +163,7 @@ export default component$(() => {
             class="gradient-border-target relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors"
             style={{
               backgroundColor: lan.value.enabled
-                ? theme.value === "dark"
-                  ? "#16a34a"
-                  : "var(--bg-button-primary)"
-                : "var(--border-subtle)",
+                ? "var(--highlight-solid)" : "var(--border-field)",
               border: "none",
               padding: "0",
             }}

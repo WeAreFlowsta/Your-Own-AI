@@ -17,6 +17,7 @@ import {
   LuSettings,
   LuSun,
   LuMoon,
+  LuSunMoon,
   LuCheck,
   LuBot,
   LuFolderOpen,
@@ -30,6 +31,7 @@ import {
 } from "@qwikest/icons/lucide";
 
 import { ThemeContext, type AppTheme } from "../routes/layout";
+import type { ThemeChoice } from "../utils/appearance";
 import {
   fetchUsage,
   formatUsage,
@@ -152,7 +154,7 @@ export default component$<AppHeaderProps>(
     onOpenConversations$,
   }) => {
     const nav = useNavigate();
-    const { theme } = useContext(ThemeContext);
+    const { theme, themeChoice } = useContext(ThemeContext);
 
     // Controls visibility of the custom dropdown menu
     const menuOpen = useSignal(false);
@@ -301,8 +303,8 @@ export default component$<AppHeaderProps>(
       });
     });
 
-    const setTheme = $((t: AppTheme) => {
-      theme.value = t;
+    const setTheme = $((t: ThemeChoice) => {
+      themeChoice.value = t;
       menuOpen.value = false;
     });
 
@@ -926,7 +928,7 @@ export default component$<AppHeaderProps>(
                       <LuSun class="mr-2 h-5 w-5" aria-hidden="true" />
                       Light
                     </div>
-                    {theme.value === "light" && (
+                    {themeChoice.value === "light" && (
                       <LuCheck class="w-4 h-4 text-[var(--text-link)]" />
                     )}
                   </button>
@@ -942,7 +944,21 @@ export default component$<AppHeaderProps>(
                       />
                       Dark
                     </div>
-                    {theme.value === "dark" && (
+                    {themeChoice.value === "dark" && (
+                      <LuCheck class="w-4 h-4 text-[var(--text-link)]" />
+                    )}
+                  </button>
+                  <button
+                    onClick$={() => setTheme("auto")}
+                    class="group flex w-full items-center justify-between pl-3 pr-2 py-2 text-sm text-[var(--text-dropdown)] hover:bg-[var(--bg-dropdown-hover)]"
+                    role="menuitem"
+                    title="Light or dark, whichever your computer is set to"
+                  >
+                    <div class="flex items-center">
+                      <LuSunMoon class="mr-2 h-5 w-5" aria-hidden="true" />
+                      Auto
+                    </div>
+                    {themeChoice.value === "auto" && (
                       <LuCheck class="w-4 h-4 text-[var(--text-link)]" />
                     )}
                   </button>

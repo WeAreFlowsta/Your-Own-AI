@@ -826,7 +826,7 @@ export const OnlineModels = component$(() => {
                             data-testid="model-auto-switch"
                             disabled={isPaused}
                             title={isPaused ? 'Paused - resume it to let automatic routing use it' : 'Automatic routing may use this model. A kind of question you give it with Use for keeps it either way.'}
-                            class={`relative inline-block h-4 w-7 flex-shrink-0 rounded-full transition-colors disabled:opacity-50 ${autoOn ? 'bg-[var(--text-link)]' : 'bg-[var(--border-subtle)]'}`}
+                            class={`relative inline-block h-4 w-7 flex-shrink-0 rounded-full transition-colors disabled:opacity-50 ${autoOn ? 'bg-[var(--highlight-solid)]' : 'bg-[var(--border-field)]'}`}
                             onClick$={async () => {
                               await setModelAllowed(model.id, providerOn, !autoOn);
                             }}
