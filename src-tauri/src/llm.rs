@@ -6404,7 +6404,7 @@ fn held_window_satisfied() -> bool {
 // swapped, as they always were.
 
 /// Settings › Engines: "off" keeps one model loaded at a time.
-fn second_seat_allowed(app: &AppHandle) -> bool {
+pub(crate) fn second_seat_allowed(app: &AppHandle) -> bool {
     use tauri_plugin_store::StoreExt;
     app.store("settings.json")
         .ok()
@@ -6427,7 +6427,7 @@ static SWAP_NEXT_LOAD: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 
 /// The room `filename` would be given beside the model in hand, when it may
 /// be loaded there and fits. None: swap.
-async fn room_to_load_beside(app: &AppHandle, state: &LLMState, filename: &str, with_vision: bool, reason: &str) -> Option<u64> {
+pub(crate) async fn room_to_load_beside(app: &AppHandle, state: &LLMState, filename: &str, with_vision: bool, reason: &str) -> Option<u64> {
     use std::sync::atomic::Ordering::SeqCst;
     if SWAP_NEXT_LOAD.swap(false, SeqCst) || !may_load_beside(reason, with_vision) || !second_seat_allowed(app) {
         return None;
@@ -6471,7 +6471,7 @@ async fn room_to_load_beside(app: &AppHandle, state: &LLMState, filename: &str, 
 
 /// Load `filename` into the second seat with `ctx` of conversation room.
 /// The model in hand and the helpers are left as they are.
-async fn load_beside(app_handle: &AppHandle, state: &State<'_, LLMState>, filename: &str, ctx: u64) -> Result<(), String> {
+pub(crate) async fn load_beside(app_handle: &AppHandle, state: &State<'_, LLMState>, filename: &str, ctx: u64) -> Result<(), String> {
     use std::sync::atomic::Ordering::SeqCst;
     // A model already there gives its seat up.
     if state.seat(SECOND).server_process.lock().await.is_some() {
