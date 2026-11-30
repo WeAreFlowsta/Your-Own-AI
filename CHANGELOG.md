@@ -467,6 +467,10 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   your other computer, with "Both computers need to be on". That line
   now shows only when its messages really are on another computer; a read
   that fails says it is taking longer than usual.
+- The Vault backup gave a conversation it already held three minutes to
+  be read again, however long it was. A conversation of many thousand
+  messages that had grown could run out of time, and the backup kept its
+  older copy. The time is now for each 500 messages.
 - A conversation memory's reader could not read was recorded as empty and
   never read again, so nothing in it could be found. It is read again, a
   part at a time, from where the last read stopped.
