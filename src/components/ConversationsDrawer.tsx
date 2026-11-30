@@ -230,7 +230,7 @@ export const ConversationsDrawer = component$<ConversationsDrawerProps>(
                       </span>
                     )}
                     {liveAis.has(ai.id) && (
-                      <span class="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-[var(--bg-button-primary)] ring-2 ring-[var(--bg-header-footer)] animate-pulse" />
+                      <span class="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-[var(--highlight-solid)] ring-2 ring-[var(--bg-header-footer)] animate-pulse" />
                     )}
                   </button>
                 ))}
@@ -298,7 +298,7 @@ export const ConversationsDrawer = component$<ConversationsDrawerProps>(
                     <span class="block w-7 h-7 rounded-full bg-[var(--bg-card)] border border-[var(--border-subtle)]" />
                   )}
                   {liveHashes.has(item.conversation.hash) && (
-                    <span class="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-[var(--bg-button-primary)] ring-2 ring-[var(--bg-header-footer)] animate-pulse" title="A reply is running" />
+                    <span class="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-[var(--highlight-solid)] ring-2 ring-[var(--bg-header-footer)] animate-pulse" title="A reply is running" />
                   )}
                 </span>
                 {renamingHash.value === item.conversation.hash ? (

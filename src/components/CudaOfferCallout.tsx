@@ -124,7 +124,7 @@ export default component$(() => {
             <div class="flex items-center gap-3">
               <div class="flex-1 h-1.5 rounded-full bg-[var(--bg-dropdown)] overflow-hidden">
                 <div
-                  class={`h-full rounded-full bg-[var(--bg-button-primary)] transition-all ${percent.value >= 100 ? 'animate-pulse' : ''}`}
+                  class={`h-full rounded-full highlight-fill transition-all ${percent.value >= 100 ? 'animate-pulse' : ''}`}
                   style={{ width: `${Math.min(percent.value, 100)}%` }}
                 />
               </div>

@@ -522,7 +522,7 @@ export default component$(() => {
               </>
             ) : (
               <>
-                <span class="inline-block w-2 h-2 rounded-full bg-[var(--bg-button-primary)] animate-pulse" />
+                <span class="inline-block w-2 h-2 rounded-full bg-[var(--highlight-solid)] animate-pulse" />
                 <span>
                   {downloadLabel.value}
                   {pct !== null ? ` · ${pct}%` : ""}
@@ -577,7 +577,7 @@ export default component$(() => {
                 <p class="mt-4 text-sm md:text-base text-[var(--text-secondary)] leading-relaxed">{recommended.reason}</p>
                 {downloading.value && pct !== null && (
                   <div class="mt-4 w-full h-2 rounded-full bg-[var(--bg-main)] border border-[var(--border-subtle)] overflow-hidden">
-                    <div class="h-full bg-[var(--bg-button-primary)] transition-all duration-300" style={{ width: `${pct}%` }} />
+                    <div class="h-full highlight-fill transition-all duration-300" style={{ width: `${pct}%` }} />
                   </div>
                 )}
                 {recommended.tight && (
@@ -814,7 +814,7 @@ export default component$(() => {
                   </p>
                   {pct !== null && (
                     <div class="w-full max-w-md h-2 rounded-full bg-[var(--bg-card)] border border-[var(--border-subtle)] overflow-hidden mb-8">
-                      <div class="h-full bg-[var(--bg-button-primary)] transition-all duration-300" style={{ width: `${pct}%` }} />
+                      <div class="h-full highlight-fill transition-all duration-300" style={{ width: `${pct}%` }} />
                     </div>
                   )}
                 </>

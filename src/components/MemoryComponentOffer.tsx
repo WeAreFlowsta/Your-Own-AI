@@ -56,7 +56,7 @@ export const MemoryComponentOffer = component$<{ onReady$?: QRL<() => void> }>((
       {downloading.value ? (
         <div class="mt-2">
           <div class="w-full h-2 rounded-full bg-[var(--bg-main)] overflow-hidden">
-            <div class="h-full bg-[var(--bg-button-primary)] transition-all duration-200" style={{ width: `${percent.value}%` }} />
+            <div class="h-full highlight-fill transition-all duration-200" style={{ width: `${percent.value}%` }} />
           </div>
           <p class="text-xs text-[var(--text-muted)] mt-1 flex items-center gap-1.5">
             <LuLoader2 class="w-3.5 h-3.5 animate-spin" /> {percent.value}%

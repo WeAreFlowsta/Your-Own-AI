@@ -456,7 +456,7 @@ export default component$(() => {
                 <div class="mt-2">
                   <div class="h-1.5 w-full rounded-full bg-[var(--border-subtle)] overflow-hidden">
                     <div
-                      class={`h-full bg-[var(--bg-button-primary)] transition-all ${percent.value >= 100 ? "animate-pulse" : ""}`}
+                      class={`h-full highlight-fill transition-all ${percent.value >= 100 ? "animate-pulse" : ""}`}
                       style={{ width: `${percent.value}%` }}
                     />
                   </div>
@@ -544,7 +544,7 @@ export default component$(() => {
                 <div class="mt-2">
                   <div class="h-1.5 w-full rounded-full bg-[var(--border-subtle)] overflow-hidden">
                     <div
-                      class={`h-full bg-[var(--bg-button-primary)] transition-all ${mlxPercent.value >= 100 ? "animate-pulse" : ""}`}
+                      class={`h-full highlight-fill transition-all ${mlxPercent.value >= 100 ? "animate-pulse" : ""}`}
                       style={{ width: `${mlxPercent.value}%` }}
                     />
                   </div>

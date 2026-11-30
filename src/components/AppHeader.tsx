@@ -340,7 +340,7 @@ export default component$<AppHeaderProps>(
                 title="Online usage this month - allowance resets on the 1st. Click for details."
                 class="text-xs text-[var(--btn-secondary-text)] hidden lg:flex items-center gap-2 px-3 h-9 bg-[var(--bg-dropdown)] rounded-full border border-[var(--btn-secondary-border)] hover:text-[var(--text-primary)] hover:border-[var(--highlight-solid)] transition-colors"
               >
-                <span class="w-2 h-2 rounded-full bg-sky-500" />
+                <span class="w-2 h-2 rounded-full bg-[var(--highlight-solid)]" />
                 {formatUsage(usageTicker.value)}
               </a>
             )}

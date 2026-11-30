@@ -411,6 +411,21 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   Flowsta symbol: Ocean blue, Blue purple, Cyan, Emerald, Sunset,
   Cyberpunk and Rainbow. It colors hovers, the field you are typing in,
   links, switches that are on and slider handles.
+- **One mark for thinking, writing and loading.** Beside a reply's status
+  is a dot with two rings, in your highlight color, in place of the old
+  animated brain: the rings appear one after the other while your AI
+  thinks, ripple outward while it writes, and the outer one turns while a
+  model loads. A band of the highlight crosses the status words, which
+  now say "is writing.." once the reply has started. The app is lighter
+  for it: the old animations and the library that played them are gone.
+- **The highlight reaches further.** The dots that pulse while something
+  is happening and every download and progress bar use it.
+- **A project's working area is plainer.** No border, and "is working" is
+  said once, in the reply's action bar. When the work is done, what it
+  came to ("3 steps · 1 m 25 s · 8.8k tokens", and the files changed) is
+  on the left of that bar.
+- **The activity tray shows the AI's own picture** on a reply still
+  running, waiting or finished, with a small mark for how it stands.
 - **Light, Dark or Auto.** Auto is light or dark, whichever your computer
   is set to, and changes with it. A new install starts on Auto; an
   existing one keeps the theme it has.

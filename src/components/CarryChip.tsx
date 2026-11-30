@@ -140,7 +140,7 @@ export const CarryChip = component$<CarryChipProps>((props) => {
       >
         {tools.length > 0 && (
           <span class="inline-flex items-center gap-0.5">
-            <LuWrench class={`h-3 w-3 ${props.live ? 'animate-pulse text-[var(--text-link)]' : ''}`} />
+            <LuWrench class={`h-3 w-3 ${props.live ? 'animate-pulse text-[var(--highlight-solid)]' : ''}`} />
             <span class="hidden sm:inline">{onTools.length}</span>
           </span>
         )}

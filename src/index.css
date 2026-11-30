@@ -518,15 +518,45 @@
 /* Fallback variables — applied before JS adds .theme-light/dark.
    Uses the dark-theme palette so nothing is unstyled on first paint. */
 :root {
-  /* The Map: one color for subjects in no project, six for projects, one quiet color the rest share. */
-  --map-none: #38bdf8;
+  /* The app's colors, in one place: each is a color of the symbol's
+     gradients. The bright one of a pair is for a dark ground, the deep one
+     for a light ground. The highlights a person can pick and the Map's
+     colors are both made from these, so the two never drift apart. (The
+     gradients themselves, further down, list their own stops.) */
+  --tone-sky: #38bdf8;
+  --tone-sky-deep: #0284c7;
+  --tone-indigo: #818cf8;
+  --tone-indigo-deep: #6366f1;
+  --tone-cyan: #22d3ee;
+  --tone-cyan-deep: #0e7490;
+  --tone-emerald: #34d399;
+  --tone-emerald-deep: #059669;
+  --tone-orange: #fb923c;
+  --tone-orange-deep: #f97316;
+  --tone-fuchsia: #e879f9;
+  --tone-fuchsia-deep: #a855f7;
+  --tone-blue: #60a5fa;
+  --tone-violet: #a78bfa;
+  --tone-violet-deep: #7c3aed;
+  --tone-rose: #fb7185;
+  --tone-rose-deep: #ec4899;
+  --tone-amber: #fbbf24;
+  /* No amber in the gradients is deep enough to show on white: this one
+     is the amber's own darker shade. */
+  --tone-amber-deep: #b45309;
+
+  /* The Map: one color for subjects in no project, six for projects, one
+     quiet color the rest share. The six are spread across the wheel so
+     projects are told apart at a glance, and they stay put whichever
+     highlight the person picks: on the Map a color means a project. */
+  --map-none: var(--tone-sky);
   --map-quiet: #a1a1aa;
-  --map-project-1: #fbbf24;
-  --map-project-2: #34d399;
-  --map-project-3: #a78bfa;
-  --map-project-4: #fb7185;
-  --map-project-5: #22d3ee;
-  --map-project-6: #fb923c;
+  --map-project-1: var(--tone-amber);
+  --map-project-2: var(--tone-emerald);
+  --map-project-3: var(--tone-violet);
+  --map-project-4: var(--tone-rose);
+  --map-project-5: var(--tone-cyan);
+  --map-project-6: var(--tone-orange);
   /* The plain border of a field and of a button. */
   --border-field: #363e51;
   /* The primary button, and what gathers on it on hover. */
@@ -544,8 +574,8 @@
      symbol with the stops that vanish on this theme's ground left out, one
      plain color from it, and its two glow colors as r, g, b. */
   --highlight: linear-gradient(135deg, #0284c7 0%, #38bdf8 35%, #7dd3fc 70%, #a5b4fc 100%);
-  --highlight-solid: #38bdf8;
-  --highlight-link: #38bdf8;
+  --highlight-solid: var(--tone-sky);
+  --highlight-link: var(--tone-sky);
   --hl-a: 56, 189, 248;
   --hl-b: 125, 211, 252;
   --bg-main: #000000;
@@ -697,14 +727,14 @@
     
     /* --- Light Theme Overrides — white bg, grey cards (inverse of dark) --- */
     /* The Map's colors on a light ground. */
-    --map-none: #0284c7;
+    --map-none: var(--tone-sky-deep);
     --map-quiet: #6b7280;
-    --map-project-1: #b45309;
-    --map-project-2: #047857;
-    --map-project-3: #6d28d9;
-    --map-project-4: #be123c;
-    --map-project-5: #0e7490;
-    --map-project-6: #c2410c;
+    --map-project-1: var(--tone-amber-deep);
+    --map-project-2: var(--tone-emerald-deep);
+    --map-project-3: var(--tone-violet-deep);
+    --map-project-4: var(--tone-rose-deep);
+    --map-project-5: var(--tone-cyan-deep);
+    --map-project-6: var(--tone-orange-deep);
     /* The dark theme turned over: a white page, cards just off white,
        a dark primary button, and the deeper end of the highlight. */
     --border-field: #cdd3de;
@@ -1045,18 +1075,35 @@ main {
 /* Add any other global styles here */
 
 /* Gradient status text styling */
+/* The status words in a reply's action bar ("Reeves is working.."): a band
+   of the highlight color passes across them, left to right, over and over.
+   The words are drawn in a moving gradient: quiet text, the band, quiet
+   text again. */
 .status-text-gradient {
-  animation: metallic-status-pulse 2s ease infinite;
+  color: transparent;
+  background-image: linear-gradient(
+    100deg,
+    var(--text-secondary) 0%,
+    var(--text-secondary) 38%,
+    var(--highlight-solid) 50%,
+    var(--text-secondary) 62%,
+    var(--text-secondary) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: status-text-band 1.8s linear infinite;
 }
-
-@keyframes metallic-status-pulse {
-  0%, 100% { color: #a0a0a8; }
-  33% { color: #B8B0A4; }
-  66% { color: #909098; }
+@keyframes status-text-band {
+  from { background-position: 100% 0; }
+  to { background-position: -66% 0; }
 }
-
-.theme-light .status-text-gradient {
-  animation: metallic-status-pulse-light 2s ease infinite;
+@media (prefers-reduced-motion: reduce) {
+  .status-text-gradient {
+    animation: none;
+    color: var(--text-secondary);
+    background-image: none;
+  }
 }
 
 /* Copy / run-in-terminal buttons injected onto finished code blocks.
@@ -1096,11 +1143,6 @@ main {
    clipped text changes under animation (status words painted over the rows
    below). Liveness comes from ThemeAwareLottie + the pulse gradient above. */
 
-@keyframes metallic-status-pulse-light {
-  0%, 100% { color: #606068; }
-  33% { color: #484050; }
-  66% { color: #585060; }
-}
 
 /* Looping animations must live on their own compositor layers.
    WebKitGTK on Wayland otherwise renders them on the main thread -
@@ -1163,97 +1205,193 @@ main {
   background: rgba(2, 132, 199, 0.14) !important;
 }
 
+/* The mark beside "is thinking..": a dot, then a ring round it, then a
+   second ring, then the dot alone again. One turn of it takes two seconds.
+   Writing and a model loading move differently (below). */
+.thinking-mark {
+  flex-shrink: 0;
+  overflow: visible;
+}
+.thinking-mark-dot {
+  fill: var(--highlight-solid);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: thinking-mark-dot 2s ease-in-out infinite;
+}
+.thinking-mark-ring {
+  fill: none;
+  stroke: var(--highlight-solid);
+  stroke-width: 1.7;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.thinking-mark-ring-1 {
+  animation: thinking-mark-ring-1 2s ease-out infinite;
+}
+.thinking-mark-ring-2 {
+  animation: thinking-mark-ring-2 2s ease-out infinite;
+}
+@keyframes thinking-mark-dot {
+  0%, 100% { transform: scale(1); }
+  12% { transform: scale(1.18); }
+  24% { transform: scale(1); }
+}
+@keyframes thinking-mark-ring-1 {
+  0%, 18% { opacity: 0; transform: scale(0.6); }
+  36% { opacity: 1; transform: scale(1); }
+  84% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1); }
+}
+@keyframes thinking-mark-ring-2 {
+  0%, 42% { opacity: 0; transform: scale(0.7); }
+  60% { opacity: 0.75; transform: scale(1); }
+  84% { opacity: 0.75; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1); }
+}
+/* Writing: the rings ripple out from the dot one after the other, quicker,
+   and the dot does not beat. */
+.thinking-mark--writing .thinking-mark-dot {
+  animation: none;
+}
+.thinking-mark--writing .thinking-mark-ring-1 {
+  animation: thinking-mark-ripple 1.2s ease-out infinite;
+}
+.thinking-mark--writing .thinking-mark-ring-2 {
+  animation: thinking-mark-ripple 1.2s ease-out 0.4s infinite;
+}
+@keyframes thinking-mark-ripple {
+  0% { opacity: 0; transform: scale(0.5); }
+  30% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1); }
+}
+/* A model loading: the dot holds still, the inner ring is faint, and the
+   outer ring, three quarters drawn, goes round. */
+.thinking-mark--loading .thinking-mark-dot {
+  animation: none;
+}
+.thinking-mark--loading .thinking-mark-ring-1 {
+  animation: none;
+  opacity: 0.35;
+}
+.thinking-mark--loading .thinking-mark-ring-2 {
+  opacity: 1;
+  stroke-linecap: round;
+  stroke-dasharray: 46 20;
+  transform-box: view-box;
+  animation: thinking-mark-round 1.3s linear infinite;
+}
+@keyframes thinking-mark-round {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thinking-mark .thinking-mark-dot,
+  .thinking-mark .thinking-mark-ring-1,
+  .thinking-mark .thinking-mark-ring-2 {
+    animation: none;
+  }
+  .thinking-mark .thinking-mark-ring-1 {
+    opacity: 1;
+  }
+}
+
+/* A progress bar's filled part: the highlight's gradient, so a download or
+   a read in progress matches the ring, the dots and the hovers. */
+.highlight-fill {
+  background: var(--highlight);
+}
+
 /* The highlights a person can pick, from the gradients of the Flowsta
    symbol. The first value of each is for the dark theme, the second for
    the light one. They sit on the page's root, so every theme rule that
    builds on them follows the pick. */
 :root.theme-light {
   --highlight: linear-gradient(135deg, #0c4a6e 0%, #0284c7 40%, #38bdf8 80%, #818cf8 100%);
-  --highlight-solid: #0284c7;
+  --highlight-solid: var(--tone-sky-deep);
   --highlight-link: #0284c7;
   --hl-a: 2, 132, 199;
   --hl-b: 56, 189, 248;
 }
 :root[data-highlight="blue-purple"] {
   --highlight: linear-gradient(135deg, #3b82f6 0%, #60a5fa 25%, #818cf8 50%, #a78bfa 75%, #c084fc 100%);
-  --highlight-solid: #818cf8;
+  --highlight-solid: var(--tone-indigo);
   --highlight-link: #818cf8;
   --hl-a: 129, 140, 248;
   --hl-b: 192, 132, 252;
 }
 :root[data-highlight="blue-purple"].theme-light {
   --highlight: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 35%, #818cf8 70%, #a855f7 100%);
-  --highlight-solid: #6366f1;
+  --highlight-solid: var(--tone-indigo-deep);
   --highlight-link: #7c3aed;
   --hl-a: 59, 130, 246;
   --hl-b: 129, 140, 248;
 }
 :root[data-highlight="cyan"] {
   --highlight: linear-gradient(135deg, #06b6d4 0%, #22d3ee 50%, #a5f3fc 100%);
-  --highlight-solid: #22d3ee;
+  --highlight-solid: var(--tone-cyan);
   --highlight-link: #22d3ee;
   --hl-a: 34, 211, 238;
   --hl-b: 165, 243, 252;
 }
 :root[data-highlight="cyan"].theme-light {
   --highlight: linear-gradient(135deg, #164e63 0%, #0e7490 35%, #06b6d4 70%, #22d3ee 100%);
-  --highlight-solid: #0e7490;
+  --highlight-solid: var(--tone-cyan-deep);
   --highlight-link: #0e7490;
   --hl-a: 14, 116, 144;
   --hl-b: 6, 182, 212;
 }
 :root[data-highlight="cyberpunk"] {
   --highlight: linear-gradient(135deg, #06b6d4 0%, #22d3ee 25%, #a78bfa 50%, #e879f9 75%, #ec4899 100%);
-  --highlight-solid: #e879f9;
+  --highlight-solid: var(--tone-fuchsia);
   --highlight-link: #e879f9;
   --hl-a: 232, 121, 249;
   --hl-b: 34, 211, 238;
 }
 :root[data-highlight="cyberpunk"].theme-light {
   --highlight: linear-gradient(135deg, #06b6d4 0%, #22d3ee 25%, #a78bfa 50%, #e879f9 75%, #ec4899 100%);
-  --highlight-solid: #a855f7;
+  --highlight-solid: var(--tone-fuchsia-deep);
   --highlight-link: #a855f7;
   --hl-a: 168, 85, 247;
   --hl-b: 236, 72, 153;
 }
 :root[data-highlight="emerald"] {
   --highlight: linear-gradient(135deg, #10b981 0%, #34d399 50%, #6ee7b7 100%);
-  --highlight-solid: #34d399;
+  --highlight-solid: var(--tone-emerald);
   --highlight-link: #34d399;
   --hl-a: 52, 211, 153;
   --hl-b: 110, 231, 183;
 }
 :root[data-highlight="emerald"].theme-light {
   --highlight: linear-gradient(135deg, #064e3b 0%, #059669 35%, #10b981 70%, #34d399 100%);
-  --highlight-solid: #059669;
+  --highlight-solid: var(--tone-emerald-deep);
   --highlight-link: #059669;
   --hl-a: 5, 150, 105;
   --hl-b: 16, 185, 129;
 }
 :root[data-highlight="sunset"] {
   --highlight: linear-gradient(135deg, #f97316 0%, #fb923c 25%, #fbbf24 50%, #fb7185 75%, #ec4899 100%);
-  --highlight-solid: #fb923c;
+  --highlight-solid: var(--tone-orange);
   --highlight-link: #fb923c;
   --hl-a: 251, 146, 60;
   --hl-b: 251, 113, 133;
 }
 :root[data-highlight="sunset"].theme-light {
   --highlight: linear-gradient(135deg, #f97316 0%, #fb923c 25%, #fbbf24 50%, #fb7185 75%, #ec4899 100%);
-  --highlight-solid: #f97316;
+  --highlight-solid: var(--tone-orange-deep);
   --highlight-link: #f97316;
   --hl-a: 249, 115, 22;
   --hl-b: 236, 72, 153;
 }
 :root[data-highlight="rainbow"] {
   --highlight: linear-gradient(135deg, #f472b6 0%, #fb8260 17%, #fbbf24 33%, #66ce7c 50%, #2bd3c4 67%, #60a5fa 83%, #c882fa 100%);
-  --highlight-solid: #60a5fa;
+  --highlight-solid: var(--tone-blue);
   --highlight-link: #60a5fa;
   --hl-a: 96, 165, 250;
   --hl-b: 244, 114, 182;
 }
 :root[data-highlight="rainbow"].theme-light {
   --highlight: linear-gradient(135deg, #f472b6 0%, #fb8260 17%, #fbbf24 33%, #66ce7c 50%, #2bd3c4 67%, #60a5fa 83%, #c882fa 100%);
-  --highlight-solid: #60a5fa;
+  --highlight-solid: var(--tone-blue);
   --highlight-link: #312e81;
   --hl-a: 96, 165, 250;
   --hl-b: 244, 114, 182;

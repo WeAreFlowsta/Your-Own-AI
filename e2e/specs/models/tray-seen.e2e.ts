@@ -51,6 +51,19 @@ describe("the tray and replies the person saw", () => {
     console.log(`e2e: after New mid-reply: ${JSON.stringify(rows)}`);
     await shot("tray-news-after-leaving");
     expect(rows.some((r) => r.state === "done" && r.text.includes("answered"))).toBe(true);
+    // The row is about an AI, so it carries that AI's own picture (or its
+    // initial when it has none), never a general icon.
+    const who = await browser.execute(() => {
+      const row = [...document.querySelectorAll('[data-testid="turn-row"]')].find((r) => (r as HTMLElement).dataset.turnState === "done") as HTMLElement | undefined;
+      const mark = row?.querySelector('[data-testid="turn-ai"]') as HTMLElement | null;
+      const img = mark?.querySelector("img") as HTMLImageElement | null;
+      return mark ? { ai: mark.dataset.ai ?? "", picture: !!img && !!img.getAttribute("src"), initial: img ? "" : mark.innerText.trim(), title: row!.innerText } : null;
+    });
+    console.log(`e2e: the row's AI: ${JSON.stringify(who && { ai: who.ai, picture: who.picture, initial: who.initial })}`);
+    expect(who).not.toBeNull();
+    expect(who!.ai.length).toBeGreaterThan(0);
+    expect(who!.title).toContain(`${who!.ai} answered`);
+    expect(who!.picture || who!.initial === who!.ai.charAt(0).toUpperCase()).toBe(true);
 
     // The reply recorded in ITS conversation: the question, then the answer.
     type T = { state: string; agentKey: string; conversationHash: string | null; question?: string };

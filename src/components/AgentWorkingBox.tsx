@@ -41,7 +41,22 @@ import type {
   AgentPlanEntry,
 } from "../types";
 
+/** What a finished turn's work came to, for the reply's action bar: the
+ *  line ("3 steps · 1 m 25 s · 8.8k tokens") and what it changed. */
+export interface AgentHeadline {
+  line: string;
+  files: number;
+  added: number;
+  removed: number;
+}
+
 interface AgentWorkingBoxProps {
+  /** Given for a project: the working area has no top line of its own.
+   *  What that line said is written here, and the reply's action bar shows
+   *  it (the status while working is the bar's own). */
+  headline?: AgentHeadline;
+  /** Raised by the action bar's "files changed": every change is opened. */
+  showChanges?: Signal<number>;
   log: AgentLogItem[];
   /** True while the turn is streaming - the rail is open with a live pearl. */
   working: boolean;
@@ -288,6 +303,8 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
     onPermissionOffscreen$,
     onUndoTurn$,
     undone = false,
+    headline,
+    showChanges,
   }) => {
     const view = useSignal<AgentView>("detailed");
     const openOutputs = useSignal<Record<string, boolean>>({});
@@ -538,6 +555,20 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
 
     const summary = useComputed$(() => summaryOf(log));
 
+    // The finished turn's line, for the reply's action bar.
+    useTask$(({ track }) => {
+      const sum = track(() => summary.value);
+      const took = track(() => turnElapsed.value);
+      const files = track(() => changed.value);
+      if (!headline) return;
+      headline.line = working
+        ? ""
+        : `${sum || (fromDocuments ? "Answered from its documents" : "No steps")}${took ? ` · ${took}` : ""}${tokens ? ` · ${tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tokens` : ""}`;
+      headline.files = working ? 0 : files.files;
+      headline.added = files.added;
+      headline.removed = files.removed;
+    });
+
     /** What "show every change" opens: each edit row, and the family it
      *  may be folded into. */
     const changeTargets = useComputed$(() => {
@@ -551,9 +582,21 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
       return { outputs, families };
     });
 
+    // "Files changed" in the action bar: every change is opened here.
+    useTask$(({ track }) => {
+      const asked = showChanges ? track(() => showChanges.value) : 0;
+      if (!asked) return;
+      const open: Record<string, boolean> = { ...openOutputs.value };
+      const fams: Record<string, boolean> = { ...openFamilies.value };
+      for (const id of changeTargets.value.outputs) open[id] = true;
+      for (const id of changeTargets.value.families) fams[id] = true;
+      openOutputs.value = open;
+      openFamilies.value = fams;
+    });
+
 
     return (
-      <div class={compact ? "my-1" : "my-1 rounded-xl border border-[var(--border-divider)] bg-[var(--bg-main)] px-3 pt-2 pb-2"}>
+      <div class={compact ? "my-1" : "my-1 px-3 pt-2 pb-2"}>
         {/* Chat with tools, finished: one line that opens to the rows. */}
         {compact && !working && (
           <button
@@ -584,11 +627,11 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
         )}
         {/* Header: who is working where (live), or the turn's summary
             (finished); the view control on the right. */}
-        <div class={`flex items-center justify-between gap-3 text-xs text-[var(--text-secondary)] ${compact ? "hidden" : ""}`}>
+        <div class={`flex items-center justify-between gap-3 text-xs text-[var(--text-secondary)] ${compact || headline ? "hidden" : ""}`}>
           <div class="flex min-w-0 items-center gap-2">
             {working ? (
               <>
-                <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--text-link)] animate-pulse" />
+                <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--highlight-solid)] animate-pulse" />
                 <span class="min-w-0 truncate">
                   {aiName ? `${aiName} is working` : "Working"}
                   {folderName ? (
@@ -946,8 +989,8 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
 
         {/* The pearl: what is happening right now, how long, how much. */}
         {working && tipHere && (
-          <div key="live-pearl" class={`mt-2 flex items-center gap-2 text-xs text-[var(--text-secondary)] ${compact ? "" : "border-t border-[var(--border-divider)] pt-2"}`}>
-            <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--text-link)] animate-pulse" />
+          <div key="live-pearl" class={`mt-2 flex items-center gap-2 text-xs text-[var(--text-secondary)] ${compact || headline ? "" : "border-t border-[var(--border-divider)] pt-2"}`}>
+            <span class="h-2 w-2 shrink-0 rounded-full bg-[var(--highlight-solid)] animate-pulse" />
             <span class="min-w-0 flex-grow truncate whitespace-nowrap">
               {shownStatus.value}
               {stillSecs.value > 0 && !condensing.value ? ` · ${stillSecs.value} s quiet` : ""}
