@@ -992,6 +992,7 @@ pub fn run() {
             transcript_search::conversation_text_state,
             transcript_search::conversation_text_page,
             transcript_search::conversation_text_fill,
+            transcript_search::conversation_newest,
             corpus::corpus_set_mine,
             corpus::corpus_set_summary,
             corpus::corpus_recall,

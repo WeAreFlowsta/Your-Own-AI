@@ -130,6 +130,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Very long conversations open.** A conversation of many thousand
   messages, such as an imported coding session, opens on its newest
   messages in a few seconds; earlier ones come in above as you go up.
+  The first time, before its words are kept on this computer, it finds
+  and shows its newest messages while the rest is read behind.
   Before, a conversation past about six thousand messages could not be
   opened, and memory could not find anything said in it.
 - **A conversation opens its project.** Opening a conversation that was

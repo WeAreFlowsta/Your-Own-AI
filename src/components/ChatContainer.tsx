@@ -86,6 +86,8 @@ interface ChatContainerProps {
   lastConversationTitle?: string;
   continueState?: "idle" | "opening" | "warming" | "arriving";
   continueNote?: { what: string; then: string; partial: boolean } | null;
+  /** A long conversation opened on its newest messages, the rest still being read. */
+  earlierBeingRead?: boolean;
   onOpenPartial$?: QRL<() => void>;
   onContinueLast$?: QRL<() => void>;
 }
@@ -231,6 +233,7 @@ export default component$<ChatContainerProps>((props) => {
         <ConversationView
           messages={props.messages}
           messagesEndRef={props.messagesEndRef}
+          earlierBeingRead={props.earlierBeingRead}
           onPermissionRespond$={props.onPermissionRespond$}
           onPermissionOffscreen$={props.onPermissionOffscreen$}
           onOpenTerminal$={props.onOpenTerminal$}

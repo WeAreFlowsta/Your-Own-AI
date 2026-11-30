@@ -266,6 +266,9 @@ export interface LoadedConversation {
   /** Opened from the words kept on this computer, a part at a time: the
    *  sequence of the first message here, with earlier ones still to show. */
   fromText?: { firstSeq: number; more: boolean };
+  /** The rest of its words are still being read onto this computer:
+   *  earlier messages can be shown once this settles (null: it failed). */
+  earlierComing?: Promise<ConversationText | null>;
 }
 
 /** How many messages of a long conversation are put on the page at a time. */

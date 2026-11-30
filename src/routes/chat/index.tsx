@@ -47,7 +47,7 @@ import {
   withoutUnansweredPlaceholder,
 } from "../../utils/conversationResume";
 import { emptyMayBeWarmup, noteRecordsSeen, WARMUP_POLL_MS } from "../../utils/recordsWarmup";
-import { fillConversationText, getConversationArrival, getConversations, getConversationText, getConversationTextPage, getHistoryArrival, waitForHolochainReady } from "../../utils/holochainTranscripts";
+import { fillConversationText, getConversationArrival, getConversationNewest, getConversations, getConversationText, getConversationTextPage, getHistoryArrival, waitForHolochainReady } from "../../utils/holochainTranscripts";
 
 /** How often a copy on screen (an item in the open drawer, or the
  *  conversation open read-only) asks whether its records have arrived. */
@@ -477,8 +477,9 @@ export default component$(() => {
   // its newest part: the conversation, the sequence of the first message
   // on the page, and whether earlier ones are still to show. They are put
   // above as the person goes up, and a first few by themselves.
-  const earlier = useStore<{ hash: string | null; firstSeq: number; more: boolean; busy: boolean; servedBy?: string }>({
+  const earlier = useStore<{ hash: string | null; firstSeq: number; more: boolean; busy: boolean; reading: boolean; servedBy?: string }>({
     hash: null,
+    reading: false,
     firstSeq: 0,
     more: false,
     busy: false,
@@ -638,6 +639,8 @@ export default component$(() => {
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(({ track, cleanup }) => {
     const hash = track(() => earlier.hash);
+    // Also when earlier messages become ready to show (a first read ending).
+    track(() => earlier.more);
     if (!hash) return;
     // Heard on the document as the list's own scroll passes down to it:
     // the list may not be on the page yet when the conversation opens.
@@ -743,6 +746,7 @@ export default component$(() => {
         await resetChat();
         copiedFrom.value = null;
         earlier.hash = null;
+        earlier.reading = false;
         // A reply of this conversation still running at the root (or done
         // moments ago): show it NOW - setting the hash makes `attached`
         // render it - and read the records behind it. A records read while
@@ -807,11 +811,34 @@ export default component$(() => {
           // All of it kept here already: it opens now, and the read that
           // looks for anything newer goes on behind it.
           const have = await getConversationText(target.hash);
-          const read = fillConversationText(target.agentKey, target.hash);
-          if (have && have.whole && have.held >= listed) filled = have;
-          else void read.then((f) => { filled = f; });
           const superseded = () => resumeGeneration.value !== gen || chatState.messages.length > 0 || chatState.isLoading;
-          while (filled === undefined && !superseded()) {
+          let newestFirst = false;
+          if (have && have.whole && have.held >= listed) {
+            filled = have;
+            void fillConversationText(target.agentKey, target.hash);
+          } else {
+            // Not kept here yet. The records give a conversation oldest
+            // first, so its newest messages are found on their own and it
+            // opens on them; the rest is read behind, and earlier messages
+            // can be shown once it is in.
+            arrivalNote.value = { what: "Opening a long conversation…", then: `${listed.toLocaleString()} messages. Its newest ones come first.`, partial: false };
+            resumeState.value = "arriving";
+            const newest = await getConversationNewest(target.agentKey, target.hash);
+            const read = fillConversationText(target.agentKey, target.hash);
+            if (newest.length > 0 && !superseded()) {
+              newestFirst = true;
+              uiLog(`resume ${who}: opened on its newest ${newest.length} messages; the rest is being read`);
+              loaded = {
+                messages: messagesFromText(newest, ai, servedBy),
+                nextSequence: newest[newest.length - 1].sequence + 1,
+                fromText: { firstSeq: newest[0].sequence, more: false },
+                earlierComing: read,
+              };
+            } else {
+              void read.then((f) => { filled = f; });
+            }
+          }
+          while (!newestFirst && filled === undefined && !superseded()) {
             const now = await getConversationText(target.hash);
             arrivalNote.value = {
               what: "Opening a long conversation…",
@@ -821,7 +848,7 @@ export default component$(() => {
             resumeState.value = "arriving";
             await new Promise((r) => setTimeout(r, 1500));
           }
-          if (filled && !superseded()) {
+          if (!newestFirst && filled && !superseded()) {
             loaded = await loadConversationFromText(target.hash, ai, filled, servedBy, target.seq);
           }
         }
@@ -1009,6 +1036,16 @@ export default component$(() => {
       earlier.more = !!loaded.fromText?.more;
       earlier.busy = false;
       earlier.servedBy = target.source?.startsWith("import:") ? "imported" : undefined;
+      // Opened on its newest messages while the rest was still being read:
+      // the earlier ones can be shown from the moment it is all here.
+      earlier.reading = !!loaded.earlierComing;
+      void loaded.earlierComing?.then((all) => {
+        if (earlier.hash !== target.hash) return;
+        earlier.reading = false;
+        if (all?.whole && chatState.conversationHash === target.hash) {
+          earlier.more = earlier.firstSeq > 0;
+        }
+      });
       // Land on the last message - it's where continuing happens; a search
       // hit lands on the message it found instead.
       if (typeof target.seq === "number") {
@@ -2654,6 +2691,7 @@ export default component$(() => {
               }
               continueState={resumeState.value}
               continueNote={arrivalNote.value}
+              earlierBeingRead={earlier.reading && earlier.hash === chatState.conversationHash}
               onOpenPartial$={$(() => {
                 openPartial.value = resumeGeneration.value;
               })}
