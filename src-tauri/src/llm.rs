@@ -165,6 +165,27 @@ pub(crate) struct SeatFlags {
     /// binary itself. No model can load until the OS or the app changes,
     /// so it must never read as "too large", "crashed" or "too slow".
     pub loader_refused: std::sync::atomic::AtomicBool,
+    // What the next load into this seat is asked for. Each is read once, by
+    // that load. They are kept for each seat so a load into one seat never
+    // takes what was asked of the other.
+    /// A context the NEXT spawn must reach at least (set by `ensure_context`
+    /// after it checked the machine can afford it; consumed by the spawn).
+    /// Lets a turn that outgrows the running context reload with more room
+    /// instead of failing with a 400.
+    pub min_ctx_next_load: std::sync::atomic::AtomicU32,
+    /// The most conversation room the next load into this seat may take (0:
+    /// no limit). A model kept beside another is given the room its turn
+    /// needs, not all it could hold, so that both fit. A room the load is
+    /// asked to reach at least (`min_ctx_next_load`) comes first, and so
+    /// does the person's own fine-tune setting.
+    pub max_ctx_next_load: std::sync::atomic::AtomicU32,
+    /// Set by an engine change so the next `load_model` of the already-loaded
+    /// model really reloads it (on the engine that now applies) instead of
+    /// short-circuiting. Field 08-26: switching a model to MLX, removing the
+    /// engine, and installing CUDA all "took effect next launch" while the UI
+    /// implied now.
+    pub force_reload_next: std::sync::atomic::AtomicBool,
+    pub force_gguf_next_load: std::sync::atomic::AtomicBool,
 }
 
 impl SeatFlags {
@@ -180,6 +201,10 @@ impl SeatFlags {
             open_failed: std::sync::atomic::AtomicBool::new(false),
             model_rejected: std::sync::atomic::AtomicBool::new(false),
             loader_refused: std::sync::atomic::AtomicBool::new(false),
+            min_ctx_next_load: std::sync::atomic::AtomicU32::new(0),
+            max_ctx_next_load: std::sync::atomic::AtomicU32::new(0),
+            force_reload_next: std::sync::atomic::AtomicBool::new(false),
+            force_gguf_next_load: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -2536,11 +2561,6 @@ fn helper_is_ours(record: &std::sync::atomic::AtomicU32) -> bool {
     record.load(std::sync::atomic::Ordering::Relaxed) != 0
 }
 
-/// A context the NEXT spawn must reach at least (set by `ensure_context`
-/// after it checked the machine can afford it; consumed by the spawn).
-/// Lets a turn that outgrows the running context reload with more room
-/// instead of failing with a 400.
-pub static MIN_CTX_NEXT_LOAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 #[derive(serde::Serialize)]
 pub struct EnsureContextResult {
@@ -2591,10 +2611,10 @@ pub async fn ensure_context(
                 "[LLM] reading room: turn needs ~{need} tokens, running at {have} - reloading '{}' at {target}",
                 filename
             );
-            MIN_CTX_NEXT_LOAD.store(target as u32, std::sync::atomic::Ordering::SeqCst);
+            SEAT_FLAGS[FIRST].min_ctx_next_load.store(target as u32, std::sync::atomic::Ordering::SeqCst);
             let with_vision = state.first().current_mmproj.lock().await.is_some();
             if let Err(e) = load_model(app_handle, state, filename.clone(), with_vision, "context-grow".into()).await {
-                MIN_CTX_NEXT_LOAD.store(0, std::sync::atomic::Ordering::SeqCst);
+                SEAT_FLAGS[FIRST].min_ctx_next_load.store(0, std::sync::atomic::Ordering::SeqCst);
                 return Err(e);
             }
             Ok(EnsureContextResult { ctx: current_ctx_size(), grew: true, model: Some(filename) })
@@ -2675,7 +2695,7 @@ pub(crate) async fn hold_window_for_next_load(app: &AppHandle, filename: &str, w
     let (total_ram_gb, free_vram_gb) = (f.total_ram_gb, f.free_vram_gb);
     match crate::fit::ctx_for_need(&meta, size, total_ram_gb, free_vram_gb, want) {
         Some(rung) => {
-            MIN_CTX_NEXT_LOAD.store(rung as u32, std::sync::atomic::Ordering::SeqCst);
+            SEAT_FLAGS[FIRST].min_ctx_next_load.store(rung as u32, std::sync::atomic::Ordering::SeqCst);
             log::info!("[agent] '{filename}' loads with at least the session's {want}-token window (rung {rung})");
             Some(rung)
         }
@@ -2898,12 +2918,6 @@ fn dir_bytes(dir: &std::path::Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// Set by an engine change so the next `load_model` of the already-loaded
-/// model really reloads it (on the engine that now applies) instead of
-/// short-circuiting. Field 08-26: switching a model to MLX, removing the
-/// engine, and installing CUDA all "took effect next launch" while the UI
-/// implied now.
-pub static FORCE_RELOAD_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Our app idle this long before the chat model may unload.
 const IDLE_UNLOAD_SECS: i64 = 15 * 60;
@@ -3070,7 +3084,7 @@ pub async fn reload_for_engine_change(
         );
     }
     log::info!("[LLM] engine change - reloading '{}' now so it applies", cur);
-    FORCE_RELOAD_NEXT.store(true, std::sync::atomic::Ordering::SeqCst);
+    SEAT_FLAGS[FIRST].force_reload_next.store(true, std::sync::atomic::Ordering::SeqCst);
     load_model(app, state, cur, with_vision, "engine-switch".into()).await
 }
 
@@ -3400,8 +3414,6 @@ pub(crate) fn prompt_progress(line: &str) -> Option<(u64, f64)> {
     Some((tokens, progress.clamp(0.0, 1.0)))
 }
 
-pub static FORCE_GGUF_NEXT_LOAD: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
 /// Spawn SwiftLM serving `mlx_dir` on the chat port. Same single slot,
 /// same health probe, same client - a different engine underneath.
@@ -3536,7 +3548,7 @@ pub(crate) async fn start_engine(
     // FORCE_GGUF_NEXT_LOAD first (the KV-cache-rewind scar: MLX servers
     // recompute across agent turns), and any serving failure this session
     // sends the model back to llama.cpp instead of looping.
-    let force_gguf = FORCE_GGUF_NEXT_LOAD.swap(false, std::sync::atomic::Ordering::SeqCst);
+    let force_gguf = SEAT_FLAGS[seat].force_gguf_next_load.swap(false, std::sync::atomic::Ordering::SeqCst);
     // with_vision: image turns need the projector, which only llama.cpp
     // pairs - vision stays on Metal in the MLX preview (plan §0).
     if !force_gguf && !with_vision {
@@ -3585,7 +3597,7 @@ pub(crate) async fn start_engine(
     // A turn that needs more room than the sizing gave (ensure_context
     // checked the machine can afford it): honor the requested minimum,
     // clamped to the model's trained context.
-    let min_ctx = MIN_CTX_NEXT_LOAD.swap(0, std::sync::atomic::Ordering::SeqCst) as u64;
+    let min_ctx = SEAT_FLAGS[seat].min_ctx_next_load.swap(0, std::sync::atomic::Ordering::SeqCst) as u64;
     let ctx_size: u64 = if min_ctx > ctx_size {
         let cap = header
             .as_ref()
@@ -3595,6 +3607,16 @@ pub(crate) async fn start_engine(
         min_ctx.min(cap.max(4096))
     } else {
         ctx_size
+    };
+    // A model kept beside another takes the room its turn needs, not all it
+    // could hold. The least a turn asked for (above) still stands.
+    let max_ctx = SEAT_FLAGS[seat].max_ctx_next_load.swap(0, std::sync::atomic::Ordering::SeqCst) as u64;
+    let ctx_size: u64 = match room_beside(ctx_size, min_ctx, max_ctx) {
+        given if given < ctx_size => {
+            log::info!("[LLM] context {given} - the room this load is given beside the other model (alone it would take {ctx_size})");
+            given
+        }
+        _ => ctx_size,
     };
     // A fine-tune pin wins over the sizing AND over a growth request: the
     // person said this number. Clamped to the model's trained context.
@@ -5048,6 +5070,16 @@ async fn load_takes_its_turn(filename: &str) -> Option<tokio::sync::SemaphorePer
     }
 }
 
+/// The conversation room a load takes when it may take `at_most` (0: no
+/// limit): what the sizing gave, held to the limit, and never under what a
+/// turn asked the load to reach (`at_least`).
+pub(crate) fn room_beside(sized: u64, at_least: u64, at_most: u64) -> u64 {
+    if at_most == 0 {
+        return sized;
+    }
+    sized.min(at_most.max(at_least))
+}
+
 /// Is `model` loaded right now, in either seat?
 pub(crate) async fn loaded_is(state: &LLMState, model: &str) -> bool {
     seat_with(state, model).await.is_some()
@@ -6259,13 +6291,13 @@ static LOAD_ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 /// True when no reading-room request is pending, or the running window
 /// already gives it (then the request is cleared as met).
 fn held_window_satisfied() -> bool {
-    let want = MIN_CTX_NEXT_LOAD.load(std::sync::atomic::Ordering::SeqCst) as u64;
+    let want = SEAT_FLAGS[FIRST].min_ctx_next_load.load(std::sync::atomic::Ordering::SeqCst) as u64;
     if want == 0 {
         return true;
     }
     let have = current_ctx_size() as u64;
     if have >= want {
-        MIN_CTX_NEXT_LOAD.store(0, std::sync::atomic::Ordering::SeqCst);
+        SEAT_FLAGS[FIRST].min_ctx_next_load.store(0, std::sync::atomic::Ordering::SeqCst);
         log::info!("[LLM] the running window ({have}) already gives the {want} asked for - nothing to reload");
         return true;
     }
@@ -6293,12 +6325,12 @@ pub async fn load_model(
     // the window was the ask, not the model, and a session with no model
     // is worse than one that compacts early (10-13: the pick was marked too
     // large for the whole session and the first turn had nothing to load).
-    let held = MIN_CTX_NEXT_LOAD.load(std::sync::atomic::Ordering::SeqCst) as u64;
+    let held = SEAT_FLAGS[FIRST].min_ctx_next_load.load(std::sync::atomic::Ordering::SeqCst) as u64;
     let mut result = load_model_inner(app_handle.clone(), state, filename.clone(), with_vision, reason.clone()).await;
     if held > 0 && result.as_ref().err().map(|e| e == "MODEL_TOO_LARGE").unwrap_or(false) {
         log::warn!("[LLM] '{filename}' did not fit at the {held}-token window asked for - trying once at the loader's own sizing");
         forgive_too_big(&filename);
-        MIN_CTX_NEXT_LOAD.store(0, std::sync::atomic::Ordering::SeqCst);
+        SEAT_FLAGS[FIRST].min_ctx_next_load.store(0, std::sync::atomic::Ordering::SeqCst);
         let keeper = app_handle.clone();
         let state = keeper.state::<LLMState>();
         result = load_model_inner(app_handle, state, filename, with_vision, reason).await;
@@ -6351,7 +6383,7 @@ async fn load_model_inner(
             && held_window_satisfied()
             // An engine change (MLX artifact arrived or removed, engine
             // installed or removed) asks for the same model on the new engine.
-            && !FORCE_RELOAD_NEXT.swap(false, std::sync::atomic::Ordering::SeqCst)
+            && !SEAT_FLAGS[FIRST].force_reload_next.swap(false, std::sync::atomic::Ordering::SeqCst)
             && chat_server_health_ok(FIRST).await
         {
             log::info!("[LLM] '{}' already loaded and healthy - nothing to do", filename);
@@ -8718,6 +8750,22 @@ mod background_choice_tests {
 #[cfg(test)]
 mod load_turn_tests {
     use super::*;
+
+    #[test]
+    fn a_load_beside_another_takes_no_more_room_than_it_is_given() {
+        // No limit: what the sizing gave.
+        assert_eq!(room_beside(32768, 0, 0), 32768);
+        // A limit under the sizing holds.
+        assert_eq!(room_beside(32768, 0, 8192), 8192);
+        // A limit over the sizing changes nothing.
+        assert_eq!(room_beside(8192, 0, 16384), 8192);
+        // What a turn asked the load to reach comes before the limit.
+        assert_eq!(room_beside(32768, 16384, 8192), 16384);
+        // Each seat keeps what its next load is asked for.
+        SEAT_FLAGS[SECOND].max_ctx_next_load.store(8192, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(SEAT_FLAGS[FIRST].max_ctx_next_load.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(SEAT_FLAGS[SECOND].max_ctx_next_load.swap(0, std::sync::atomic::Ordering::SeqCst), 8192);
+    }
 
     #[tokio::test]
     async fn a_model_is_found_in_the_seat_that_holds_it() {
