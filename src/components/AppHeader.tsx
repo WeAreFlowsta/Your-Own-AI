@@ -342,7 +342,7 @@ export default component$<AppHeaderProps>(
               <a
                 href="/settings/"
                 title="Online usage this month - allowance resets on the 1st. Click for details."
-                class="text-xs text-[var(--text-secondary)] hidden lg:flex items-center gap-2 px-3 h-9 bg-[var(--bg-dropdown)] rounded-full border border-[var(--border-subtle)] hover:text-[var(--text-primary)] hover:border-[#71717a] transition-colors"
+                class="text-xs text-[var(--btn-secondary-text)] hidden lg:flex items-center gap-2 px-3 h-9 bg-[var(--bg-dropdown)] rounded-full border border-[var(--btn-secondary-border)] hover:text-[var(--text-primary)] hover:border-[var(--highlight-solid)] transition-colors"
               >
                 <span class="w-2 h-2 rounded-full bg-sky-500" />
                 {formatUsage(usageTicker.value)}
@@ -353,7 +353,7 @@ export default component$<AppHeaderProps>(
               <span
                 data-testid="header-model-chip"
                 data-state={modelTooBig ? "too-big" : isModelLoading ? "loading" : "loaded"}
-                class="text-xs text-[var(--text-secondary)] hidden md:flex items-center gap-2 px-3 h-9 bg-[var(--bg-dropdown)] rounded-full border border-[var(--border-subtle)]"
+                class="text-xs text-[var(--btn-secondary-text)] hidden md:flex items-center gap-2 px-3 h-9 bg-[var(--bg-dropdown)] rounded-full border border-[var(--btn-secondary-border)]"
                 data-also-ready={alsoReady.value ?? ""}
                 title={alsoReady.value
                   ? `Answering now: ${currentModel.replace(".gguf", "").replace(/-/g, " ")}. Also ready: ${alsoReady.value.replace(".gguf", "").replace(/-/g, " ")}.`
@@ -382,7 +382,7 @@ export default component$<AppHeaderProps>(
             {buildInstalled && folderPath && (
               <span
                 data-testid="project-pill"
-                class="relative text-xs text-[var(--text-secondary)] flex items-center gap-2 px-3 h-9 bg-[var(--bg-dropdown)] rounded-full border border-[var(--border-subtle)] cursor-pointer"
+                class="relative text-xs text-[var(--btn-secondary-text)] flex items-center gap-2 px-3 h-9 bg-[var(--bg-dropdown)] rounded-full border border-[var(--btn-secondary-border)] cursor-pointer"
                 onClick$={() => (workspaceMenuOpen.value = !workspaceMenuOpen.value)}
                 title={
                   folderStatus === 'starting'
@@ -465,7 +465,7 @@ export default component$<AppHeaderProps>(
                       onCloseFolder$();
                     }}
                     title="Close this project"
-                    class="ml-0.5 shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] leading-none"
+                    class="ml-0.5 shrink-0 text-[var(--btn-secondary-text)] hover:text-[var(--text-primary)] leading-none"
                   >
                     &times;
                   </button>
