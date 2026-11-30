@@ -114,7 +114,8 @@ describe("two AIs on one engine", () => {
     const done = await turns();
     console.log(`e2e: both done ${JSON.stringify(done)}`);
     const teresa = done.find((t) => t.id !== reeves.id)!;
-    expect(teresa.chars).toBeGreaterThan(10);
+    // An answer was written: the one word it takes ("Paris.") counts.
+    expect(teresa.chars).toBeGreaterThanOrEqual(5);
     expect(done.find((t) => t.id === reeves.id)!.chars).toBeGreaterThan(200);
     await shot("queue-done");
 

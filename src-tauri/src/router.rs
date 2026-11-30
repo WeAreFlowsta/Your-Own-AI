@@ -1057,12 +1057,20 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
     // as the incumbent too - current_model is only written when a load
     // finishes, and an unprotected 20s load window let a bigger model hijack
     // the pick mid-load (0.4.0-beta.1 field find).
-    let current = {
+    let (current, beside) = {
         let st = app.state::<crate::llm::LLMState>();
         let loading = st.first().loading_model.lock().await.clone();
         let loaded = st.first().current_model.lock().await.clone();
-        loading.or(loaded)
+        let beside = st.seat(crate::llm::SECOND).current_model.lock().await.clone();
+        (loading.or(loaded), beside)
     };
+    // The best model is already ready beside the model in hand: it costs no
+    // load, so nothing is kept in its place. (A project's turns are the
+    // first seat's.)
+    if !agent_only && beside.as_deref() == Some(best.name.as_str()) {
+        log::info!("[router] offline pick ({task}, {lean}): {} (cap {}, fit {}), ready beside the model in hand", best.name, cap(best), tier(best));
+        return Ok(OfflinePick { name: best.name.clone(), fast: best.fit.is_fast(), cap: cap(best) });
+    }
     if let Some(cur) = current.filter(|c| !c.starts_with("online:")) {
         if let Some(cf) = pool.iter().find(|f| f.name == cur) {
             let folder_open = app

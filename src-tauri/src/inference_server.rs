@@ -1883,7 +1883,10 @@ async fn chat_completions(
             || model.trim().ends_with(":plan")
             || model.trim().ends_with(":summary");
         let engine_flip = agent_turn && mlx_serving;
-        if current.as_deref() != Some(ai.model.as_str()) || engine_flip {
+        // Ready beside the model in hand: an ordinary call is answered
+        // there. A project's turn takes the first seat, with its window.
+        let ready_beside = !agent_turn && crate::llm::seat_with(&state, &ai.model).await == Some(crate::llm::SECOND);
+        if (current.as_deref() != Some(ai.model.as_str()) && !ready_beside) || engine_flip {
             if agent_turn {
                 crate::llm::SEAT_FLAGS[crate::llm::FIRST].force_gguf_next_load.store(true, std::sync::atomic::Ordering::SeqCst);
                 // The session was told a window at open; the model that
@@ -2210,7 +2213,18 @@ async fn chat_completions(
         }
         // The seat this reply is written in: the one that holds the AI's
         // model (the first, for a call that rides whatever is loaded).
-        let seat = crate::llm::seat_with(&app.state::<crate::llm::LLMState>(), &ai.model).await.unwrap_or(crate::llm::FIRST);
+        let mut seat = crate::llm::seat_with(&app.state::<crate::llm::LLMState>(), &ai.model).await.unwrap_or(crate::llm::FIRST);
+        // A call too long for the room its model has beside the other one:
+        // the model takes the first seat, at the room it has alone.
+        let turn_tokens = crate::llm::turn_tokens_estimate(body.to_string().len(), reply_limit(&body).unwrap_or(1024));
+        if crate::llm::outgrows_second_seat(seat, turn_tokens) {
+            local_permit = None;
+            if let Err(e) = crate::llm::take_the_first_seat(&app, &ai.model, turn_tokens).await {
+                return err(StatusCode::SERVICE_UNAVAILABLE, &format!("Couldn't load model '{}' for '{}': {e}", ai.model, ai.name), "model_load_failed");
+            }
+            local_permit = crate::llm::CHAT_ONE_AT_A_TIME.acquire().await.ok();
+            seat = crate::llm::seat_with(&app.state::<crate::llm::LLMState>(), &ai.model).await.unwrap_or(crate::llm::FIRST);
+        }
         // A tool call the caller requires: seen through to a call here (the
         // engine's own forcing does not hold for every model's format).
         if required_tool_names(&body).is_some() {

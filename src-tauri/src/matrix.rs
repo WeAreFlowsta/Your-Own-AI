@@ -1990,6 +1990,125 @@ pub async fn leg_headroom(
     failures
 }
 
+/// TWO MODELS READY AT ONCE, on this machine: with model A in hand, is B
+/// kept beside it or are they swapped, and on what figures; when beside,
+/// what B really took against what was predicted, a reply from each with
+/// no load between, and the second model giving its memory back when
+/// asked. A computer with no room for two says so and is not a failure:
+/// there the models are swapped, as they always were. Runs inside the app
+/// (it needs the real loader).
+pub async fn leg_two_models(
+    app: &AppHandle,
+    state: tauri::State<'_, crate::llm::LLMState>,
+    dir: &Path,
+    sink: Sink<'_>,
+) -> Vec<String> {
+    use crate::llm::{FIRST, SECOND, SEAT_FLAGS};
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut failures = Vec::new();
+    if !crate::llm::second_seat_allowed(app) {
+        sink("keeping a second model ready is switched off in Settings - leg skipped".into());
+        return failures;
+    }
+    // The two smallest chat models: the pair most likely to fit, and quick.
+    let mut files: Vec<(u64, String)> = chat_models_in(dir)
+        .into_iter()
+        .filter_map(|n| Some((std::fs::metadata(dir.join(&n)).ok()?.len(), n)))
+        .collect();
+    files.sort();
+    let (Some((_, a)), Some((_, b))) = (files.first().cloned(), files.get(1).cloned()) else {
+        sink("fewer than two chat models - leg skipped".into());
+        return failures;
+    };
+    if let Err(e) = crate::llm::load_model(app.clone(), state.clone(), a.clone(), false, "matrix-two-models".into()).await {
+        failures.push(format!("two models: could not load {a}: {e}"));
+        return failures;
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+    crate::llm::invalidate_vram_cache().await;
+    let now = crate::fit::machine_figures(app).await;
+    let place = if now.free_vram_gb.is_some() { "graphics card" } else { "computer's own memory" };
+    let free_gb = now.free_vram_gb.unwrap_or(now.avail_ram_gb);
+    sink(format!("{a}: in hand at {} tokens of room; {free_gb:.2} GB free on the {place} with it loaded", crate::llm::current_ctx_size()));
+
+    let room = crate::llm::room_to_load_beside(app, &state, &b, false, "chat").await;
+    let need_at = |ctx: u64| {
+        let path = dir.join(&b);
+        crate::gguf::read_meta(&path).ok().map(|meta| crate::fit::model_need(&meta, crate::fit::model_bytes_on_disk(&path, &meta), ctx).2)
+    };
+    let Some(ctx) = room else {
+        let floor_need = need_at(crate::fit::SECOND_SEAT_FLOOR).unwrap_or(0.0);
+        sink(format!("{b}: does NOT fit beside {a} here ({floor_need:.2} GB at {} tokens of room, {free_gb:.2} GB free): on this computer the models are swapped, as before", crate::fit::SECOND_SEAT_FLOOR));
+        figure(serde_json::json!({ "kind": "two_models", "first": a, "second": b, "place": place, "fits": false, "free_gb": (free_gb * 100.0).round() / 100.0, "need_gb": (floor_need * 100.0).round() / 100.0 }));
+        crate::llm::stop_chat_server_for_maintenance(&state).await;
+        return failures;
+    };
+    let predicted = need_at(ctx).unwrap_or(0.0);
+    let t0 = std::time::Instant::now();
+    if let Err(e) = crate::llm::load_beside(app, &state, &b, ctx).await {
+        let line = format!("{b}: the figures said it fits beside {a} ({predicted:.2} GB at {ctx}, {free_gb:.2} GB free) and it did not load: {e}");
+        sink(line.clone());
+        failures.push(format!("two models: {line}"));
+        crate::llm::stop_chat_server_for_maintenance(&state).await;
+        return failures;
+    }
+    let load_s = t0.elapsed().as_secs_f64();
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+    let held_mib = if now.free_vram_gb.is_some() { SEAT_FLAGS[SECOND].held_vram_mib.load(SeqCst) } else { SEAT_FLAGS[SECOND].held_ram_mib.load(SeqCst) };
+    let measured = held_mib as f64 / 1024.0;
+    crate::llm::invalidate_vram_cache().await;
+    let after = crate::fit::machine_figures(app).await;
+    let free_after = after.free_vram_gb.unwrap_or(after.avail_ram_gb);
+    sink(format!("{b}: loaded beside in {load_s:.1} s at {ctx} tokens of room; predicted {predicted:.2} GB, measured {measured:.2} GB; {free_after:.2} GB free with both loaded"));
+    // More than the prediction by over a gigabyte: the sum that let it in
+    // was wrong for this machine.
+    if measured > predicted + 1.0 {
+        failures.push(format!("two models: {b} took {measured:.2} GB beside {a}, {predicted:.2} GB predicted"));
+    }
+
+    // A reply from each, twice over: no load between.
+    let mut reply_ms: Vec<u64> = Vec::new();
+    let client = reqwest::Client::new();
+    for (seat, name) in [(FIRST, &a), (SECOND, &b), (FIRST, &a), (SECOND, &b)] {
+        let mut body = serde_json::json!({
+            "model": name, "messages": [{ "role": "user", "content": "Reply with the one word: ready" }],
+            "max_tokens": 24, "temperature": 0.0, "stream": false,
+        });
+        crate::llm::apply_no_think(&mut body, dir, name);
+        let t = std::time::Instant::now();
+        let answered = client
+            .post(format!("http://127.0.0.1:{}/v1/chat/completions", crate::llm::seat_port(seat)))
+            .bearer_auth(crate::llm::local_api_key())
+            .json(&body)
+            .timeout(std::time::Duration::from_secs(180))
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false);
+        let ms = t.elapsed().as_millis() as u64;
+        reply_ms.push(ms);
+        if !answered {
+            failures.push(format!("two models: {name} did not answer in the {} seat with both loaded", if seat == FIRST { "first" } else { "second" }));
+        }
+    }
+    sink(format!("a reply from each, twice over, no load between: {} ms", reply_ms.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ")));
+
+    // Asked for the room back, the second model goes and the first stays.
+    let gave = crate::llm::second_seat_gives_way(app, "the truth matrix asked for the room back").await;
+    let left = crate::llm::seat_with(&state, &a).await == Some(FIRST) && crate::llm::seat_with(&state, &b).await.is_none();
+    sink(format!("asked for the room back: {}", if gave && left { format!("{b} unloaded, {a} still in hand") } else { "the second model did NOT go".to_string() }));
+    if !(gave && left) {
+        failures.push("two models: the second model did not give way when asked".into());
+    }
+    figure(serde_json::json!({
+        "kind": "two_models", "first": a, "second": b, "place": place, "fits": true, "ctx": ctx,
+        "free_gb": (free_gb * 100.0).round() / 100.0, "predicted_gb": (predicted * 100.0).round() / 100.0, "measured_gb": (measured * 100.0).round() / 100.0,
+        "free_after_gb": (free_after * 100.0).round() / 100.0, "load_s": (load_s * 10.0).round() / 10.0, "reply_ms": reply_ms, "gave_way": gave && left,
+    }));
+    crate::llm::stop_chat_server_for_maintenance(&state).await;
+    failures
+}
+
 /// A rendezvous for a report anyone may read: Flowsta's own servers by
 /// name, anything else (a person's own server) unnamed.
 pub(crate) fn public_server_name(url: &str) -> String {
@@ -3745,6 +3864,12 @@ pub async fn matrix_run(
     if !cancelled() && want("headroom") {
         sink("== Headroom (the grade's \"runs at\" vs the loader, on one figure) ==".into());
         failures.extend(leg_headroom(&app, state.clone(), &dir, sink).await);
+        sink(String::new());
+    }
+
+    if !cancelled() && want("two-models") {
+        sink("== Two models ready at once (is a second kept beside the one in hand here, and at what cost) ==".into());
+        failures.extend(leg_two_models(&app, state.clone(), &dir, sink).await);
         sink(String::new());
     }
 
