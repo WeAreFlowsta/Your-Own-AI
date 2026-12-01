@@ -865,6 +865,7 @@ pub fn run() {
             router::recent_routing_decisions,
             router::set_agent_online_override,
             router::alternate_online_agent,
+            router::agent_stand_in_after_decline,
             router::online_fallback,
             router::online_auto_allowed,
             router::routing_breakdown,

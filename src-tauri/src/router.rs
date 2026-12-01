@@ -2314,6 +2314,22 @@ pub fn set_agent_online_override(model: Option<String>) {
     if let Ok(mut v) = cell.lock() {
         *v = model.filter(|m| !m.is_empty());
     }
+    // A pick the person accepted, or none: no stand-in's reason goes with it.
+    set_stand_in_why(None);
+}
+
+/// Why the session's model is a stand-in ("<A> was busy, so <B> took
+/// over"): every later step of the session says it, so the reply does.
+static STAND_IN_WHY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn stand_in_why() -> Option<String> {
+    STAND_IN_WHY.lock().ok().and_then(|v| v.clone())
+}
+
+fn set_stand_in_why(why: Option<String>) {
+    if let Ok(mut v) = STAND_IN_WHY.lock() {
+        *v = why;
+    }
 }
 
 /// The local model agent work would run on right now (quality first among
@@ -2410,12 +2426,7 @@ pub async fn online_fallback(
     };
     let failed_name = name_of(&failed);
     let name = name_of(&id);
-    let why = match code.as_str() {
-        "provider_busy" => "was busy",
-        "provider_timeout" => "didn't answer in time",
-        "provider_error" => "had an error",
-        _ => "wasn't available",
-    };
+    let why = did_not_answer(&code);
     let reason = format!("online: {failed_name} {why}, so {name} answered");
     if offer_only == Some(true) {
         // A pinned model is never switched: the error line offers this one.
@@ -2424,6 +2435,97 @@ pub async fn online_fallback(
     log::info!("[router] fallback: {failed} ({code}) -> {id}");
     remember_decision(&app, "online-offline", &current_share(&app), &task, "", &id, &reason, None);
     Some(OnlineFallback { model: id, name, failed_name, reason })
+}
+
+/// The model that takes over a project step when its model did not answer
+/// (pure; see agent_stand_in): the slot's tool-driver among the models not
+/// yet tried in this step - from another provider than the one that just
+/// failed when there is one (a busy provider is busy for all its models),
+/// and never a model that cannot drive tools.
+pub(crate) fn next_agent_model(models: &[crate::flowsta::OnlineModel], tried: &[String], slot: &str) -> Option<String> {
+    let bare = |id: &str| id.strip_prefix("online:").unwrap_or(id).to_string();
+    let was_tried = |m: &crate::flowsta::OnlineModel| tried.iter().any(|t| bare(t) == bare(&m.id));
+    let failed_provider = tried
+        .last()
+        .and_then(|t| models.iter().find(|m| bare(&m.id) == bare(t)))
+        .and_then(|m| m.provider.clone());
+    let capable: Vec<crate::flowsta::OnlineModel> = models
+        .iter()
+        .filter(|m| !was_tried(m) && !is_search_model(m) && crate::model_caps::online_agent_caps_of(m) >= 6)
+        .cloned()
+        .collect();
+    let elsewhere: Vec<crate::flowsta::OnlineModel> = capable
+        .iter()
+        .filter(|m| failed_provider.is_none() || m.provider != failed_provider)
+        .cloned()
+        .collect();
+    select_online_agent_slot(if elsewhere.is_empty() { &capable } else { &elsewhere }, None, slot)
+}
+
+/// Why a model did not answer, in the words of a routing note.
+pub(crate) fn did_not_answer(code: &str) -> &'static str {
+    match code {
+        "provider_busy" => "was busy",
+        "provider_timeout" => "didn't answer in time",
+        "provider_error" => "had an error",
+        "provider_rejected" => "refused the request",
+        "declined" => "declined the task",
+        _ => "wasn't available",
+    }
+}
+
+pub(crate) struct AgentStandIn {
+    pub model: String,
+    /// For the turn's routing note and the decision log.
+    pub reason: String,
+}
+
+/// A project step's online model did not answer, on an AI that routes
+/// automatically: the model that takes the step instead, from the models
+/// automatic routing may use. For the session's own turns it holds for the
+/// rest of the session (the step after this one would meet the same
+/// failure). None = nothing else can do the work, and the error stands.
+pub(crate) async fn agent_stand_in(app: &AppHandle, tried: &[String], code: &str, plan: bool) -> Option<AgentStandIn> {
+    // A session sends calls side by side: when another of them has just
+    // moved the session, this one follows it to the same model.
+    if !plan {
+        if let (Some(now), Some(why)) = (agent_online_override(), stand_in_why()) {
+            if !tried.contains(&now) {
+                return Some(AgentStandIn { model: now, reason: why });
+            }
+        }
+    }
+    let models = routing_models_now(app, &[]).await?;
+    let id = next_agent_model(&models, tried, if plan { "plan" } else { "agent" })?;
+    let (all, _) = crate::flowsta::online_catalog().await.ok()?;
+    let bare = |id: &str| id.strip_prefix("online:").unwrap_or(id).to_string();
+    let name_of = |id: &str| {
+        all.iter()
+            .find(|m| bare(&m.id) == bare(id))
+            .map(|m| m.display_name.clone())
+            .unwrap_or_else(|| bare(id))
+    };
+    let failed = tried.last().cloned().unwrap_or_default();
+    let reason = format!("{} {}, so {} took over", name_of(&failed), did_not_answer(code), name_of(&id));
+    log::info!("[router] project stand-in: {failed} ({code}) -> {id}");
+    if !plan {
+        set_agent_online_override(Some(id.clone()));
+        set_stand_in_why(Some(reason.clone()));
+    }
+    remember_decision(app, "online-offline", &current_share(app), if plan { "reasoning" } else { "code" }, "", &id, &reason, None);
+    Some(AgentStandIn { model: id, reason })
+}
+
+/// A project turn's online model declined the task itself, on an AI that
+/// routes automatically: the next capable model takes the session, and the
+/// same question is asked again. The words for the turn ("<A> declined the
+/// task, so <B> took over"), or None when nothing else can do the work.
+#[tauri::command]
+pub async fn agent_stand_in_after_decline(app: AppHandle) -> Option<String> {
+    let pref = agent_online_override().or_else(|| store_pref(&app, "routingOnlineAgent"));
+    let models = routing_models_now(&app, &[pref.as_deref()]).await?;
+    let declined = select_online_agent(&models, pref.as_deref())?;
+    agent_stand_in(&app, &[declined], "declined", false).await.map(|s| s.reason)
 }
 
 #[derive(serde::Serialize)]
@@ -2759,7 +2861,7 @@ async fn route_core(
                 // The ledger and on-chain provenance must say WHY this model:
                 // an accepted overload offer is the user's call, not routing's.
                 let reason = if !plan && agent_online_override().as_deref() == Some(id.as_str()) {
-                    "agent work on your session pick (accepted after an overloaded model)".to_string()
+                    stand_in_why().unwrap_or_else(|| "agent work on your session pick (accepted after an overloaded model)".to_string())
                 } else if let Some(local) = offline
                     .as_deref()
                     .filter(|_| offline_green)
@@ -3827,6 +3929,33 @@ mod tests {
             om("gpt-6.2-astra", "GPT-6.2 Astra", "OpenAI's newest flagship", None),
             om("sonar", "Sonar", "Perplexity search", Some(0.005)),
         ]
+    }
+
+    #[test]
+    fn a_project_step_goes_to_the_next_tool_driver_from_another_provider() {
+        let mut astra = op("gpt-6.2-astra", "GPT-6.2 Astra", "openai", Some("flagship"), 400_000, true, None);
+        astra.routing.as_mut().unwrap().tools = Some(9);
+        let mut luna = op("gpt-6-luna", "GPT-6 Luna", "openai", Some("everyday"), 400_000, true, None);
+        luna.routing.as_mut().unwrap().tools = Some(7);
+        let mut argon = op("gemini-4-argon", "Gemini 4 Argon", "google", Some("flagship"), 1_000_000, true, None);
+        argon.routing.as_mut().unwrap().tools = Some(8);
+        let mut weak = op("tiny-chat", "Tiny Chat", "meta", None, 8_000, false, None);
+        weak.routing = Some(crate::flowsta::OnlineRouting { tools: Some(3), ..Default::default() });
+        let search = op("grok-4.7-search", "Grok 4.7 (Web)", "xai", Some("search"), 256_000, false, Some(0.005));
+        let pool = vec![astra.clone(), luna.clone(), argon.clone(), weak.clone(), search.clone()];
+        let tried = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // The failed model's provider is passed over while another can do the work.
+        assert_eq!(next_agent_model(&pool, &tried(&["online:gpt-6.2-astra"]), "agent").as_deref(), Some("online:gemini-4-argon"));
+        // Either id shape names the failed model.
+        assert_eq!(next_agent_model(&pool, &tried(&["gpt-6.2-astra"]), "agent").as_deref(), Some("online:gemini-4-argon"));
+        // Both tried: the one left that drives tools, though its provider failed first.
+        assert_eq!(next_agent_model(&pool, &tried(&["online:gpt-6.2-astra", "online:gemini-4-argon"]), "agent").as_deref(), Some("online:gpt-6-luna"));
+        // Only the failed provider can do the work: its other model.
+        assert_eq!(next_agent_model(&[astra.clone(), luna.clone(), weak.clone()], &tried(&["online:gpt-6.2-astra"]), "agent").as_deref(), Some("online:gpt-6-luna"));
+        // Never a search model, never one that cannot drive tools: nothing.
+        assert_eq!(next_agent_model(&[astra.clone(), weak, search], &tried(&["online:gpt-6.2-astra"]), "agent"), None);
+        // A model that has left the catalog: any tool-driver.
+        assert!(next_agent_model(&pool, &tried(&["online:gone"]), "agent").is_some());
     }
 
     #[test]

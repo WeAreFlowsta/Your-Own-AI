@@ -189,6 +189,30 @@ describe("fallback to another provider, and the models automatic routing may use
     expect(last.reason).toContain("was busy, so");
   });
 
+  it("answers from another provider when the provider refuses the request, and the reply says why", async function () {
+    if (!haveIdentity()) this.skip();
+    this.timeout(600_000);
+    await setAiModel(key, "auto:online-offline");
+    await setRoutingPrefs({ ...cheapPicks(), routingOnlineShare: "frontier" });
+    await invoke("e2e_set_online_failure", { mode: `rejected@${ONLINE_MODEL}` });
+    await newChat();
+    await ask("In one sentence: why do owls hoot?");
+    await browser.waitUntil(async () => {
+      const r = await reply();
+      return !!r && r.state === "done" && (r.failed || r.served.startsWith("online:"));
+    }, { timeout: 240_000, interval: 1000, timeoutMsg: "the refused turn never finished" });
+    const r = (await reply())!;
+    console.log(`e2e: refused ${ONLINE_MODEL} -> served by ${r.served}: ${JSON.stringify(r.text.slice(0, 160))}`);
+    expect(r.failed).toBe(false);
+    expect(r.served).not.toBe(`online:${ONLINE_MODEL}`);
+    expect(providerOf(r.served)).not.toBe(providerOf(`online:${ONLINE_MODEL}`));
+    expect(await counts()).toEqual({ users: 1, assistants: 1 });
+    const last = (await invoke<{ model: string; reason: string }[]>("recent_routing_decisions"))[0];
+    expect(last.model).toBe(r.served);
+    expect(last.reason).toContain("refused the request, so");
+    await invoke("e2e_set_online_failure", { mode: null });
+  });
+
   it("never switches a pinned model, and offers the other one beside Retry", async function () {
     if (!haveIdentity()) this.skip();
     this.timeout(600_000);
