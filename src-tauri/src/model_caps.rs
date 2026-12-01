@@ -48,6 +48,12 @@ pub fn known_caps(model_name: &str) -> Option<Caps> {
     if n.contains("muse-glimmer") {
         return Some(Caps { overall: 8, coding: 8, reasoning: 8, math: 7, vision: 7, medical: 3 });
     }
+    // Thinking Machines Lab's Inkling 2 Mini (2026-11): a 26B mixture of
+    // experts that reads pictures. Set from its maker's own figures and one
+    // step under them: nothing of ours has measured it yet.
+    if n.contains("inkling-2-mini") {
+        return Some(Caps { overall: 7, coding: 7, reasoning: 7, math: 7, vision: 6, medical: 3 });
+    }
     // Agentic coders built on a reasoning base (coding-first, also strong reasoning).
     // Listed before the generic coder rule so they keep their higher reasoning score.
     // 1.5's 35B carries a vision projector; the 9B does not.

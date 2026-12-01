@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       llama_cpp_version:
-        description: 'llama.cpp git tag or commit (e.g., b8377). Never master: the release is named after it and the app pins it.'
+        description: 'llama.cpp release tag (e.g., v1.1.0) or a commit. Never master: the release is named after it and the app pins it.'
         required: true
 
 jobs:

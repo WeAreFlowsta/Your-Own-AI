@@ -21,7 +21,7 @@ use tauri::{AppHandle, Emitter, Manager};
 /// installer build fails when they disagree. Optional engine downloads
 /// use the same tag, so the bundled engine and any downloaded backend
 /// stay version-locked.
-pub const LLAMA_ENGINE_TAG: &str = "llama-b12359";
+pub const LLAMA_ENGINE_TAG: &str = "llama-v1.1.0";
 
 /// Repo whose `llama-<tag>` releases hold the bundled binaries AND the
 /// optional engine zips (built by build-llama-binaries.yml).
@@ -34,8 +34,8 @@ const ENGINE_RELEASE_REPO: &str = "WeAreFlowsta/Your-Own-AI";
 /// the release page is the only thing standing between a download and a
 /// swapped binary otherwise. Update WITH every LLAMA_ENGINE_TAG bump.
 const CUDA_ZIP_SHA256: &[(&str, &str)] = &[
-    ("x86_64-unknown-linux-gnu", "c533f1aba1011511df0fcfbc80f9af290aefb2db6303f5b8f2b75494aa37388d"),
-    ("x86_64-pc-windows-msvc", "22349d6a142aec0546cd8a50c01d1448cd71c0848e598803f10e74e17b9cdcb3"),
+    ("x86_64-unknown-linux-gnu", "2e0cc5e9d011b8917fb2f07d367b8fe43c9b1f3c495cc60eae73e7b5f13e6bb3"),
+    ("x86_64-pc-windows-msvc", "51b1872cd0a798a06f3a4f28de330089f30a5040a06782fa03bb6e3440cd0b16"),
 ];
 
 /// Size in bytes of each CUDA engine zip on the pinned release (GitHub's
@@ -43,8 +43,8 @@ const CUDA_ZIP_SHA256: &[(&str, &str)] = &[
 /// offer and Settings say this number - the tray counts the same bytes.
 /// Update WITH every LLAMA_ENGINE_TAG bump, beside the checksums.
 const CUDA_ZIP_BYTES: &[(&str, u64)] = &[
-    ("x86_64-unknown-linux-gnu", 870_661_526),
-    ("x86_64-pc-windows-msvc", 790_346_417),
+    ("x86_64-unknown-linux-gnu", 932_000_963),
+    ("x86_64-pc-windows-msvc", 819_700_209),
 ];
 
 /// The pinned engine as release manifests name it: (target, version, size,
@@ -1023,7 +1023,11 @@ mod tests {
     fn tag_version_strips_prefix() {
         // Derived from the pin, never a literal: a bump must not trip this.
         assert_eq!(tag_version(), LLAMA_ENGINE_TAG.trim_start_matches("llama-"));
-        assert!(tag_version().starts_with('b'), "engine tags are llama.cpp build tags");
+        // A llama.cpp release ("v1.1.0") or one of its numbered builds ("b12359").
+        let v = tag_version();
+        let release = v.strip_prefix('v').is_some_and(|n| n.split('.').count() == 3 && n.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())));
+        let build = v.strip_prefix('b').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        assert!(release || build, "{v}: the engine is pinned to a llama.cpp release or a numbered build");
         assert!(!tag_version().contains("llama-"));
     }
 

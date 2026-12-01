@@ -20,7 +20,8 @@ nap() { python3 -c "import time; time.sleep($1)"; }
 TAG="$(sed -n 's/^pub const LLAMA_ENGINE_TAG: &str = "llama-\(.*\)";.*/\1/p' src-tauri/src/engine.rs | head -1)"
 [ -n "$TAG" ] || TAG="$(sed -n 's/^const LLAMA_ENGINE_TAG: &str = "llama-\(.*\)";.*/\1/p' src-tauri/src/engine.rs | head -1)"
 [ -n "$TAG" ] || fail "could not read the pinned engine tag"
-REAL="$HOME/.local/share/com.solar.yourowai/engines/cuda-$TAG"
+# The installed engines folder, or another one that holds the pinned engine.
+REAL="${YOAI_E2E_ENGINES_DIR:-$HOME/.local/share/com.solar.yourowai/engines}/cuda-$TAG"
 [ -x "$REAL/llama-server" ] || { echo "== no NVIDIA engine at the pinned version ($TAG) on this machine; skipped"; exit 0; }
 H="$LOGS/home"; DATA="$H/.local/share/com.solar.yourowai"
 mkdir -p "$DATA/engines/cuda-b0000"

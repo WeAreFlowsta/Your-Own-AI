@@ -27,7 +27,7 @@ async function gh(path) {
 }
 
 const engineRs = readFileSync("src-tauri/src/engine.rs", "utf8");
-const pinnedLlama = (engineRs.match(/LLAMA_ENGINE_TAG: &str = "llama-(b\d+)"/) || [])[1] || "?";
+const pinnedLlama = (engineRs.match(/LLAMA_ENGINE_TAG: &str = "llama-(v\d+\.\d+\.\d+|b\d+)"/) || [])[1] || "?";
 const mlxRs = readFileSync("src-tauri/src/mlx_engine.rs", "utf8");
 const pinnedSwift = (mlxRs.match(/SWIFTLM_TAG: &str = "(b\d+)"/) || [])[1] || "?";
 const watch = JSON.parse(readFileSync("scripts/llama-watch.json", "utf8"));
