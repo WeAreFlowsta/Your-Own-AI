@@ -1,6 +1,6 @@
 [
-  { "name": "nvidia-engine", "target": "x86_64-pc-windows-msvc", "version": "b12359", "size": 790346417, "sha256": "22349d6a142aec0546cd8a50c01d1448cd71c0848e598803f10e74e17b9cdcb3" },
-  { "name": "nvidia-engine", "target": "x86_64-unknown-linux-gnu", "version": "b12359", "size": 870661526, "sha256": "c533f1aba1011511df0fcfbc80f9af290aefb2db6303f5b8f2b75494aa37388d" },
+  { "name": "nvidia-engine", "target": "x86_64-pc-windows-msvc", "version": "v1.1.0", "size": 819700209, "sha256": "51b1872cd0a798a06f3a4f28de330089f30a5040a06782fa03bb6e3440cd0b16" },
+  { "name": "nvidia-engine", "target": "x86_64-unknown-linux-gnu", "version": "v1.1.0", "size": 932000963, "sha256": "2e0cc5e9d011b8917fb2f07d367b8fe43c9b1f3c495cc60eae73e7b5f13e6bb3" },
   { "name": "projects-helper", "target": "linux-x86_64", "version": "0.4.4", "size": 73028754, "sha256": "4b1f7230e59fb85d8a288ae19ff01ada9ce7a8dad28f54729a091013f7a56ec8" },
   { "name": "projects-helper", "target": "macos-arm64", "version": "0.4.4", "size": 65190439, "sha256": "72a83bc262463c1a41aafbf56caefe358798bf774081a87adce1c7b86945f887" },
   { "name": "projects-helper", "target": "macos-x86_64", "version": "0.4.4", "size": 70329430, "sha256": "de8a7d7be96613990beaa92f84f2b5c386a561fa27a81c898d1590a9289491fd" },

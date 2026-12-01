@@ -311,6 +311,19 @@ export const VISION_PROJECTORS: CapabilityModel[] = [
     size: 0.93,
   },
   {
+    id: 'inkling-2-mini-vision',
+    name: 'Inkling 2 Mini vision',
+    role: 'vision-projector',
+    description:
+      'Lets Inkling 2 Mini see images you attach - screenshots, charts, documents. Needs the Inkling 2 Mini model downloaded.',
+    // Saved under OUR model-first name (upstream is mmproj-first):
+    // key "inkling-2-mini" prefixes the model filename for pairing.
+    filename: 'Inkling-2-Mini-mmproj-F16.gguf',
+    downloadUrl:
+      'https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/07fb508609f0652b3f3b2dca32129fa2b8083260/mmproj-F16.gguf',
+    size: 0.64,
+  },
+  {
     id: 'ornith-1.5-vision',
     name: 'Ornith 1.5 vision',
     role: 'vision-projector',
@@ -1056,6 +1069,63 @@ export const modelFamilies: ModelFamily[] = [
         downloadUrl: 'https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF/resolve/a5f3711e9e4b9ad17da7e2ac3e1b51c50acedcfa/granite-4.0-h-tiny-Q4_K_M.gguf',
         filename: 'granite-4.0-h-tiny-Q4_K_M.gguf',
         quantization: 'Q4_K_M'
+      }
+    ]
+  },
+  {
+    // Thinking Machines Lab's Inkling 2 Mini (2026-11-20): 26B total with
+    // about 3.4B active per token (128 experts, 8 used), a "looped" layout
+    // whose middle layers run three times, text and pictures in, a 1M-token
+    // window. Apache 2.0. Unsloth's GGUFs in the layout mainline llama.cpp
+    // reads (`inkling2_loop`): they need llama.cpp v1.1.0. Pre-flighted
+    // and load-checked on v1.1.0 2026-12-01, each size, with the projector
+    // and with the drafter. Not yet run on a machine of ours: no measured
+    // results ship for it, and it is not recommended until some do.
+    id: 'inkling-2-mini',
+    maker: 'Thinking Machines Lab',
+    quantizedBy: 'Unsloth',
+    contextWindow: 1048576,
+    released: '2026-11-20',
+    name: 'Inkling 2 Mini',
+    description: 'Thinking Machines Lab\'s open model for personal computers - a 26B mixture-of-experts with about 3.4B active per token, a 1M-token context, and it reads images with its vision add-on. Runs on a 24 GB machine with the experts in main memory.',
+    category: 'quality',
+    recommended: false,
+    capabilities: ['chat', 'reasoning', 'analysis', 'writing', 'long-context'],
+    traits: ['new', 'moe'],
+    variants: [
+      {
+        parameterCount: '26B-A3B (MoE)',
+        size: 17.6,
+        minRAM: 24,
+        downloadUrl: 'https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a66719d0165f6f8082a9d59581912a3863/Inkling-2-Mini-UD-Q4_K_XL.gguf',
+        filename: 'Inkling-2-Mini-UD-Q4_K_XL.gguf',
+        sha256: 'e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3',
+        quantization: 'UD-Q4_K_XL',
+        // Unsloth's DSpark drafter for this model: several drafted tokens
+        // verified per pass.
+        draft: {
+          type: 'draft-dspark',
+          filename: 'dspark-Inkling-2-Mini-Q8_0.gguf',
+          downloadUrl: 'https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a66719d0165f6f8082a9d59581912a3863/dspark-Inkling-2-Mini-Q8_0.gguf',
+          size: 0.5,
+          sha256: '3da00cf7c31bbe5662b3c0d373ecf782d74d32ef43990acc158ce60c2add72e0',
+        },
+      },
+      {
+        parameterCount: '26B-A3B (MoE)',
+        size: 22.9,
+        minRAM: 32,
+        downloadUrl: 'https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a66719d0165f6f8082a9d59581912a3863/Inkling-2-Mini-UD-Q8_K_XL.gguf',
+        filename: 'Inkling-2-Mini-UD-Q8_K_XL.gguf',
+        sha256: '2da51788d43a17e1f033bec420fa83ba9cb87ac1f0130dc9135a4d2ed2678b68',
+        quantization: 'UD-Q8_K_XL',
+        draft: {
+          type: 'draft-dspark',
+          filename: 'dspark-Inkling-2-Mini-Q8_0.gguf',
+          downloadUrl: 'https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/19bf97a66719d0165f6f8082a9d59581912a3863/dspark-Inkling-2-Mini-Q8_0.gguf',
+          size: 0.5,
+          sha256: '3da00cf7c31bbe5662b3c0d373ecf782d74d32ef43990acc158ce60c2add72e0',
+        },
       }
     ]
   },

@@ -79,6 +79,36 @@
     "agent": 5,
     "known": true
   },
+  "Inkling-2-Mini-UD-Q4_K_XL.gguf": {
+    "overall": 7,
+    "coding": 7,
+    "reasoning": 7,
+    "math": 7,
+    "vision": 6,
+    "medical": 3,
+    "agent": 3,
+    "known": true
+  },
+  "Inkling-2-Mini-UD-Q8_K_XL.gguf": {
+    "overall": 7,
+    "coding": 7,
+    "reasoning": 7,
+    "math": 7,
+    "vision": 6,
+    "medical": 3,
+    "agent": 3,
+    "known": true
+  },
+  "Inkling-2-Mini-mmproj-F16.gguf": {
+    "overall": 6,
+    "coding": 6,
+    "reasoning": 6,
+    "math": 6,
+    "vision": 6,
+    "medical": 3,
+    "agent": 3,
+    "known": true
+  },
   "LFM2.5-24B-A2B-Q4_K_M.gguf": {
     "overall": 6,
     "coding": 5,
@@ -557,6 +587,16 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
+    "known": true
+  },
+  "dspark-Inkling-2-Mini-Q8_0.gguf": {
+    "overall": 7,
+    "coding": 7,
+    "reasoning": 7,
+    "math": 7,
+    "vision": 6,
+    "medical": 3,
+    "agent": 3,
     "known": true
   },
   "embeddinggemma-300M-Q8_0.gguf": {
