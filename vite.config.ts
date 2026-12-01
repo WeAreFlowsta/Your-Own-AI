@@ -42,7 +42,6 @@ export default defineConfig((): UserConfig => ({
       // the webview keeps, and every lazy click after that resolves its
       // saved state against the wrong modules (2026-09-23).
       "@tauri-apps/plugin-notification",
-      "@paper-design/shaders",
       "highlight.js",
       "uuid",
       "marked",
