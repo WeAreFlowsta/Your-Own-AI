@@ -68,7 +68,7 @@ import {
   setPermissionModeForTools,
   type AgentPermissionMode,
 } from "../utils/agentPermissions";
-import { computeLineDiff } from "../utils/lineDiff";
+import { askedChange, computeLineDiff } from "../utils/lineDiff";
 import { activeTools } from "../utils/carry";
 import {
   memoryPromptBlock,
@@ -316,17 +316,19 @@ function extractDiff(content: unknown): AgentActionDiff | undefined {
   if (!Array.isArray(content)) return undefined;
   const d = content.find((c: any) => c?.type === "diff");
   if (!d || typeof d.newText !== "string") return undefined;
-  const { lines, added, removed } = computeLineDiff(
-    typeof d.oldText === "string" ? d.oldText : null,
-    d.newText,
-  );
+  return diffOf(typeof d.path === "string" ? d.path : "", typeof d.oldText === "string" ? d.oldText : null, d.newText);
+}
+
+/** A rendered diff of one file's old and new text. */
+function diffOf(path: string, oldText: string | null, newText: string): AgentActionDiff {
+  const { lines, added, removed } = computeLineDiff(oldText, newText);
   // A no-op edit (identical text) has nothing to show - skip the block
   // rather than render a lone fold marker.
   if (added === 0 && removed === 0) {
-    return { path: typeof d.path === "string" ? d.path : "", added, removed, lines: [] };
+    return { path, added, removed, lines: [] };
   }
   return {
-    path: typeof d.path === "string" ? d.path : "",
+    path,
     added,
     removed,
     // Rendering cap - a full-file rewrite should not flood the DOM.
@@ -2362,6 +2364,10 @@ export function useAgentSession(props: UseAgentSessionProps) {
       const locations = (tc.locations ?? [])
         .map((l: any) => l?.path)
         .filter(Boolean);
+      // An edit that arrives with no diff still names the text it replaces:
+      // the card shows that change, not the arguments as text.
+      const sentDiff = extractDiff(tc.content);
+      const asked = !sentDiff && tc.kind === "edit" ? askedChange(tc.rawInput) : undefined;
       const permission: AgentPermission = {
         requestId: e.payload?.id,
         toolCallId: typeof tc.toolCallId === "string" ? tc.toolCallId : undefined,
@@ -2377,6 +2383,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
         // query being run..) - the card must show what is actually asked.
         detail: (() => {
           const input = tc.rawInput;
+          if (asked) return undefined;
           if (!input || typeof input !== "object" || typeof input.command === "string") {
             return undefined;
           }
@@ -2393,7 +2400,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
             ? strings.map(([k, v]) => `${k}: ${v}`).join("\n")
             : undefined;
         })(),
-        diff: extractDiff(tc.content),
+        diff: sentDiff ?? (asked ? diffOf(asked.path, asked.oldText, asked.newText) : undefined),
         locations,
         options: (params.options ?? []).map((o: any) => ({
           optionId: o.optionId,

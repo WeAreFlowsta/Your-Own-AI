@@ -150,3 +150,18 @@ export function computeLineDiff(oldText: string | null, newText: string): LineDi
   });
   return { lines, added, removed };
 }
+
+/**
+ * The change an edit asks for, read from the ask's own arguments: the text
+ * it will take out and the text it will put in. An ask that arrives with
+ * no ready-made diff still says this much, and the card shows it in red
+ * and green in place of the arguments as text. Only a replacement is read
+ * this way: a tool that writes a whole file does not say what was there.
+ */
+export function askedChange(input: unknown): { path: string; oldText: string; newText: string } | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const a = input as Record<string, unknown>;
+  if (typeof a.old_string !== "string" || typeof a.new_string !== "string") return undefined;
+  const path = [a.file_path, a.path, a.target_file].find((p) => typeof p === "string" && p) as string | undefined;
+  return { path: path ?? "", oldText: a.old_string, newText: a.new_string };
+}
