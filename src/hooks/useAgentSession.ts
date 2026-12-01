@@ -396,6 +396,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
   // The most recent user prompt - the overload offer resends it after the
   // user accepts a model switch, so the failed question gets its answer.
   const lastPrompt = useSignal<string>("");
+  /** The question a model declined that was already handed to another once. */
+  const declinedPrompt = useSignal<string>("");
   // Set when a session comes up with conversation history already on
   // screen (a resume, or a folder reopen mid-conversation): the next
   // prompt carries the restored-context digest.
@@ -2969,7 +2971,25 @@ export function useAgentSession(props: UseAgentSessionProps) {
           finishTurn(err.message ? String(err.message) : "The agent hit an error.");
         }
       } else if (stop === "refusal") {
-        finishTurn("The agent declined to continue this task.");
+        // The model itself declined. On an AI that routes automatically and
+        // was answered online, the next capable model takes the session and
+        // the same question, once for a question; an AI set to one model,
+        // or one with nothing else to turn to, says so and stops.
+        const auto = (props.selectedAi.value.aiConfig?.model || "") === "auto:online-offline";
+        const online = !!state.waitingOn && state.waitingOn !== "your server";
+        const again = lastPrompt.value;
+        let took: string | null = null;
+        if (auto && online && again && !queued.value && declinedPrompt.value !== again) {
+          took = ((await invokeTauri("agent_stand_in_after_decline").catch(() => null)) as string | null) || null;
+        }
+        if (took) {
+          declinedPrompt.value = again;
+          uiLog(`[rail] the model declined: ${took}`);
+          finishTurn(`${took}.`, "done");
+          queued.value = again;
+        } else {
+          finishTurn("The agent declined to continue this task.");
+        }
       } else {
         finishTurn(undefined, stop === "cancelled" ? "stopped" : "done");
       }

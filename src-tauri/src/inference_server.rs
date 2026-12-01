@@ -1428,6 +1428,20 @@ async fn online_smoke_dev(
     .into_response()
 }
 
+/// The coded failure in an online error body that another model can answer
+/// instead: the provider is busy, erroring, timing out, refusing the
+/// request, or the model is not there. Never the plan, sign-in or allowance
+/// codes, and never our own rate limit: another model meets those the same.
+fn stand_in_code(body: &[u8]) -> Option<String> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let code = v.get("error").and_then(|e| e.get("code")).and_then(Value::as_str)?;
+    matches!(
+        code,
+        "provider_busy" | "provider_timeout" | "provider_error" | "provider_rejected" | "provider_model_unavailable" | "provider_not_configured" | "unknown_model"
+    )
+    .then(|| code.to_string())
+}
+
 /// `POST /v1/chat/completions` — resolve the AI, ensure its model is loaded,
 /// prepend the persona, and reverse-proxy to llama-server, streaming the
 /// response straight through.
@@ -1460,6 +1474,24 @@ pub fn device_worker_cap(total_vram_gb: Option<f64>) -> usize {
 /// (online when the AI may). Never a load for a worker.
 pub fn device_worker_takes_device(loaded_grade: u8, loaded_ready: bool, machine_short: bool, in_flight: usize, cap: usize) -> bool {
     loaded_grade >= 6 && loaded_ready && !machine_short && in_flight < cap
+}
+
+#[cfg(test)]
+mod stand_in_tests {
+    use super::stand_in_code;
+    #[test]
+    fn only_failures_another_model_can_answer() {
+        let body = |code: &str| format!(r#"{{"error":{{"message":"x","code":"{code}","retryable":true}}}}"#).into_bytes();
+        for code in ["provider_busy", "provider_timeout", "provider_error", "provider_rejected", "provider_model_unavailable", "provider_not_configured", "unknown_model"] {
+            assert_eq!(stand_in_code(&body(code)).as_deref(), Some(code));
+        }
+        // The plan, the sign-in, the allowance and our own rate limit stay as they are.
+        for code in ["rate_limited", "subscription_required", "auth_required", "allowance_exhausted", "tier_required"] {
+            assert_eq!(stand_in_code(&body(code)), None, "{code}");
+        }
+        assert_eq!(stand_in_code(b"not json"), None);
+        assert_eq!(stand_in_code(br#"{"error":"plain"}"#), None);
+    }
 }
 
 #[cfg(test)]
@@ -1560,6 +1592,10 @@ async fn chat_completions(
     // calls deciding at once must not both pass the cap) and held until the
     // reply ends.
     let mut device_slot: Option<DeviceWorkerSlot> = None;
+    // Set inside the routing below: a project's step that routing placed on
+    // an online model (Some(true) = its planning helper). When that model
+    // does not answer, the step goes to the next capable one (see the send).
+    let mut stand_in_for: Option<bool> = None;
     if let Some(m) = auto_mode {
         // "my-hardware" maps to offline HERE: this server has no
         // external-chat path yet, so a resolved external model couldn't be
@@ -1786,6 +1822,9 @@ async fn chat_completions(
                     routed
                 };
                 ai.model = routed;
+                if agent_routing && !device_only && ai.model.starts_with("online:") {
+                    stand_in_for = Some(plan_routing);
+                }
                 // The screen hears the FINAL decision when a setting or the
                 // server's window changed the router's pick (09-24: the
                 // turn read "agent work on your device" while the server
@@ -2122,7 +2161,7 @@ async fn chat_completions(
     // Recording context: the exchange is recorded to the signed transcript once
     // we have the assistant's reply (grouped by an optional caller-supplied
     // conversation key; tagged with the calling app).
-    let rec = RecordCtx {
+    let mut rec = RecordCtx {
         app: app.clone(),
         agent_key: if record_exchange { ai.agent_pub_key.clone() } else { String::new() },
         ai_id: ai.id.clone(),
@@ -2165,12 +2204,62 @@ async fn chat_completions(
             }
         };
         online_token = Some(token.clone());
-        crate::flowsta::with_test_failure(client.post(format!("{}/v1/chat/completions", crate::flowsta::proxy_url())))
-            .header("x-yoai-request-id", online_request_id.as_deref().unwrap_or_default())
-            .bearer_auth(token)
-            .json(&body)
-            .send()
-            .await
+        // The models this step has been sent to that did not answer.
+        let mut tried: Vec<String> = Vec::new();
+        loop {
+            let sent = crate::flowsta::with_test_failure(client.post(format!("{}/v1/chat/completions", crate::flowsta::proxy_url())))
+                .header("x-yoai-request-id", online_request_id.as_deref().unwrap_or_default())
+                .bearer_auth(&token)
+                .json(&body)
+                .send()
+                .await;
+            // A project's step on an AI that routes automatically: a model
+            // that did not answer is replaced by the next capable one, and
+            // the turn says which and why. An AI set to one model keeps its
+            // model and its error. Twice at most in one step.
+            let Some(plan) = stand_in_for else { break sent };
+            let failed = match sent {
+                Ok(r) if !r.status().is_success() => r,
+                other => break other,
+            };
+            let status = StatusCode::from_u16(failed.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+            let content_type = failed
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/json")
+                .to_string();
+            let bytes = match failed.bytes().await {
+                Ok(b) => b,
+                Err(e) => return err(StatusCode::BAD_GATEWAY, &format!("upstream read: {e}"), "upstream_error"),
+            };
+            // The error goes back as it came, unless another model takes the step.
+            let as_it_came = |bytes: axum::body::Bytes| {
+                Response::builder()
+                    .status(status)
+                    .header(header::CONTENT_TYPE, content_type.clone())
+                    .body(Body::from(bytes))
+                    .unwrap_or_else(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e}"), "internal_error"))
+            };
+            let Some(code) = stand_in_code(&bytes).filter(|_| tried.len() < 2) else {
+                return as_it_came(bytes);
+            };
+            tried.push(ai.model.clone());
+            let Some(next) = crate::router::agent_stand_in(&app, &tried, &code, plan).await else {
+                return as_it_came(bytes);
+            };
+            log::info!("[inference] {} did not answer {}'s project step ({code}): {} takes it", ai.model, ai.name, next.model);
+            {
+                use tauri::Emitter as _;
+                let _ = app.emit(
+                    "agent-route",
+                    json!({ "ai": ai.name, "model": next.model, "online": true, "server": false, "reason": next.reason, "role": "leader", "where": "" }),
+                );
+            }
+            body["model"] = json!(next.model.strip_prefix("online:").unwrap_or(&next.model));
+            ai.model = next.model.clone();
+            rec.model = next.model;
+        }
     } else if external_id.is_some() {
         let Some(base) = crate::engine::external_engine_url(&app) else {
             return err(

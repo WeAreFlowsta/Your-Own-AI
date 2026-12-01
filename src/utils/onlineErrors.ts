@@ -48,11 +48,12 @@ const PROVIDER_ERROR_TEXT: Record<string, string> = {
 };
 
 /** Failures another provider's model can answer instead: the provider is
- *  busy, erroring, timing out, or the model is not there. Never a refused
- *  request (the same request elsewhere may fail the same way), never the
- *  plan, sign-in or allowance codes, never our own rate limit. */
+ *  busy, erroring, timing out, refusing the request (providers differ in
+ *  what they accept), or the model is not there. Never the plan, sign-in
+ *  or allowance codes, never our own rate limit. */
 export const FALLBACK_CODES = new Set([
   "provider_busy",
+  "provider_rejected",
   "provider_timeout",
   "provider_error",
   "provider_model_unavailable",
