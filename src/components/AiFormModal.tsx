@@ -8,6 +8,7 @@ import {
   $,
   type QRL,
 } from '@builder.io/qwik';
+import ThinkingMark from './ThinkingMark';
 import { SAMPLING_BOUNDS, samplingAutoValue, samplingPlaceholder } from '../utils/sampling';
 import TuneSlider from './TuneSlider';
 import type { UserDefinedAI, CreateUserAiData, UpdateUserAiData, LocalModel, LengthDisposition, TurnMode } from '../types';
@@ -147,6 +148,18 @@ const AiFormModal = component$<AiFormModalProps>(
       store.installedMcp = await listMcpServers();
     });
 
+    // How long a save has been going, in seconds: the waiting words
+    // change with it.
+    const submitSeconds = useSignal(0);
+    // eslint-disable-next-line qwik/no-use-visible-task
+    useVisibleTask$(({ track, cleanup }) => {
+      const going = track(() => store.isSubmitting);
+      submitSeconds.value = 0;
+      if (!going) return;
+      const began = Date.now();
+      const tick = setInterval(() => { submitSeconds.value = Math.floor((Date.now() - began) / 1000); }, 1000);
+      cleanup(() => clearInterval(tick));
+    });
     const thumbnailFile = useSignal<File | null>(null);
     const previewSrc = useSignal<string | null>(null);
 
@@ -738,8 +751,28 @@ const AiFormModal = component$<AiFormModalProps>(
           onClick$={(e) => e.stopPropagation()}
         >
           {store.isSubmitting && (
-            <div class="absolute inset-0 bg-[var(--bg-header-footer)] bg-opacity-70 flex items-center justify-center z-10 rounded-xl">
-              <LuLoader2 class="h-10 w-10 animate-spin text-[var(--text-link)]" />
+            // What is happening, in words, for as long as it takes: making
+            // an AI sets up its own records, and just after the app starts
+            // that can take a minute or two. A mark alone read as stuck.
+            <div
+              class="absolute inset-0 bg-[var(--bg-header-footer)] bg-opacity-90 flex flex-col items-center justify-center gap-3 px-8 text-center z-10 rounded-xl"
+              data-testid="ai-saving"
+              role="status"
+            >
+              <ThinkingMark size={40} kind="loading" />
+              <p class="text-sm font-medium text-[var(--text-primary)]">
+                {editingAi ? `Saving ${store.name.trim() || 'your AI'}…` : `Creating ${store.name.trim() || 'your AI'}…`}
+              </p>
+              {submitSeconds.value >= 6 && (
+                <p class="text-xs text-[var(--text-secondary)]" data-testid="ai-saving-step">
+                  {editingAi ? 'Writing the changes to its records.' : 'Setting up its own records on this computer.'}
+                </p>
+              )}
+              {submitSeconds.value >= 20 && (
+                <p class="text-xs text-[var(--text-muted)]" data-testid="ai-saving-long">
+                  This can take a minute or two just after Your Own AI starts. It finishes by itself, and nothing is lost by waiting.
+                </p>
+              )}
             </div>
           )}
           <div class="flex justify-between items-center mb-6">
