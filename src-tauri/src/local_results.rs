@@ -126,9 +126,63 @@ pub(crate) fn memory_for(name: &str, sha256: Option<&str>, set: u32) -> Option<&
     named(name).filter(|r| r.sha256.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(sha256))).find_map(|r| r.memory.as_ref()).filter(|m| m.set == set)
 }
 
+/// What ships as measured for one model file, as the Models page shows it
+/// (pure): our harder questions, its answers from the person's own
+/// conversations where `place` has a result (a Mac goes by a graphics
+/// card's when it has none of its own), the project tasks, and the memory
+/// work it may do. A name that is two files gives each part from the first
+/// file that has it. None when nothing was measured.
+pub(crate) fn measured_for(name: &str, place: &str) -> Option<serde_json::Value> {
+    let questions = questions_for(name);
+    let answers = crate::memory_answers::stands_for(place).iter().find_map(|p| answers_for(name, p));
+    let project = project_for(name);
+    let memory = named(name).find_map(|r| r.memory.as_ref());
+    if questions.is_none() && answers.is_none() && project.is_none() && memory.is_none() {
+        return None;
+    }
+    Some(serde_json::json!({
+        "file": name,
+        "questions": questions.map(|q| serde_json::json!({ "right": q.right, "of": q.of })),
+        "answers": answers.map(|a| serde_json::json!({ "asked": a.asked, "right": a.right, "wrong": a.bad, "missed": a.missed + a.refused })),
+        "project": project.map(|t| serde_json::json!({ "right": t.right, "of": t.of })),
+        "memory": memory.map(|m| serde_json::json!({ "keep": m.may_keep, "close": m.may_close, "tidy": m.may_tidy })),
+    }))
+}
+
+/// Everything measured that ships with this version, one entry a model
+/// file, with the answers-from-memory result that stands for this computer.
+#[tauri::command]
+pub async fn model_measurements(app: tauri::AppHandle) -> Vec<serde_json::Value> {
+    let place = crate::memory_answers::place_here(&app).await;
+    let mut seen = std::collections::HashSet::new();
+    all()
+        .iter()
+        .filter(|r| seen.insert(r.file.to_lowercase()))
+        .filter_map(|r| measured_for(&r.file, place))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_models_page_shows_comes_from_what_ships() {
+        // Every shipped file has something to show, each part with whole numbers that add up.
+        for r in all() {
+            let m = measured_for(&r.file, "card").or_else(|| measured_for(&r.file, "processor")).unwrap_or_else(|| panic!("{}", r.file));
+            if let Some(q) = m["questions"].as_object() {
+                assert!(q["right"].as_u64() <= q["of"].as_u64(), "{}", r.file);
+            }
+            if let Some(a) = m["answers"].as_object() {
+                assert!(a["right"].as_u64().unwrap() + a["wrong"].as_u64().unwrap() + a["missed"].as_u64().unwrap() <= a["asked"].as_u64().unwrap(), "{}", r.file);
+            }
+        }
+        // A Mac with no result of its own for a file goes by the card's; a file nobody measured has nothing.
+        let on_card = all().iter().find(|r| r.answers.iter().any(|a| a.place == "card") && !r.answers.iter().any(|a| a.place == "apple")).expect("a card-only result");
+        assert_eq!(measured_for(&on_card.file, "apple").unwrap()["answers"], measured_for(&on_card.file, "card").unwrap()["answers"]);
+        assert!(measured_for("nobody-measured-this.gguf", "card").is_none());
+    }
 
     #[test]
     fn the_shipped_results_parse_and_name_each_file_once() {

@@ -115,6 +115,31 @@ describe("offline models", () => {
     await $('[data-testid="catalog-tab"][data-key="all"]').click();
   });
 
+  it("shows what was measured for a model inside its details, and nothing on the card at rest", async () => {
+    const shipped = await invoke<{ file: string }[]>("model_measurements");
+    expect(shipped.length).toBeGreaterThan(0);
+    // At rest no card carries the block.
+    expect(await $$('[data-testid="model-measured"]').length).toBe(0);
+    // Open details card by card until one shows it (a card's chosen size may be one nobody measured).
+    const shown = await browser.execute(async () => {
+      const cards = [...document.querySelectorAll('[data-testid="catalog-family"]')] as HTMLElement[];
+      for (const card of cards) {
+        const open = [...card.querySelectorAll("button")].find((b) => b.textContent?.includes("Technical details")) as HTMLElement | undefined;
+        if (!open) continue;
+        open.click();
+        await new Promise((r) => setTimeout(r, 150));
+        const block = card.querySelector('[data-testid="model-measured"]') as HTMLElement | null;
+        if (block) return { family: card.dataset.family ?? "", text: block.innerText };
+      }
+      return null;
+    });
+    console.log(`e2e: measured block ${JSON.stringify(shown)}`);
+    expect(shown).not.toBeNull();
+    expect(shown!.text).toContain("Measured on our own tests");
+    expect(shown!.text).toContain(" of ");
+    await shot("42-catalog-measured");
+  });
+
   // Measuring loads the model several times: well past the default 5 minutes.
   it("measures a model on this computer and keeps a picked setup", async () => {
     await openModelsPage();

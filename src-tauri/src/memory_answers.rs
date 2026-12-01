@@ -106,7 +106,7 @@ pub(crate) async fn place_here(app: &tauri::AppHandle) -> &'static str {
 
 /// The places whose results stand for `place`, nearest first. A Mac with
 /// no result of its own for a model goes by a graphics card's.
-fn stands_for(place: &str) -> &'static [&'static str] {
+pub(crate) fn stands_for(place: &str) -> &'static [&'static str] {
     match place {
         "apple" => &["apple", "card"],
         "card" => &["card"],
