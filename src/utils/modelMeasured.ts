@@ -24,8 +24,8 @@ export function measuredLines(m: Measured | undefined): { label: string; value: 
   }
   if (m.project) lines.push({ label: "Project tasks", value: `${m.project.right} of ${m.project.of}` });
   if (m.memory) {
-    const does = [m.memory.keep && "keeps", m.memory.close && "closes", m.memory.tidy && "tidies"].filter(Boolean) as string[];
-    lines.push({ label: "Memory work", value: does.length ? does.join(", ") : "left to another model" });
+    const does = [m.memory.keep && "keeping", m.memory.close && "closing conversations", m.memory.tidy && "tidying"].filter(Boolean) as string[];
+    lines.push({ label: "Memory work it does", value: does.length ? does.join(", ") : "left to another model" });
   }
   return lines;
 }
