@@ -279,9 +279,12 @@ function humanizeMcpName(name: string): string {
 }
 
 /** Short human handle for a permission receipt: the command if there is
- *  one, else the tool title. Receipts may shorten; the CARD never does. */
+ *  one, else the tool title. A change to a file is named by its title
+ *  ("Edit src/invoice.js"): its detail is the tool's raw arguments.
+ *  Receipts may shorten; the CARD never does. */
 function receiptSubject(p: AgentPermission): string {
-  const s = p.command || p.detail || p.title;
+  const fileChange = (p.kind === "edit" || p.kind === "delete") && !!p.title;
+  const s = p.command || (fileChange ? p.title.replace(/`/g, "") : p.detail || p.title);
   return s.length > 48 ? s.slice(0, 45) + "..." : s;
 }
 
