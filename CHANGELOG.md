@@ -257,6 +257,15 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - GPT-6.2 Astra and GPT-6.2 Sol (OpenAI) are in the catalog. GPT-6.2 Astra
   takes hard questions, agent work and plans where an earlier OpenAI model
   did.
+- **A project keeps going when an online model is busy.** When an Auto AI
+  sends a project step to an online model and that model is busy, times
+  out or is not available, the step goes to the next model that can do
+  the work, and the routing note says which model took over. Before, the
+  turn stopped with the error. A model you picked yourself is never
+  swapped.
+- Kimi K3.1 Pro (US) replaces Kimi K3 (US), and DeepSeek V4.1 Flash
+  (Ultra-fast) is in the catalog. The Ultra-fast model may be served from outside the US,
+  so automatic routing does not use it unless you turn it on.
 
 ### Updates
 - The update is checked twice before it installs: the release is listed
@@ -386,9 +395,15 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   how well it does the job at that size, then our own measurements of
   answer quality and of how soon the first reply arrives. Each pick in
   the panel says why it was picked.
-- New in the catalog: Nemotron 3.5 Bolt E4B, LFM2.5-24B-A2B, LFM3 and
-  LFM3 Vision.
-- The engine is llama.cpp v1.0.0.
+- **What we measured for a model is on its card.** A model's Technical
+  details on the Offline Models page now show how it did on our own
+  tests: harder questions, answers from your conversations, project
+  tasks, and the memory work it does. A size nobody has measured shows
+  nothing.
+- New in the catalog: Nemotron 3.5 Bolt E4B, LFM2.5-24B-A2B, LFM3, LFM3
+  Vision and Inkling 2 Mini (two sizes, for computers with 24 GB of
+  memory or more).
+- The engine is llama.cpp v1.1.0.
 - Fine-tune: a model's row on the Offline Models page shows a saved change
   at once. A change saved within a few seconds of opening the page showed
   only after the page was opened again.
