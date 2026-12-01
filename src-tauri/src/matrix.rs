@@ -2890,7 +2890,10 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             sink(format!("memory reply: {name}: the engine gave no reading speed"));
             continue;
         };
-        let wait_chars = crate::read_speed::wait_chars(read_tps);
+        // Sized as the app sizes it: by the figure from the longest read so
+        // far (read_speed::replaces), which the first full turn gives.
+        let mut seen = crate::read_speed::Seen { tps: read_tps, read: 500 };
+        let mut wait_chars = crate::read_speed::wait_chars(read_tps);
         let mut tally: std::collections::HashMap<Mark, usize> = std::collections::HashMap::new();
         let (mut asked, mut good, mut slowest, mut shown_least, mut shown_most) = (0usize, 0usize, 0f64, usize::MAX, 0usize);
         let mut too_slow = false;
@@ -2925,6 +2928,13 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
                 };
                 let reply = v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
                 let read_s = v["timings"]["prompt_ms"].as_f64().unwrap_or(0.0) / 1000.0;
+                if let (Some(tps), Some(read)) = (v["timings"]["prompt_per_second"].as_f64().filter(|t| t.is_finite() && *t > 0.0), v["timings"]["prompt_n"].as_u64().filter(|n| *n >= 200)) {
+                    let new = crate::read_speed::Seen { tps, read };
+                    if crate::read_speed::replaces(Some(seen), new) {
+                        seen = new;
+                        wait_chars = crate::read_speed::wait_chars(tps);
+                    }
+                }
                 let m = mark(q, &shown, &reply);
                 *tally.entry(m).or_default() += 1;
                 asked += 1;

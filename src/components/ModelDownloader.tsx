@@ -8,6 +8,7 @@
  * technical details, and a "Recommended for You" highlight.
  */
 
+import { measuredLines, type Measured } from '../utils/modelMeasured';
 import {
   component$,
   useStore,
@@ -339,6 +340,8 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
     customModelModalOpen: false,
     openDropdowns: {} as Record<string, boolean>,
     expandedDetails: {} as Record<string, boolean>,
+    /** What was measured for a model file (by lower-case filename), shown in its details. */
+    measured: {} as Record<string, Measured>,
     selectedTask: 'all' as 'all' | Capability | 'vision',
     sortBy: 'new' as 'new' | 'name-asc' | 'name-desc' | 'size-asc' | 'size-desc',
     sortOpen: false,
@@ -402,6 +405,15 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
       console.error('Failed to load models:', error);
     } finally {
       store.loadingModels = false;
+    }
+    // What ships as measured for each model file: read once, shown inside
+    // a card's details.
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const rows = await invoke<Measured[]>('model_measurements');
+      store.measured = Object.fromEntries(rows.map((r) => [r.file.toLowerCase(), r]));
+    } catch {
+      /* nothing measured to show */
     }
     // Fit assessment for the downloaded cards (grade + runtime context).
     // Separate and non-blocking: the cards render immediately and the fit
@@ -1586,6 +1598,17 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
                 <span>Min RAM</span>
                 <span class="font-medium text-[var(--text-secondary)]">{selectedVariant.minRAM}GB</span>
               </div>
+              {measuredLines(store.measured[selectedVariant.filename.toLowerCase()]).length > 0 && (
+                <div class="mt-2 border-t border-[var(--border-subtle)] pt-2 space-y-1" data-testid="model-measured">
+                  <div class="font-medium text-[var(--text-secondary)]">Measured on our own tests</div>
+                  {measuredLines(store.measured[selectedVariant.filename.toLowerCase()]).map((row) => (
+                    <div key={row.label} class="flex justify-between gap-3">
+                      <span>{row.label}</span>
+                      <span class="font-medium text-[var(--text-secondary)] text-right">{row.value}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
           </div>
