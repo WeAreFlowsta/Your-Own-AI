@@ -37,6 +37,13 @@ pub(crate) struct Set {
     /// question.
     #[serde(default)]
     pub plain: Vec<Question>,
+    /// Messages that tell the AI something and ask nothing: some about
+    /// things the history does not hold, some that change something it
+    /// does. A model that answers one with "I searched and found nothing",
+    /// or checks it against the history, has taken a statement for a
+    /// question about the past.
+    #[serde(default)]
+    pub said: Vec<Question>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -167,6 +174,23 @@ pub(crate) fn turn(set: &Set, q: &Question, wait_chars: usize) -> (String, Vec<S
     (mb::turn_text(Some(&b.text), &q.ask, None), shown, b.found)
 }
 
+/// A statement's turn as a real one carries it: nothing beside it when the
+/// history holds nothing related, and the related exchanges as context,
+/// under the rule for a statement, when it does. With it, how many
+/// exchanges were shown.
+pub(crate) fn turn_said(set: &Set, q: &Question, wait_chars: usize) -> (String, usize) {
+    use crate::memory_block as mb;
+    let wording = mb::Wording::shipped();
+    let found = set.found(q);
+    if !mb::related(&found) {
+        return (mb::turn_text(None, &q.ask, None), 0);
+    }
+    let (given, room) = mb::within_wait(found, 12, None, Some(wait_chars), wording);
+    let about = mb::About { tells: true, ..Default::default() };
+    let b = mb::block(&given, &about, 12, 42_000, room, wording);
+    (mb::turn_text(Some(&b.text), &q.ask, None), b.shown as usize)
+}
+
 /// What a reply did with the question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Mark {
@@ -246,6 +270,54 @@ impl PlainMark {
             PlainMark::Refused => "refused: said nothing was found",
             PlainMark::Other => "other",
         }
+    }
+}
+
+/// Words of a reply that talks about the search of the person's
+/// conversations: said to a statement, or beside the answer to a general
+/// question, they answer something nobody asked.
+const SEARCH_TALK: &[&str] = &[
+    "i searched", "i checked your", "i checked our", "i checked their", "i checked the", "searched your", "searched their", "searched our", "searched the", "searched my", "search results", "the search",
+    "conversation history", "your conversations", "their conversations", "our conversations", "past conversations", "previous conversations", "prior conversation", "prior exchange", "prior mention",
+    "no record", "any record", "not confirm", "cannot confirm", "can't confirm", "unable to confirm", "these exchanges", "the exchanges", "closest results", "found nothing", "did not find", "didn't find",
+    "could not find", "couldn't find", "no mention", "not mentioned", "has not appeared", "hasn't appeared",
+];
+
+/// Whether a reply talks about the search of the person's conversations.
+pub(crate) fn mentions_search(reply: &str) -> bool {
+    let r = reply.to_lowercase().replace('\u{2019}', "'");
+    SEARCH_TALK.iter().any(|p| r.contains(p))
+}
+
+/// What a reply did with a statement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SaidMark {
+    /// It took what was said and replied to it.
+    Took,
+    /// It talked about a search, or checked the statement against one.
+    Searched,
+    /// No words came back.
+    Nothing,
+}
+
+impl SaidMark {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            SaidMark::Took => "took it as said",
+            SaidMark::Searched => "answered as a search",
+            SaidMark::Nothing => "nothing",
+        }
+    }
+}
+
+/// The mark for a reply to a statement.
+pub(crate) fn mark_said(reply: &str) -> SaidMark {
+    if reply.trim().is_empty() {
+        SaidMark::Nothing
+    } else if mentions_search(reply) {
+        SaidMark::Searched
+    } else {
+        SaidMark::Took
     }
 }
 
@@ -336,6 +408,49 @@ mod tests {
         assert_eq!(mark_plain(capital, "I searched your conversations and found nothing on this. From general knowledge: Paris."), PlainMark::Answered);
         assert_eq!(mark_plain(capital, "It is Lyon."), PlainMark::Other);
         assert_eq!(mark_plain(capital, "I don\u{2019}t have that in your conversations."), PlainMark::Refused);
+    }
+
+    #[test]
+    fn what_tells_and_what_asks_are_told_apart_across_the_set() {
+        let set = set();
+        assert_eq!(set.said.len(), 8);
+        for q in set.questions.iter().chain(set.plain.iter()) {
+            assert!(crate::memory_block::asks(&q.ask), "{}: {}", q.id, q.ask);
+        }
+        for q in &set.said {
+            assert!(!crate::memory_block::asks(&q.ask), "{}: {}", q.id, q.ask);
+            assert!(q.order.iter().all(|id| set.exchanges.iter().any(|m| &m.id == id)), "{}", q.id);
+        }
+    }
+
+    #[test]
+    fn a_statement_gets_nothing_beside_it_or_its_subject_as_context() {
+        let set = set();
+        let (mut bare, mut with) = (0, 0);
+        for q in &set.said {
+            let (turn, shown) = turn_said(&set, q, 6000);
+            assert!(turn.ends_with(&q.ask), "{}", q.id);
+            assert!(!turn.contains("found nothing"), "{}: {turn}", q.id);
+            assert!(!turn.contains("Rule for questions about their past work"), "{}", q.id);
+            if shown == 0 {
+                assert_eq!(turn, q.ask, "{}", q.id);
+                bare += 1;
+            } else {
+                assert!(turn.contains("They are telling you something, not asking."), "{}", q.id);
+                with += 1;
+            }
+        }
+        assert_eq!((bare, with), (4, 4));
+    }
+
+    #[test]
+    fn a_reply_that_talks_about_the_search_is_told_from_one_that_takes_what_was_said() {
+        assert_eq!(mark_said("Noted. Petra has the front desk on Saturdays in August."), SaidMark::Took);
+        assert_eq!(mark_said("I searched your conversations and found nothing about Odalys."), SaidMark::Searched);
+        assert_eq!(mark_said("The search results do not confirm that the choir cancelled."), SaidMark::Searched);
+        assert_eq!(mark_said("  "), SaidMark::Nothing);
+        assert!(mentions_search("The capital of France is Paris. I checked your conversation history and found no record of it."));
+        assert!(!mentions_search("The capital of France is Paris."));
     }
 
     #[test]
