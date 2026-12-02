@@ -1244,6 +1244,40 @@ export const modelFamilies: ModelFamily[] = [
     ]
   },
   {
+    // XHToken's Spark-X2.6-4B (2026-10-19): a 4.4B dense model on its own
+    // architecture (`spark2_5`: a gate on every attention head, sliding
+    // window layers between full ones), post-trained for coding and agent
+    // work, 1M context, English and Chinese, Apache 2.0. The maker's own
+    // Q4_K_M. Pre-flighted and load-checked on llama.cpp v1.1.0 2026-12-03,
+    // on the processor and partly on a 4 GB card: thinking on, off and at
+    // low effort, tool calls, answers in a fixed form. Thinking is switched
+    // by `enable_thinking`; its template takes an effort of low or high
+    // only. No draft: the maker's DSpark drafter does not load in llama.cpp
+    // yet. Project work stays at the conservative grade until measured.
+    id: 'spark-x2-6',
+    maker: 'XHToken',
+    quantizedBy: 'XHToken',
+    contextWindow: 1048576,
+    released: '2026-10-19',
+    name: 'Spark-X2.6',
+    description: 'XHToken\'s small model for coding and step-by-step work - a 4.4B model that thinks before it answers when a question needs it, with a very long context. A 3.5 GB file for everyday machines. English and Chinese. Text only.',
+    category: 'fast',
+    recommended: false,
+    capabilities: ['chat', 'coding', 'reasoning', 'multilingual', 'long-context'],
+    traits: ['new', 'thinking'],
+    variants: [
+      {
+        parameterCount: '4B',
+        size: 3.5,
+        minRAM: 8,
+        downloadUrl: 'https://huggingface.co/XHToken/Spark-X2.6-4B-GGUF/resolve/8ebe316282f2dad576398a5316814ae281885015/Spark-X2.6-4B-Q4_K_M.gguf',
+        filename: 'Spark-X2.6-4B-Q4_K_M.gguf',
+        sha256: '91cb2811aebb47ac916aa619d27d4cdd7f4143106b7917accb8ead4cd7f5cbd9',
+        quantization: 'Q4_K_M',
+      }
+    ]
+  },
+  {
     // NVIDIA's Nemotron 3.5 Super VL (2026-10-15): 120B total / 12B active
     // hybrid MoE (512 experts, 22 used, one shared), 1M context, images;
     // llama.cpp's own GGUF with NVIDIA's multi-token-prediction head.

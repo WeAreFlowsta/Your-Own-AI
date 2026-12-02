@@ -73,6 +73,14 @@ pub struct GgufMeta {
     /// The template has a thinking switch (`enable_thinking`): the app can
     /// turn reasoning on or off per request.
     pub template_enable_thinking: bool,
+    /// The template's only thinking control is a `reasoning_effort` it
+    /// reads itself: the word to send for a direct answer (see
+    /// `template_direct_answer_effort`). None for every other template.
+    pub template_direct_effort: Option<&'static str>,
+    /// For such a template: the vocabulary id of the one token that opens
+    /// a thinking block, when the template names it. A direct answer
+    /// keeps the model from writing it (see `llm::apply_direct_answer`).
+    pub thought_opener_token: Option<u32>,
     /// The template opens a thinking block in its generation prompt and
     /// has no switch to close it: the model thinks on every turn whatever
     /// the request says, and the engine's reasoning budget never activates
@@ -405,6 +413,39 @@ impl<R: Read + Seek> Bounded<R> {
         Ok(v)
     }
 
+    /// The vocabulary (an array of strings), keeping only the control
+    /// tokens that could open a thinking block: `<|...think...|>`, with
+    /// their ids. Everything else is skipped unread.
+    fn read_thought_tokens(&mut self) -> std::io::Result<Vec<(u32, String)>> {
+        let elem_t = self.read_u32()?;
+        let count = self.read_u64()?;
+        if elem_t != 8 {
+            let w = scalar_width(elem_t).ok_or_else(|| damaged("unexpected vocabulary element type"))?;
+            self.skip(w.checked_mul(count).ok_or_else(|| damaged("array size overflows"))?)?;
+            return Ok(Vec::new());
+        }
+        if count > self.remaining() / 8 {
+            return Err(damaged(format!("array count {count} is not plausible")));
+        }
+        let mut found = Vec::new();
+        for i in 0..count {
+            let len = self.read_u64()?;
+            if !(9..=40).contains(&len) || found.len() >= 16 {
+                self.skip(len)?;
+                continue;
+            }
+            let mut buf = vec![0u8; len as usize];
+            self.read_exact(&mut buf)?;
+            if buf.starts_with(b"<|") && buf.ends_with(b"|>") {
+                let s = String::from_utf8_lossy(&buf).into_owned();
+                if s.contains("think") && i <= u32::MAX as u64 {
+                    found.push((i as u32, s));
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// Advance the cursor past a value of type `t` without keeping it.
     fn skip_value(&mut self, t: u32) -> std::io::Result<()> {
         match t {
@@ -579,6 +620,8 @@ fn read_meta_uncached(path: &std::path::Path, file_len: u64) -> Result<GgufMeta,
         value_length_swa: 0,
         template_reasoning_strength: false,
         template_enable_thinking: false,
+        template_direct_effort: None,
+        thought_opener_token: None,
         template_forced_thought: false,
         tool_call_marker: None,
         turn_end_marker: None,
@@ -590,6 +633,10 @@ fn read_meta_uncached(path: &std::path::Path, file_len: u64) -> Result<GgufMeta,
         total_bytes: file_len,
     };
     let mut alignment: u64 = 32;
+    // Vocabulary tokens that could open a thinking block, and the
+    // template's text: the two keys come in either order.
+    let mut thought_tokens: Vec<(u32, String)> = Vec::new();
+    let mut template_text = String::new();
 
     for _ in 0..kv_count {
         let key = r
@@ -638,7 +685,11 @@ fn read_meta_uncached(path: &std::path::Path, file_len: u64) -> Result<GgufMeta,
             m.turn_end_marker = TURN_CLOSERS.iter().copied().find(|c| tpl.contains(c));
             m.template_reasoning_strength = tpl.contains("reasoning_strength");
             m.template_enable_thinking = tpl.contains("enable_thinking");
+            m.template_direct_effort = template_direct_answer_effort(&tpl);
             m.template_forced_thought = template_forces_thought(&tpl);
+            template_text = tpl;
+        } else if key == "tokenizer.ggml.tokens" && vtype == 9 {
+            thought_tokens = r.read_thought_tokens().map_err(io)?;
         } else if key == "general.architecture" && vtype == 8 {
             m.architecture = r.read_gstr().map_err(io)?;
         } else if key == "general.size_label" && vtype == 8 {
@@ -714,6 +765,7 @@ fn read_meta_uncached(path: &std::path::Path, file_len: u64) -> Result<GgufMeta,
             r.skip_value(vtype).map_err(io)?;
         }
     }
+    m.thought_opener_token = thought_opener(&template_text, &thought_tokens);
 
     // Some models omit head_count_kv (no GQA) → it equals head_count.
     if m.n_kv_heads == 0 {
@@ -1051,6 +1103,36 @@ pub fn is_embedding_table(name: &str) -> bool {
     name == "token_embd.weight" || name == "per_layer_token_embd.weight"
 }
 
+/// The one token that opens a thinking block in a template steered only
+/// by effort: a vocabulary control token the template itself writes.
+/// None when the template names none of them, or more than one.
+pub fn thought_opener(tpl: &str, candidates: &[(u32, String)]) -> Option<u32> {
+    template_direct_answer_effort(tpl)?;
+    let mut named = candidates.iter().filter(|(_, s)| tpl.contains(s.as_str()));
+    let first = named.next()?;
+    if named.next().is_some() {
+        return None;
+    }
+    Some(first.0)
+}
+
+/// The effort to ask for when a turn should be answered directly, for a
+/// template whose ONLY thinking control is `reasoning_effort`: it has no
+/// `enable_thinking` switch and no `reasoning_strength`, and it writes the
+/// effort into the prompt itself. Left alone such a template thinks at its
+/// own default, which can be its highest: the engine's reasoning budget
+/// does not reach it (seen on Windows, 2026-12-02: a model in a 4,096
+/// token window thought until the window was full, twice, and showed no
+/// answer). "none" where the template names it, else "low". Read from the
+/// template, never from a model's name. The effort alone shortens the
+/// thinking and does not end it: see `thought_opener`.
+pub fn template_direct_answer_effort(tpl: &str) -> Option<&'static str> {
+    if !tpl.contains("reasoning_effort") || tpl.contains("enable_thinking") || tpl.contains("reasoning_strength") {
+        return None;
+    }
+    Some(if tpl.contains("\"none\"") || tpl.contains("'none'") { "none" } else { "low" })
+}
+
 /// Does this template open a thinking block in its generation prompt
 /// without a switch to close it? Read from the `add_generation_prompt`
 /// branch: a template WITH `enable_thinking` also writes `<think>` there
@@ -1068,6 +1150,36 @@ pub fn template_forces_thought(tpl: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_thinking_opener_is_the_one_control_token_the_template_writes() {
+        let tpl = r#"{%- set eff = reasoning_effort if reasoning_effort is defined else 0.9 -%}{{- "<|message_model|><|content_thinking|>" ~ message.reasoning_content -}}"#;
+        let vocab = vec![(200008u32, "<|content_thinking|>".to_string()), (200020, "<|thinking_other|>".to_string())];
+        assert_eq!(super::thought_opener(tpl, &vocab), Some(200008));
+        // The template names none of them, or two: nothing is kept out.
+        assert_eq!(super::thought_opener(tpl, &[(7, "<|thinking_other|>".to_string())]), None);
+        let two = format!("{tpl}<|thinking_other|>");
+        assert_eq!(super::thought_opener(&two, &vocab), None);
+        // A template with a thinking switch is steered by the switch.
+        let switched = "{{ enable_thinking }}{{ reasoning_effort }}<|content_thinking|>";
+        assert_eq!(super::thought_opener(switched, &vocab), None);
+    }
+
+    #[test]
+    fn a_template_steered_only_by_effort_is_asked_for_the_lowest_it_names() {
+        // Effort is the only control, and the template names "none".
+        let only_effort = r#"{%- set effort_map = {"none": 0.0, "low": 0.2, "high": 0.9} -%}{%- set eff = reasoning_effort if reasoning_effort is defined else 0.9 -%}{{- "Thinking effort level: " ~ eff -}}"#;
+        assert_eq!(super::template_direct_answer_effort(only_effort), Some("none"));
+        // Effort is the only control, with no "none": the lowest it takes.
+        let low_high = "{%- if reasoning_effort not in ('high', 'low') %}{{- raise_exception('x') }}{%- endif %}";
+        assert_eq!(super::template_direct_answer_effort(low_high), Some("low"));
+        // A thinking switch beside the effort: the switch is used, as before.
+        let switched = "{%- set enable_thinking = enable_thinking | default(true) %}{%- set e = reasoning_effort|default('high') %}";
+        assert_eq!(super::template_direct_answer_effort(switched), None);
+        assert_eq!(super::template_direct_answer_effort("{{ reasoning_strength }} {{ reasoning_effort }}"), None);
+        // No effort at all.
+        assert_eq!(super::template_direct_answer_effort("{%- if add_generation_prompt %}<|im_start|>assistant{%- endif %}"), None);
+    }
+
     #[test]
     fn embedding_tables_stay_off_the_card() {
         assert!(super::is_embedding_table("token_embd.weight"));

@@ -60,5 +60,6 @@
   "qwen3.8-4b-q4_k_m.gguf": "2026-08-16",
   "qwen3.8-9b-q4_k_m.gguf": "2026-08-16",
   "qwythos-9b-v2-q4_k_m.gguf": "2026-07-12",
-  "skyfall-31b-v4.2-q4_k_m.gguf": "2026-02-13"
+  "skyfall-31b-v4.2-q4_k_m.gguf": "2026-02-13",
+  "spark-x2.6-4b-q4_k_m.gguf": "2026-10-19"
 }

@@ -1040,11 +1040,74 @@ pub(crate) fn is_harmony_model(model_name: &str) -> bool {
 /// send none - thinking stays open): `(reasoning_budget_tokens,
 /// reasoning_effort)`. Generic: budget 0, so always-reasoning templates the
 /// server knows go straight to the answer. gpt-oss: no budget, effort low.
-pub(crate) fn chat_turn_reasoning_controls(model_name: &str) -> (Option<i64>, Option<&'static str>) {
+/// A template whose only thinking control is `reasoning_effort`: see
+/// `direct_answer_for`.
+pub(crate) fn chat_turn_reasoning_controls(model_name: &str) -> DirectAnswer {
     if is_harmony_model(model_name) {
-        (None, Some("low"))
-    } else {
-        (Some(0), None)
+        return DirectAnswer { budget: None, effort: Some("low"), keep_out: None };
+    }
+    // What the model's own template takes, read from the file.
+    let (effort, opener) = (|| {
+        let dir = CURRENT_MODELS_DIR.lock().ok()?.clone()?;
+        let meta = crate::gguf::read_meta(&dir.join(model_name)).ok()?;
+        Some((meta.template_direct_effort, meta.thought_opener_token))
+    })()
+    .unwrap_or((None, None));
+    direct_answer_for(effort, opener)
+}
+
+/// What a request carries to be answered without thinking.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DirectAnswer {
+    /// The engine's thinking budget (`reasoning_budget_tokens`).
+    pub budget: Option<i64>,
+    /// The effort the template or the engine reads (`reasoning_effort`).
+    pub effort: Option<&'static str>,
+    /// A token the model is kept from writing: the one that opens a
+    /// thinking block.
+    pub keep_out: Option<u32>,
+}
+
+impl DirectAnswer {
+    /// Write the controls into a request body (after its tools, if it
+    /// carries any). A request that offers tools, to a model whose thinking
+    /// opener would be kept out, gets the effort alone: measured, such a
+    /// model kept from thinking called a tool it had no use for on a
+    /// question that needed none, and with a short thought it answered.
+    pub(crate) fn apply(&self, body: &mut serde_json::Value) {
+        let offers_tools = body.get("tools").and_then(|t| t.as_array()).is_some_and(|t| !t.is_empty());
+        if offers_tools && self.keep_out.is_some() {
+            if let Some(e) = self.effort {
+                body["reasoning_effort"] = serde_json::json!(e);
+            }
+            return;
+        }
+        if let Some(b) = self.budget {
+            body["reasoning_budget_tokens"] = serde_json::json!(b);
+        }
+        if let Some(e) = self.effort {
+            body["reasoning_effort"] = serde_json::json!(e);
+        }
+        if let Some(t) = self.keep_out {
+            body["logit_bias"] = serde_json::json!([[t, false]]);
+        }
+    }
+}
+
+/// The controls for a direct answer, given what the model's template takes.
+/// Most templates: budget 0, which the engine enforces by closing the
+/// thinking block. A template steered only by effort, measured on such a
+/// model: the lowest effort alone still thought for hundreds of tokens on
+/// an ordinary question; with budget 0 the engine closed each block and the
+/// model opened another, without end, on one run in three. Keeping the
+/// opening token out as well answered directly on every run. Where the
+/// opener is not known, the effort goes alone: the model thinks briefly
+/// and answers, and nothing loops.
+pub(crate) fn direct_answer_for(direct_effort: Option<&'static str>, opener: Option<u32>) -> DirectAnswer {
+    match (direct_effort, opener) {
+        (Some(effort), Some(token)) => DirectAnswer { budget: Some(0), effort: Some(effort), keep_out: Some(token) },
+        (Some(effort), None) => DirectAnswer { budget: None, effort: Some(effort), keep_out: None },
+        (None, _) => DirectAnswer { budget: Some(0), effort: None, keep_out: None },
     }
 }
 
@@ -1247,13 +1310,7 @@ pub(crate) fn template_forces_thought_in(dir: &std::path::Path, model_name: &str
 /// no-thinking ask" for a model the app had already fixed). Returns
 /// whether a thought was prefilled.
 pub(crate) fn apply_no_think(body: &mut serde_json::Value, dir: &std::path::Path, model: &str) -> bool {
-    let (budget, effort) = chat_turn_reasoning_controls(model);
-    if let Some(b) = budget {
-        body["reasoning_budget_tokens"] = serde_json::json!(b);
-    }
-    if let Some(e) = effort {
-        body["reasoning_effort"] = serde_json::json!(e);
-    }
+    chat_turn_reasoning_controls(model).apply(body);
     let forced = template_forces_thought_in(dir, model);
     if forced {
         if let Some(arr) = body["messages"].as_array_mut() {
@@ -7642,13 +7699,7 @@ pub async fn stream_chat_completion(
     // answer. gpt-oss takes effort "low" instead (see is_harmony_model).
     // Report mode leaves thinking open.
     if !should_think {
-        let (budget, effort) = chat_turn_reasoning_controls(&model_name);
-        if let Some(b) = budget {
-            body["reasoning_budget_tokens"] = serde_json::json!(b);
-        }
-        if let Some(e) = effort {
-            body["reasoning_effort"] = serde_json::Value::String(e.to_string());
-        }
+        chat_turn_reasoning_controls(&model_name).apply(&mut body);
     }
     // Optional GBNF grammar to constrain output (local llama.cpp only - used by
     // memory extraction to force schema-valid JSON). Online providers don't take
@@ -9199,17 +9250,14 @@ mod live_matrix {
         // Chat-turn shape by default - exactly what the app sends (budget 0, or
         // gpt-oss's effort low); YOAI_MATRIX_REASONING_BUDGET=-1 = Report shape
         // (thinking open), =N overrides the budget.
-        let (mut budget, effort) = chat_turn_reasoning_controls(&model);
+        let mut controls = chat_turn_reasoning_controls(&model);
         if let Some(b) = std::env::var("YOAI_MATRIX_REASONING_BUDGET").ok().and_then(|b| b.parse::<i64>().ok()) {
-            budget = if b < 0 { None } else { Some(b) };
+            // Thinking left open, or a budget of its own: the opener is allowed again.
+            controls.budget = if b < 0 { None } else { Some(b) };
+            controls.keep_out = None;
         }
-        if let Some(b) = budget {
-            body["reasoning_budget_tokens"] = serde_json::json!(b);
-        }
-        if let Some(e) = effort {
-            body["reasoning_effort"] = serde_json::json!(e);
-        }
-        eprintln!("[matrix] reasoning controls: budget {:?}, effort {:?}", budget, effort);
+        controls.apply(&mut body);
+        eprintln!("[matrix] reasoning controls: {controls:?}");
         let resp: serde_json::Value = client
             .post(format!("http://127.0.0.1:{PORT}/v1/chat/completions"))
             .json(&body)
@@ -9261,6 +9309,36 @@ mod background_choice_tests {
 
 #[cfg(test)]
 mod load_turn_tests {
+    #[test]
+    fn a_direct_answer_is_asked_for_the_way_the_template_takes_it() {
+        use super::{direct_answer_for, DirectAnswer};
+        // Most templates: the engine's budget closes the thinking.
+        let plain = direct_answer_for(None, None);
+        assert_eq!(plain, DirectAnswer { budget: Some(0), effort: None, keep_out: None });
+        let mut body = serde_json::json!({});
+        plain.apply(&mut body);
+        assert_eq!(body, serde_json::json!({ "reasoning_budget_tokens": 0 }));
+        // A template steered only by effort, opener known: effort, budget
+        // and the opener kept out, together.
+        let mut body = serde_json::json!({});
+        direct_answer_for(Some("none"), Some(200008)).apply(&mut body);
+        assert_eq!(body, serde_json::json!({ "reasoning_budget_tokens": 0, "reasoning_effort": "none", "logit_bias": [[200008, false]] }));
+        // The same model offered tools: the effort alone, so a short
+        // thought decides whether a tool is needed.
+        let mut body = serde_json::json!({ "tools": [{ "type": "function" }] });
+        direct_answer_for(Some("none"), Some(200008)).apply(&mut body);
+        assert_eq!(body, serde_json::json!({ "tools": [{ "type": "function" }], "reasoning_effort": "none" }));
+        // Tools change nothing for a template the budget reaches.
+        let mut body = serde_json::json!({ "tools": [{ "type": "function" }] });
+        plain.apply(&mut body);
+        assert_eq!(body["reasoning_budget_tokens"], 0);
+        // Opener not known: the effort alone, and no budget (budget 0
+        // without the opener kept out can loop).
+        assert_eq!(direct_answer_for(Some("low"), None), DirectAnswer { budget: None, effort: Some("low"), keep_out: None });
+        // An opener means nothing for a template the budget already reaches.
+        assert_eq!(direct_answer_for(None, Some(5)), plain);
+    }
+
     #[test]
     fn expert_passes_flag_goes_only_on_a_split_load_and_once() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();

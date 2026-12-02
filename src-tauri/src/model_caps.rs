@@ -54,6 +54,13 @@ pub fn known_caps(model_name: &str) -> Option<Caps> {
     if n.contains("inkling-2-mini") {
         return Some(Caps { overall: 7, coding: 7, reasoning: 7, math: 7, vision: 6, medical: 3 });
     }
+    // XHToken's Spark-X2.6 (2026-10): a small dense model post-trained for
+    // coding and agent work. Set one step under its maker's own figures:
+    // its size bounds the grade anyway, and our own questions place a file
+    // once it is measured.
+    if n.contains("spark-x2") {
+        return Some(Caps { overall: 7, coding: 7, reasoning: 7, math: 7, vision: 0, medical: 3 });
+    }
     // Agentic coders built on a reasoning base (coding-first, also strong reasoning).
     // Listed before the generic coder rule so they keep their higher reasoning score.
     // 1.5's 35B carries a vision projector; the 9B does not.
@@ -221,6 +228,10 @@ pub fn agent_caps(model_name: &str) -> u8 {
     }
     if n.contains("lfm2") {
         return 6;
+    }
+    // Spark-X2.6: conservative until the project tasks are measured for it.
+    if n.contains("spark-x2") {
+        return 5;
     }
     // LFM3: conservative until the agent probe grades it.
     if n.contains("lfm3") {

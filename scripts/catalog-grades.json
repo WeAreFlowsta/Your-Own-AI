@@ -695,6 +695,18 @@
     "everyday": 50,
     "keeps": false
   },
+  "Spark-X2.6-4B-Q4_K_M.gguf": {
+    "overall": 7,
+    "coding": 7,
+    "reasoning": 7,
+    "math": 7,
+    "vision": 0,
+    "medical": 3,
+    "agent": 5,
+    "known": true,
+    "everyday": 54,
+    "keeps": true
+  },
   "dspark-DeepSeek-V4-Flash-0731-Q8_0.gguf": {
     "overall": 8,
     "coding": 6,
