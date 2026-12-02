@@ -276,7 +276,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   under it.
 - Windows: the update's installer waits for the program file to be free
   before it writes it. It could stop at "Error opening file for writing".
-- The Projects helper is v0.4.3 (security updates to the libraries it is
+- The Projects helper is v0.4.4 (security updates to the libraries it is
   built with). Its download is checked against the fingerprint this
   version of Your Own AI was built for before anything is installed.
 - On a metered connection (a phone's hotspot, a capped plan, macOS's Low
@@ -404,7 +404,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   loaded last time. Code, images and health questions are chosen as
   before, and so is a model you pick by name.
 - **Inkling 2 Mini loads on an 8 GB graphics card.** Both sizes failed
-  as "too big" on such a card; they now load and answer. Two sizes of one
+  as "too big" on such a card; they now load and answer. An ordinary
+  question is answered directly: the model used to think at its highest
+  setting and could fill its whole reply with thinking. Two sizes of one
   model also show their file size in the title, so they can be told
   apart.
 - Fine-tune: Measure now says so when the model did not load in any
@@ -419,8 +421,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   tasks, and the memory work it does. A size nobody has measured shows
   nothing.
 - New in the catalog: Nemotron 3.5 Bolt E4B, LFM2.5-24B-A2B, LFM3, LFM3
-  Vision and Inkling 2 Mini (two sizes, for computers with 24 GB of
-  memory or more).
+  Vision, Inkling 2 Mini (two sizes, for computers with 24 GB of
+  memory or more) and Spark-X2.6-4B from XHToken, a 3.5 GB model for
+  computers with 8 GB of memory.
 - The engine is llama.cpp v1.1.0.
 - Fine-tune: a model's row on the Offline Models page shows a saved change
   at once. A change saved within a few seconds of opening the page showed

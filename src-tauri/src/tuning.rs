@@ -681,13 +681,7 @@ pub async fn bench_one(
         "stream": false,
         "stop": crate::llm::chat_stop_strings(model),
     });
-    let (budget, effort) = crate::llm::chat_turn_reasoning_controls(model);
-    if let Some(b) = budget {
-        body["reasoning_budget_tokens"] = serde_json::json!(b);
-    }
-    if let Some(e) = effort {
-        body["reasoning_effort"] = serde_json::json!(e);
-    }
+    crate::llm::chat_turn_reasoning_controls(model).apply(&mut body);
     match client
         .post(format!("http://127.0.0.1:{}/v1/chat/completions", bench_port()))
         .json(&body)

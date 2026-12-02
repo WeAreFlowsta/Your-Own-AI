@@ -638,6 +638,22 @@
     "forced": 1,
     "forced_of": 3
    }
+  },
+  {
+   "file": "Spark-X2.6-4B-Q4_K_M.gguf",
+   "questions": {
+    "set": 1,
+    "right": 32,
+    "of": 36
+   },
+   "sha256": "91cb2811aebb47ac916aa619d27d4cdd7f4143106b7917accb8ead4cd7f5cbd9",
+   "memory": {
+    "set": 3,
+    "may_keep": true,
+    "may_close": true,
+    "may_tidy": false,
+    "judge_right": 24
+   }
   }
  ]
 }
