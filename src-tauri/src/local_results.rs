@@ -129,6 +129,26 @@ pub(crate) fn measured_score(name: &str, sha256: Option<&str>, task: &str, set: 
     Some(score_from_questions(q.right, q.of))
 }
 
+/// May a file under this name keep memory, as shipped for this version of
+/// the check: for a catalog file that is not on the computer yet, whose
+/// hash cannot be read.
+pub(crate) fn keeps_by_name(name: &str, set: u32) -> bool {
+    named(name).filter_map(|r| r.memory.as_ref()).any(|m| m.set == set && m.may_keep)
+}
+
+/// The everyday score (`everyday::score`) of a catalog file from what
+/// ships, where models run on `place`; `grade` stands in for what was not
+/// measured.
+pub(crate) fn everyday_by_name(name: &str, grade: u8, place: &str) -> i32 {
+    // Two files can ship under one name: the one whose answers are read
+    // gives the questions too, where it has them.
+    let places = crate::everyday::answer_places(place);
+    let entry = places.iter().find_map(|p| named(name).find(|r| r.answers.iter().any(|a| a.place == *p)).map(|r| (r, *p)));
+    let answers = entry.and_then(|(r, p)| r.answers.iter().find(|a| a.place == p)).map(crate::memory_answers::Answers::score);
+    let questions = entry.and_then(|(r, _)| r.questions.as_ref()).or_else(|| questions_for(name, None)).map(|q| (q.right, q.of));
+    crate::everyday::score(questions, questions.map_or(grade, |(r, of)| score_from_questions(r, of)), answers)
+}
+
 /// The memory check's result shipped for this exact file (its hash must
 /// match) and this version of the check's examples.
 pub(crate) fn memory_for(name: &str, sha256: Option<&str>, set: u32) -> Option<&'static Memory> {
