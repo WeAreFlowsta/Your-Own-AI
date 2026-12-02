@@ -516,10 +516,12 @@ mod tests {
             if !file.ends_with(".gguf") {
                 continue;
             }
-            let g = catalog_grades(&file, size_gb);
+            // As on a computer with a graphics card.
+            let g = catalog_grades(&file, size_gb, "card");
             rows.insert(file, serde_json::json!({
                 "overall": g.overall, "coding": g.coding, "reasoning": g.reasoning, "math": g.math,
                 "vision": g.vision, "medical": g.medical, "agent": g.agent, "known": g.known,
+                "everyday": g.everyday, "keeps": g.keeps,
             }));
         }
         assert!(rows.len() > 20, "the catalog's shape changed");
@@ -650,6 +652,13 @@ pub struct CapsRow {
     pub agent: u8,
     /// True when the family is in the registry (else middling defaults).
     pub known: bool,
+    /// The everyday score for a catalog file where models run on this
+    /// computer (`everyday::score`, from what ships), and whether the file
+    /// may keep memory. Recommendations for general use rank on these.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub everyday: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keeps: Option<bool>,
 }
 
 /// Bits per weight a catalog file's name says it was packed at; the usual
@@ -685,10 +694,12 @@ pub fn catalog_params_b(file: &str, size_gb: f64) -> f64 {
 /// grades, bounded by what a model of that size can be
 /// (`router::size_capped`), so a small model never carries its large
 /// sibling's grade. The agent grade is left as it is: the agent probe sets it.
-pub fn catalog_grades(file: &str, size_gb: f64) -> CapsRow {
+pub fn catalog_grades(file: &str, size_gb: f64, place: &str) -> CapsRow {
     let (c, b) = (caps_for(file), catalog_params_b(file, size_gb));
     let cap = |g: u8| crate::router::size_capped(g, b);
     CapsRow {
+        everyday: Some(crate::local_results::everyday_by_name(file, cap(c.overall), place)),
+        keeps: Some(crate::local_results::keeps_by_name(file, crate::memory_check::set_version())),
         name: file.to_string(),
         overall: cap(c.overall),
         coding: cap(c.coding),
@@ -708,6 +719,8 @@ pub fn model_caps_for(names: Vec<String>) -> Vec<CapsRow> {
         .map(|name| {
             let c = caps_for(&name);
             CapsRow {
+                everyday: None,
+                keeps: None,
                 known: known_caps(&name).is_some(),
                 overall: c.overall,
                 coding: c.coding,

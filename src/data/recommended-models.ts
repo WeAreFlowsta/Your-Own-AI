@@ -2026,8 +2026,17 @@ export type CatalogModes = Record<string, { mode: RunMode; fit: CatalogFit; grad
 /** The app's own grades for a model, 0 to 10 (Rust `model_caps_for`): the
  *  same figures Auto routes on. `known` is false for a name the registry
  *  does not hold (middling defaults). */
-export interface ModelGrades { overall: number; coding: number; reasoning: number; math: number; vision: number; medical: number; agent: number; known: boolean }
-export type GradeKey = Exclude<keyof ModelGrades, 'known'>;
+export interface ModelGrades {
+  overall: number; coding: number; reasoning: number; math: number; vision: number; medical: number; agent: number; known: boolean;
+  /** The everyday score where models run on this computer (Rust
+   *  `everyday::score`): what Auto ranks ordinary questions on. */
+  everyday?: number;
+  /** Passed the built-in check for keeping memory. */
+  keeps?: boolean;
+}
+export type GradeKey = Exclude<keyof ModelGrades, 'known' | 'everyday' | 'keeps'>;
+/** Everyday scores this close are not a difference (Rust `everyday::CLOSE`). */
+export const EVERYDAY_CLOSE = 3;
 export interface CatalogPick { family: ModelFamily; variant: ModelVariant }
 
 /** A mixture-of-experts artifact: its experts (most of the file) can live in
@@ -2150,7 +2159,10 @@ export function gradeOf(v: ModelVariant, modes: CatalogModes | null, grade: Grad
  * "Best for you" badge, the "Best for this computer" panel):
  *   1. where it runs: on the card, then quick on the processor, then oversized;
  *   2. the app's own grade for the job asked about (higher wins): file size
- *      and release date are not quality;
+ *      and release date are not quality. For general use after the first
+ *      launch, the everyday score in its place (what the model did on our
+ *      own questions and on answers from memory), close scores counting as
+ *      equal;
  *   3. a tie: a family the catalog recommends first; for general use, the
  *      higher score on our own question set where it tells the two apart; an oversized model, the smaller; at first launch, the smaller
  *      model with the quicker measured first reply, then the smaller
@@ -2164,6 +2176,14 @@ export function rankPicks(
   grade: GradeKey,
   opts: { firstLaunch?: boolean; preferId?: string; catOrder?: Record<string, number> } = {},
 ): CatalogPick[] {
+  const everyday = grade === 'overall' && !opts.firstLaunch;
+  const score = (p: CatalogPick) => modes?.[p.variant.filename]?.grades?.everyday;
+  // The best everyday score among the picks that run the same way.
+  const top = new Map<number, number>();
+  if (everyday) for (const p of picks) {
+    const e = score(p), c = runClass(p.variant, modes);
+    if (e !== undefined) top.set(c, Math.max(top.get(c) ?? e, e));
+  }
   return [...picks].sort((a, b) => {
     if (opts.preferId) {
       const d = (a.family.id === opts.preferId ? 0 : 1) - (b.family.id === opts.preferId ? 0 : 1);
@@ -2171,10 +2191,24 @@ export function rankPicks(
     }
     const ca = runClass(a.variant, modes), cb = runClass(b.variant, modes);
     if (ca !== cb) return cb - ca;
-    const g = gradeOf(b.variant, modes, grade) - gradeOf(a.variant, modes, grade);
-    if (g !== 0) return g;
+    const ea = score(a), eb = score(b);
+    if (everyday && ea !== undefined && eb !== undefined) {
+      // General use, once past the first launch: the order Auto answers
+      // ordinary questions by. The models close to the best score of those
+      // that run the same way come first, and among them the one that
+      // passed the check for keeping memory; the rest go by their score.
+      const ta = ea >= (top.get(ca) ?? ea) - EVERYDAY_CLOSE, tb = eb >= (top.get(cb) ?? eb) - EVERYDAY_CLOSE;
+      if (ta !== tb) return ta ? -1 : 1;
+      if (ta) {
+        const ka = modes?.[a.variant.filename]?.grades?.keeps === true, kb = modes?.[b.variant.filename]?.grades?.keeps === true;
+        if (ka !== kb) return ka ? -1 : 1;
+      } else if (ea !== eb) return eb - ea;
+    } else {
+      const g = gradeOf(b.variant, modes, grade) - gradeOf(a.variant, modes, grade);
+      if (g !== 0) return g;
+    }
     if (a.family.recommended !== b.family.recommended) return a.family.recommended ? -1 : 1;
-    if (grade === 'overall') {
+    if (grade === 'overall' && opts.firstLaunch) {
       // Our own question set, where both were run and it tells them apart.
       const qa = MEASURED_QUALITY[a.variant.filename], qb = MEASURED_QUALITY[b.variant.filename];
       if (qa !== undefined && qb !== undefined && Math.abs(qa - qb) >= 3) return qb - qa;

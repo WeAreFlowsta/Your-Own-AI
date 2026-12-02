@@ -761,7 +761,7 @@ pub struct CatalogGrade {
 /// Without a card (CPU, integrated, Apple unified memory) RAM decides:
 /// "gpu" on Apple Silicon means Metal in shared memory - fast - and
 /// `unified` names that case so the copy can too.
-pub fn grade_catalog_variant(v: &CatalogVariantIn, f: &MachineFigures, unified: bool) -> CatalogGrade {
+pub fn grade_catalog_variant(v: &CatalogVariantIn, f: &MachineFigures, unified: bool, place: &str) -> CatalogGrade {
     let need = estimate_need_gb(v.size_gb);
     let (mode, fit) = match f.free_vram_gb {
         Some(vram) => {
@@ -788,7 +788,7 @@ pub fn grade_catalog_variant(v: &CatalogVariantIn, f: &MachineFigures, unified: 
             }
         }
     };
-    CatalogGrade { key: v.key.clone(), mode: mode.to_string(), fit, grades: crate::model_caps::catalog_grades(&v.key, v.size_gb) }
+    CatalogGrade { key: v.key.clone(), mode: mode.to_string(), fit, grades: crate::model_caps::catalog_grades(&v.key, v.size_gb, place) }
 }
 
 /// Apple Silicon runs models in unified memory through Metal: no discrete
@@ -804,7 +804,8 @@ pub async fn grade_catalog(app: AppHandle, variants: Vec<CatalogVariantIn>) -> R
     let dir = models_dir(&app).unwrap_or_else(std::env::temp_dir);
     let figures = figures_slot_free(&app, &dir).await;
     let unified = unified_memory_gpu() && figures.free_vram_gb.is_none();
-    Ok(variants.iter().map(|v| grade_catalog_variant(v, &figures, unified)).collect())
+    let place = crate::memory_answers::place_here(&app).await;
+    Ok(variants.iter().map(|v| grade_catalog_variant(v, &figures, unified, place)).collect())
 }
 
 /// The context a model runs at here: its fine-tune pin (clamped to the
@@ -1418,16 +1419,16 @@ mod catalog_grade_tests {
     #[test]
     fn dense_on_a_card_is_gpu_or_too_big_never_cpu() {
         let f = MachineFigures { total_ram_gb: 32.0, avail_ram_gb: 20.0, free_vram_gb: Some(7.0) };
-        assert_eq!(grade_catalog_variant(&v(4.0, 8.0, false), &f, false).mode, "gpu");
-        assert_eq!(grade_catalog_variant(&v(6.0, 8.0, false), &f, false).mode, "too-big");
+        assert_eq!(grade_catalog_variant(&v(4.0, 8.0, false), &f, false, "card").mode, "gpu");
+        assert_eq!(grade_catalog_variant(&v(6.0, 8.0, false), &f, false, "card").mode, "too-big");
     }
 
     #[test]
     fn moe_bigger_than_the_card_splits_when_ram_carries_it() {
         let f = MachineFigures { total_ram_gb: 32.0, avail_ram_gb: 20.0, free_vram_gb: Some(7.0) };
-        assert_eq!(grade_catalog_variant(&v(21.0, 16.0, true), &f, false).mode, "moe-split");
+        assert_eq!(grade_catalog_variant(&v(21.0, 16.0, true), &f, false, "card").mode, "moe-split");
         let small = MachineFigures { total_ram_gb: 16.0, avail_ram_gb: 8.0, free_vram_gb: Some(7.0) };
-        assert_eq!(grade_catalog_variant(&v(21.0, 16.0, true), &small, false).mode, "too-big");
+        assert_eq!(grade_catalog_variant(&v(21.0, 16.0, true), &small, false, "card").mode, "too-big");
     }
 
     #[test]
@@ -1436,13 +1437,13 @@ mod catalog_grade_tests {
         // pages; against vm_stat's available figure they are green - and
         // the matrix loaded them at 29 tok/s.
         let air = MachineFigures { total_ram_gb: 8.0, avail_ram_gb: 5.5, free_vram_gb: None };
-        let g = grade_catalog_variant(&v(2.3, 8.0, false), &air, true);
+        let g = grade_catalog_variant(&v(2.3, 8.0, false), &air, true, "card");
         assert_eq!((g.mode.as_str(), g.fit), ("gpu", Fit::Green));
         let cpu_box = MachineFigures { total_ram_gb: 8.0, avail_ram_gb: 5.5, free_vram_gb: None };
-        assert_eq!(grade_catalog_variant(&v(2.3, 8.0, false), &cpu_box, false).mode, "cpu");
-        assert_eq!(grade_catalog_variant(&v(4.0, 8.0, false), &cpu_box, false).fit, Fit::Yellow);
-        assert_eq!(grade_catalog_variant(&v(9.0, 8.0, false), &cpu_box, false).mode, "too-big");
-        assert_eq!(grade_catalog_variant(&v(2.3, 16.0, false), &cpu_box, false).mode, "too-big");
+        assert_eq!(grade_catalog_variant(&v(2.3, 8.0, false), &cpu_box, false, "card").mode, "cpu");
+        assert_eq!(grade_catalog_variant(&v(4.0, 8.0, false), &cpu_box, false, "card").fit, Fit::Yellow);
+        assert_eq!(grade_catalog_variant(&v(9.0, 8.0, false), &cpu_box, false, "card").mode, "too-big");
+        assert_eq!(grade_catalog_variant(&v(2.3, 16.0, false), &cpu_box, false, "card").mode, "too-big");
     }
 
     #[test]
@@ -1451,7 +1452,7 @@ mod catalog_grade_tests {
         // at 90% is green exactly like a header-measured one.
         let f = MachineFigures { total_ram_gb: 32.0, avail_ram_gb: 20.0, free_vram_gb: Some(7.0) };
         let need = estimate_need_gb(5.0);
-        assert_eq!(grade(need, f.free_vram_gb, f.avail_ram_gb), grade_catalog_variant(&v(5.0, 8.0, false), &f, false).fit);
+        assert_eq!(grade(need, f.free_vram_gb, f.avail_ram_gb), grade_catalog_variant(&v(5.0, 8.0, false), &f, false, "card").fit);
     }
 }
 

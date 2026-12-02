@@ -1697,11 +1697,18 @@ export default component$(() => {
       // computer: a model removed since would load nothing and leave the
       // chat without one.
       const remembered = localStorage.getItem("currentModel");
-      const targetModel = isLocalFile && models.some((m) => m.name === aiModel)
+      const ownFile = isLocalFile && models.some((m) => m.name === aiModel);
+      // An AI that leaves the choice to the app starts on the model the
+      // app would choose for an ordinary question, so the first question
+      // is not answered by whatever happened to be loaded last time.
+      const chosen = ownFile ? null : await invoke<string | null>("everyday_model").catch(() => null);
+      const targetModel = ownFile && aiModel
         ? aiModel
-        : remembered && models.some((m) => m.name === remembered)
-          ? remembered
-          : models[0].name;
+        : chosen && models.some((m) => m.name === chosen)
+          ? chosen
+          : remembered && models.some((m) => m.name === remembered)
+            ? remembered
+            : models[0].name;
 
       // Check if this model is already loaded and ready (e.g. returning from another page)
       // Verify via Rust state that the model is actually loaded, not just that the server is healthy

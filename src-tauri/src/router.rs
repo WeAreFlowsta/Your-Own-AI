@@ -1046,10 +1046,51 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
     let rank = |f: &crate::fit::ModelFit| OfflineRank { cap: cap(f), tier: tier(f), params_b: f.params_b,
         tps: f.measured_tps,
     };
-    let best = *pool
-        .iter()
-        .max_by(|a, b| offline_ordering(lean, rank(a), rank(b)))
-        .unwrap(); // pool is non-empty
+    // An ordinary question (not code, images or health, which our questions
+    // do not test, and not a project's turn) goes by the everyday order:
+    // what each model did on our questions and on answers from memory.
+    // The speed lean keeps its own order.
+    let everyday = !agent_only && everyday_task(task) && lean != "speed";
+    let quality_first = lean == "quality";
+    let place = crate::memory_answers::place_here(app).await;
+    let candidate = |f: &crate::fit::ModelFit| {
+        let sha = crate::model_hash::get(app, &f.name);
+        let questions = crate::local_results::questions_for(&f.name, sha.as_deref()).filter(|q| q.set == crate::matrix::QUALITY_HARD_SET).map(|q| (q.right, q.of));
+        let grade = crate::local_results::measured_score(&f.name, sha.as_deref(), task, crate::matrix::QUALITY_HARD_SET)
+            .unwrap_or_else(|| size_capped(crate::model_caps::caps_for(&f.name).by_task(task), f.params_b));
+        crate::everyday::Candidate {
+            tier: tier(f),
+            // A family this computer's own verdicts have marked down stands a grade lower.
+            score: crate::everyday::score(questions, grade, crate::everyday::answer_places(place).into_iter().find_map(|p| crate::memory_answers::score_of(app, &f.name, p))) + 4 * i32::from(adj.family(&f.name)),
+            keeps: crate::memory_check::stored(app, &f.name).is_some_and(|s| s.may_keep),
+            tps: f.measured_tps,
+            released: crate::everyday::released(&f.name),
+            params_b: f.params_b,
+        }
+    };
+    let project_candidate = |f: &crate::fit::ModelFit| crate::everyday::ProjectCandidate {
+        cap: cap(f),
+        marks: crate::everyday::project_marks(crate::project_tasks::of(app, &f.name)),
+        released: crate::everyday::released(&f.name),
+        params_b: f.params_b,
+        tier: tier(f),
+    };
+    let best = if everyday {
+        let all: Vec<crate::everyday::Candidate> = pool.iter().map(|f| candidate(f)).collect();
+        log::info!(
+            "[router] everyday order ({task}, {lean}): {}",
+            pool.iter().zip(&all).map(|(f, c)| format!("{} {}{}", f.name, c.score, if c.keeps { " keeps" } else { "" })).collect::<Vec<_>>().join(", ")
+        );
+        pool[crate::everyday::best(quality_first, &all).unwrap_or(0)] // pool is non-empty
+    } else if agent_only {
+        let all: Vec<crate::everyday::ProjectCandidate> = pool.iter().map(|f| project_candidate(f)).collect();
+        pool[crate::everyday::best_for_projects(&all).unwrap_or(0)]
+    } else {
+        *pool
+            .iter()
+            .max_by(|a, b| offline_ordering(lean, rank(a), rank(b)))
+            .unwrap() // pool is non-empty
+    };
 
     // Keep the loaded model unless a candidate beats it on THIS task by at least
     // SWITCH_MARGIN — a reload is worth it for a real specialist, not a marginal
@@ -1057,12 +1098,13 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
     // as the incumbent too - current_model is only written when a load
     // finishes, and an unprotected 20s load window let a bigger model hijack
     // the pick mid-load (0.4.0-beta.1 field find).
-    let (current, beside) = {
+    let (current, beside, in_flight) = {
         let st = app.state::<crate::llm::LLMState>();
         let loading = st.first().loading_model.lock().await.clone();
         let loaded = st.first().current_model.lock().await.clone();
         let beside = st.seat(crate::llm::SECOND).current_model.lock().await.clone();
-        (loading.or(loaded), beside)
+        let in_flight = loading.is_some();
+        (loading.or(loaded), beside, in_flight)
     };
     // The best model is already ready beside the model in hand: it costs no
     // load, so nothing is kept in its place. (A project's turns are the
@@ -1081,7 +1123,13 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
             // good as the best by the quality order - a weaker loaded model
             // gives way, whatever the reload costs (one reload per session).
             let keep = if agent_only {
-                offline_ordering("quality", rank(cf), rank(best)) != std::cmp::Ordering::Less
+                let all: Vec<crate::everyday::ProjectCandidate> = pool.iter().map(|f| project_candidate(f)).collect();
+                crate::everyday::stays_for_projects(&project_candidate(cf), &all)
+            } else if everyday && !folder_open && !in_flight {
+                // An ordinary question with no project open: the model in
+                // hand stays only when the order puts nothing before it. A
+                // tie does not keep an older or slower model in place.
+                cf.name == best.name || crate::everyday::no_worse(quality_first, &candidate(cf), &candidate(best))
             } else {
                 keep_loaded(cap(cf), cap(best), tier(cf), tier(best), folder_open, best.load_secs)
             };
@@ -1107,6 +1155,21 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
         log::info!("[router] offline pick ({task}, {lean}): {} (cap {}, fit {})", best.name, cap(best), tier(best));
     }
     Ok(OfflinePick { name: best.name.clone(), fast: best.fit.is_fast(), cap: cap(best) })
+}
+
+/// The kinds of question the everyday order ranks for: all but code,
+/// images and health, which our own questions do not test.
+fn everyday_task(task: &str) -> bool {
+    !matches!(task, "code" | "vision" | "medical")
+}
+
+/// The model that answers ordinary questions on this computer, by the
+/// everyday order: what the app loads at start, so the first question is
+/// answered by the model routing would choose.
+#[tauri::command]
+pub async fn everyday_model(app: AppHandle) -> Option<String> {
+    let lean = store_pref(&app, "routingOfflineLean").unwrap_or_else(|| "balanced".to_string());
+    pick_offline_detail(&app, "general", &lean, false, None).await.ok().map(|p| p.name)
 }
 
 /// A capability score is a FAMILY reading (model_caps matches names); a

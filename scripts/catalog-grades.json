@@ -7,7 +7,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "DeepSeek-V4-Flash-0731-UD-IQ4_XS-00001-of-00004.gguf": {
     "overall": 8,
@@ -17,7 +19,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "DeepSeek-V4-Flash-0731-UD-Q2_K_XL-00001-of-00003.gguf": {
     "overall": 8,
@@ -27,7 +31,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf": {
     "overall": 7,
@@ -37,7 +43,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 8,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "GLM-4.7-Flash-Q4_K_M.gguf": {
     "overall": 8,
@@ -47,7 +55,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 8,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "GLM-5.2-UD-Q2_K_XL-00001-of-00007.gguf": {
     "overall": 8,
@@ -57,7 +67,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 8,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "GLM-5.2-UD-Q4_K_S-00001-of-00010.gguf": {
     "overall": 8,
@@ -67,7 +79,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 8,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Hemmingway-1-Q4_K_M.gguf": {
     "overall": 7,
@@ -77,7 +91,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "Inkling-2-Mini-UD-Q4_K_XL.gguf": {
     "overall": 7,
@@ -87,7 +103,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 3,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "Inkling-2-Mini-UD-Q8_K_XL.gguf": {
     "overall": 7,
@@ -97,7 +115,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 3,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "Inkling-2-Mini-mmproj-F16.gguf": {
     "overall": 6,
@@ -107,7 +127,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 3,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "LFM2.5-24B-A2B-Q4_K_M.gguf": {
     "overall": 6,
@@ -117,7 +139,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 6,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "LFM2.5-8B-A1B-Q4_K_M.gguf": {
     "overall": 6,
@@ -127,7 +151,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 6,
-    "known": true
+    "known": true,
+    "everyday": 46,
+    "keeps": false
   },
   "LFM3-1.7B-Q4_K_M.gguf": {
     "overall": 5,
@@ -137,7 +163,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 44,
+    "keeps": false
   },
   "LFM3-VL-2B-Q4_K_M.gguf": {
     "overall": 5,
@@ -147,7 +175,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 49,
+    "keeps": false
   },
   "LFM3-VL-2B-mmproj-F16.gguf": {
     "overall": 5,
@@ -157,7 +187,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 44,
+    "keeps": false
   },
   "Ling-mini-2.0-Q4_K_M.gguf": {
     "overall": 6,
@@ -167,7 +199,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "MiniCPM-OCR-1_0-Q4_K_M.gguf": {
     "overall": 4,
@@ -177,7 +211,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 3,
-    "known": false
+    "known": false,
+    "everyday": 36,
+    "keeps": false
   },
   "MiniCPM-OCR-1_0-mmproj-f16.gguf": {
     "overall": 4,
@@ -187,7 +223,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 3,
-    "known": false
+    "known": false,
+    "everyday": 36,
+    "keeps": false
   },
   "Ministral-3-14B-Instruct-2512-Q4_K_M.gguf": {
     "overall": 6,
@@ -197,7 +235,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf": {
     "overall": 6,
@@ -207,7 +247,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 55,
+    "keeps": false
   },
   "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf": {
     "overall": 6,
@@ -217,7 +259,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 58,
+    "keeps": true
   },
   "Muse-Glimmer-30B-UD-Q2_K_XL.gguf": {
     "overall": 8,
@@ -227,7 +271,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 3,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Muse-Glimmer-30B-UD-Q4_K_XL.gguf": {
     "overall": 8,
@@ -237,7 +283,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 3,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Muse-Glimmer-30B-mmproj-Q8_0.gguf": {
     "overall": 6,
@@ -247,7 +295,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 3,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-LiLiCorr.gguf": {
     "overall": 8,
@@ -257,7 +307,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-mmproj.gguf": {
     "overall": 7,
@@ -267,7 +319,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf": {
     "overall": 8,
@@ -277,7 +331,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 68,
+    "keeps": false
   },
   "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf": {
     "overall": 8,
@@ -287,7 +343,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-Q4_0.gguf": {
     "overall": 9,
@@ -297,7 +355,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 74,
+    "keeps": false
   },
   "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-mmproj-Q8_0.gguf": {
     "overall": 6,
@@ -307,7 +367,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "Nemotron-3.5-Bolt-E4B-DFlash-BF16.gguf": {
     "overall": 6,
@@ -317,7 +379,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf": {
     "overall": 7,
@@ -327,7 +391,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 55,
+    "keeps": true
   },
   "Ornith-1.5-35B-Q4_K_M.gguf": {
     "overall": 8,
@@ -337,7 +403,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 9,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Ornith-1.5-35B-mmproj-BF16.gguf": {
     "overall": 6,
@@ -347,7 +415,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 9,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "Ornith-1.5-9B-Q4_K_M.gguf": {
     "overall": 8,
@@ -357,7 +427,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 9,
-    "known": true
+    "known": true,
+    "everyday": 64,
+    "keeps": true
   },
   "Phi-4-mini-instruct-Q4_K_M.gguf": {
     "overall": 6,
@@ -367,7 +439,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 3,
-    "known": true
+    "known": true,
+    "everyday": 45,
+    "keeps": false
   },
   "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf": {
     "overall": 7,
@@ -377,7 +451,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 8,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "Qwen3.5-27B-Opus-Distilled-Q4_K_M.gguf": {
     "overall": 8,
@@ -387,7 +463,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Qwen3.5-27B-Uncensored-Q4_K_M.gguf": {
     "overall": 8,
@@ -397,7 +475,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Qwen3.5-2B-Uncensored-Q4_K_M.gguf": {
     "overall": 6,
@@ -407,7 +487,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 46,
+    "keeps": false
   },
   "Qwen3.5-4B-Opus-Distilled-Q4_K_M.gguf": {
     "overall": 7,
@@ -417,7 +499,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": true
   },
   "Qwen3.5-4B-Uncensored-Q4_K_M.gguf": {
     "overall": 7,
@@ -427,7 +511,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "Qwen3.5-9B-Opus-Distilled-Q4_K_M.gguf": {
     "overall": 8,
@@ -437,7 +523,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Qwen3.5-9B-Uncensored-Q4_K_M.gguf": {
     "overall": 8,
@@ -447,7 +535,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Qwen3.6-27B-Q4_K_M.gguf": {
     "overall": 8,
@@ -457,7 +547,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Qwen3.6-35B-A3B-UD-Q2_K_XL.gguf": {
     "overall": 8,
@@ -467,7 +559,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf": {
     "overall": 8,
@@ -477,7 +571,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Qwen3.8-27B-Q4_K_M.gguf": {
     "overall": 9,
@@ -487,7 +583,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 8,
-    "known": true
+    "known": true,
+    "everyday": 74,
+    "keeps": false
   },
   "Qwen3.8-27B-Uncensored-Q4_K_M.gguf": {
     "overall": 9,
@@ -497,7 +595,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 8,
-    "known": true
+    "known": true,
+    "everyday": 74,
+    "keeps": false
   },
   "Qwen3.8-27B-Uncensored-mmproj-F16.gguf": {
     "overall": 6,
@@ -507,7 +607,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 8,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "Qwen3.8-27B-mmproj-F16.gguf": {
     "overall": 6,
@@ -517,7 +619,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 8,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "Qwen3.8-2B-Q4_K_M.gguf": {
     "overall": 6,
@@ -527,7 +631,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 14,
+    "keeps": false
   },
   "Qwen3.8-4B-Q4_K_M.gguf": {
     "overall": 7,
@@ -537,7 +643,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 56,
+    "keeps": false
   },
   "Qwen3.8-9B-Q4_K_M.gguf": {
     "overall": 8,
@@ -547,7 +655,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "Qwythos-9B-v2-Q4_K_M.gguf": {
     "overall": 7,
@@ -557,7 +667,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 6,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "Qwythos-9B-v2-mmproj-BF16.gguf": {
     "overall": 6,
@@ -567,7 +679,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 6,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "Skyfall-31B-v4.2-Q4_K_M.gguf": {
     "overall": 6,
@@ -577,7 +691,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 4,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "dspark-DeepSeek-V4-Flash-0731-Q8_0.gguf": {
     "overall": 8,
@@ -587,7 +703,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "dspark-Inkling-2-Mini-Q8_0.gguf": {
     "overall": 7,
@@ -597,7 +715,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 3,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "embeddinggemma-300M-Q8_0.gguf": {
     "overall": 7,
@@ -607,7 +727,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 3,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "gemma-4-12b-it-qat-q4_0.gguf": {
     "overall": 7,
@@ -617,7 +739,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": true
   },
   "gemma-4-26B-A4B-it-UD-Q2_K_XL.gguf": {
     "overall": 7,
@@ -627,7 +751,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 69,
+    "keeps": false
   },
   "gemma-4-26B_q4_0-it.gguf": {
     "overall": 7,
@@ -637,7 +763,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "gemma-4-31B_q4_0-it.gguf": {
     "overall": 7,
@@ -647,7 +775,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 54,
+    "keeps": false
   },
   "gemma-4-E2B-it-Q4_K_M.gguf": {
     "overall": 7,
@@ -657,7 +787,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 47,
+    "keeps": true
   },
   "gemma-4-E2B-mmproj-F16.gguf": {
     "overall": 6,
@@ -667,7 +799,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "gemma-4-E4B-mmproj-F16.gguf": {
     "overall": 6,
@@ -677,7 +811,9 @@
     "vision": 6,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "gemma-4-E4B_q4_0-it.gguf": {
     "overall": 7,
@@ -687,7 +823,9 @@
     "vision": 7,
     "medical": 3,
     "agent": 5,
-    "known": true
+    "known": true,
+    "everyday": 69,
+    "keeps": false
   },
   "gpt-oss-120b-F16.gguf": {
     "overall": 8,
@@ -697,7 +835,9 @@
     "vision": 0,
     "medical": 6,
     "agent": 8,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "gpt-oss-20b-Q4_K_M.gguf": {
     "overall": 8,
@@ -707,7 +847,9 @@
     "vision": 0,
     "medical": 6,
     "agent": 8,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "granite-4.0-h-tiny-Q4_K_M.gguf": {
     "overall": 6,
@@ -717,7 +859,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 6,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "medgemma-1.5-4b-it-Q4_K_M.gguf": {
     "overall": 5,
@@ -727,7 +871,9 @@
     "vision": 7,
     "medical": 7,
     "agent": 1,
-    "known": true
+    "known": true,
+    "everyday": 33,
+    "keeps": false
   },
   "medgemma-1.5-4b-it-mmproj-F16.gguf": {
     "overall": 5,
@@ -737,7 +883,9 @@
     "vision": 6,
     "medical": 6,
     "agent": 1,
-    "known": true
+    "known": true,
+    "everyday": 44,
+    "keeps": false
   },
   "medgemma-27b-it-Q4_K_M.gguf": {
     "overall": 6,
@@ -747,7 +895,9 @@
     "vision": 8,
     "medical": 10,
     "agent": 1,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "medgemma-27b-it-mmproj-F16.gguf": {
     "overall": 6,
@@ -757,7 +907,9 @@
     "vision": 6,
     "medical": 6,
     "agent": 1,
-    "known": true
+    "known": true,
+    "everyday": 50,
+    "keeps": false
   },
   "mtp-NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf": {
     "overall": 8,
@@ -767,7 +919,9 @@
     "vision": 0,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "mtp-NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-Q4_0.gguf": {
     "overall": 9,
@@ -777,6 +931,8 @@
     "vision": 7,
     "medical": 3,
     "agent": 7,
-    "known": true
+    "known": true,
+    "everyday": 74,
+    "keeps": false
   }
 }
