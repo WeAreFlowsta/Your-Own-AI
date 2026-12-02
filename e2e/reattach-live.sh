@@ -104,6 +104,9 @@ vault_holds_newest() {  # <home of the device> <port of the Vault that must hold
   fail "Vault $port never received the manifest of $last"
 }
 
+# The earlier release has no memory items: the spec's steps about one
+# memory on both devices are passed over for the whole run.
+export DEVICES_NO_MEMORY=1
 run a "$FROM" "$A" "$P1" e2e/specs/devices/devices.e2e.ts DEVICES_PHASE=a
 vault_holds_newest "$A" "$P2"
 run b "$FROM" "$B" "$P2" e2e/specs/devices/devices.e2e.ts DEVICES_PHASE=b

@@ -67,7 +67,13 @@ const KEPT = `The bakery's flour comes on Tuesdays (devices ${process.env.DEVICE
 type ItemSeen = { id: string; text: string; item: { state: string; confirmed?: { how: string } | null } };
 const keptItem = async () => ((await invoke<ItemSeen[]>("memory_items").catch(() => [])) as ItemSeen[]).find((i) => i.text === KEPT);
 
+/** A run where one device is on a release from before memory items
+ *  existed (DEVICES_NO_MEMORY=1, set by the scripts that drive an earlier
+ *  release): the steps about one memory on both devices are passed over. */
+const NO_MEMORY = process.env.DEVICES_NO_MEMORY === "1";
+
 async function keepAndConfirm(): Promise<void> {
+  if (NO_MEMORY) return console.log("e2e: memory steps passed over: a device here is on a release without memory items");
   await browser.waitUntil(async () => invoke<unknown[]>("memory_items").then(() => true, () => false), { timeout: 600_000, interval: 5_000, timeoutMsg: "memory did not answer within ten minutes" });
   const kept = await invoke<{ item: ItemSeen }>("memory_keep", {
     input: { text: KEPT, itemType: "detail", ptr: { c: 1_700_000_100_000_000, s: 1, t: 1_700_000_100_000_000, a: 0, b: 0 }, asOf: 1_700_000_100_000, kind: "exchange", why: "pressed" },
@@ -78,6 +84,7 @@ async function keepAndConfirm(): Promise<void> {
 /** On B: the item A kept is here and still confirmed; Recently says where
  *  the changes were made; Undo, pressed here, takes the confirmation back. */
 async function memoryFromTheOtherDevice(): Promise<void> {
+  if (NO_MEMORY) return;
   await browser.waitUntil(async () => !!(await keptItem()), { timeout: 300_000, interval: 5_000, timeoutMsg: "what A kept never showed on B" });
   expect((await keptItem())!.item.confirmed?.how).toBe("pressed");
   await browser.waitUntil(async () => (await invoke<{ device?: string | null }[]>("memory_changes")).some((c) => !!c.device), { timeout: 120_000, interval: 5_000, timeoutMsg: "B's list of changes never held one made on A" });
@@ -97,6 +104,7 @@ async function memoryFromTheOtherDevice(): Promise<void> {
 
 /** On A, with B online: B's undo arrives. */
 async function undoArrivesBack(): Promise<void> {
+  if (NO_MEMORY) return;
   const started = Date.now();
   await browser.waitUntil(async () => {
     await invoke("list_memory_rows", { agentKey: null, scope: "memory" }).catch(() => undefined);
