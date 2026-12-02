@@ -388,9 +388,27 @@ async fn spawn_bench_server(
     let child = bench_command(bin, &args)
         .current_dir(work_dir)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("could not start: {e}"))?;
+    let mut child = child;
+    // The engine's last words, kept so a load that fails can say why (a
+    // report that says only "exited" sends the person back for a log).
+    let tail = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::<String>::new()));
+    if let Some(err) = child.stderr.take() {
+        let tail = tail.clone();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                if let Ok(mut t) = tail.lock() {
+                    if t.len() == 40 {
+                        t.pop_front();
+                    }
+                    t.push_back(line);
+                }
+            }
+        });
+    }
     let mut guard = KillOnDrop(child);
     let client = crate::llm::local_http();
     let deadline = Instant::now() + Duration::from_secs(240);
@@ -399,7 +417,11 @@ async fn spawn_bench_server(
             return Err("cancelled".into());
         }
         if let Ok(Some(st)) = guard.0.try_wait() {
-            return Err(format!("exited during load: {st}"));
+            // the reader thread may still be draining the pipe
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let lines: Vec<String> = tail.lock().map(|t| t.iter().cloned().collect()).unwrap_or_default();
+            let why = engine_exit_reason(&lines, work_dir);
+            return Err(if why.is_empty() { format!("exited during load: {st}") } else { format!("exited during load: {st}: {why}") });
         }
         if let Ok(r) = client
             .get(format!("http://127.0.0.1:{}/health", bench_port()))
@@ -415,6 +437,51 @@ async fn spawn_bench_server(
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+}
+
+/// Why an engine stopped, from its last lines: the last two that speak of
+/// a failure, without colour codes, and with no folder of the person's in
+/// them (a report is sent to others; a path carries the account's name).
+pub(crate) fn engine_exit_reason(lines: &[String], models_dir: &Path) -> String {
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    let dir = models_dir.display().to_string();
+    let mut said: Vec<String> = lines
+        .iter()
+        .map(|l| {
+            // drop ANSI colour sequences
+            let mut out = String::new();
+            let mut chars = l.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '\u{1b}' {
+                    for d in chars.by_ref() {
+                        if d.is_ascii_alphabetic() {
+                            break;
+                        }
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            out.trim().to_string()
+        })
+        .filter(|l| {
+            let low = l.to_lowercase();
+            ["error", "failed", "not found", "unsupported", "out of memory", "cannot", "invalid"].iter().any(|w| low.contains(w))
+        })
+        .map(|l| {
+            let mut l = l;
+            if !dir.is_empty() {
+                l = l.replace(&dir, "<models>");
+            }
+            if home.len() > 3 {
+                l = l.replace(&home, "~");
+            }
+            l.chars().take(200).collect()
+        })
+        .collect();
+    let keep = said.len().saturating_sub(2);
+    said.drain(..keep);
+    said.join(" | ")
 }
 
 /// Ask one running bench server every scenario; verdict line back (first
@@ -4327,6 +4394,23 @@ mod hard_set_tests {
 /// 24 short answers a model.
 #[cfg(test)]
 mod quality_online {
+    #[test]
+    fn a_failed_load_says_why_without_the_persons_folder() {
+        let dir = std::path::Path::new("/Users/someone/Library/Application Support/app/models");
+        let lines: Vec<String> = [
+            "[SwiftLM] Loading model: /Users/someone/Library/Application Support/app/models/mlx-x",
+            "\u{1b}[31mError: Key embed_audio.embedding_projection.weight not found in Gemma4.Linear\u{1b}[0m",
+            "[SwiftLM] Loading VLM (vision-language model)...",
+            "failed to open /Users/someone/Library/Application Support/app/models/mlx-x/config.json",
+        ].iter().map(|s| s.to_string()).collect();
+        let why = super::engine_exit_reason(&lines, dir);
+        assert!(why.contains("Key embed_audio.embedding_projection.weight not found"), "{why}");
+        assert!(why.contains("<models>/mlx-x/config.json"), "{why}");
+        assert!(!why.contains("someone"), "{why}");
+        assert!(!why.contains('\u{1b}'), "{why}");
+        assert_eq!(super::engine_exit_reason(&["all good".to_string()], dir), "");
+    }
+
     use super::{score_hard, score_quality, HARD_SYSTEM, QUALITY_GOLD, QUALITY_HARD};
 
     #[tokio::test]
