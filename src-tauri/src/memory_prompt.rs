@@ -873,17 +873,24 @@ async fn found_beside(
     mark("notes");
     // Names in the question that no conversation mentions. When the
     // keyword index cannot say, nothing is claimed.
-    let absent = mb::absent_names(
-        &input.question,
-        &|name| crate::transcript_search::mentions(app, name).unwrap_or(true),
-        &|name| crate::transcript_search::has_close_spelling(app, name).unwrap_or(true),
-    );
+    // A message that tells something names things for the first time:
+    // that no conversation mentions them is not news.
+    let tells = !mb::asks(&input.question);
+    let absent = if tells {
+        Vec::new()
+    } else {
+        mb::absent_names(
+            &input.question,
+            &|name| crate::transcript_search::mentions(app, name).unwrap_or(true),
+            &|name| crate::transcript_search::has_close_spelling(app, name).unwrap_or(true),
+        )
+    };
     mark("names");
     // The turn in hand was recorded a moment ago and is read into the
     // index within seconds: its own messages are not "the rest".
     const IN_HAND: i64 = 2;
     let partial = (reading.total > 0 && (reading.total as i64) - (reading.read as i64) > IN_HAND).then(|| ((reading.read.max(0) * 100) / reading.total) as u8);
-    let mut about = About { today: today.to_string(), absent_names: absent.clone(), partial_percent: partial, withheld, replaced_left_out: !left_out.is_empty(), closest_only: false };
+    let mut about = About { today: today.to_string(), absent_names: absent.clone(), partial_percent: partial, withheld, replaced_left_out: !left_out.is_empty(), closest_only: false, tells };
     let (count, cap) = mb::budget(input.window_tokens.unwrap_or(4096), input.online);
     // About three characters to a token, to stay inside the room.
     let room = input.room_tokens.map(|t| t as usize * 3);
@@ -907,8 +914,17 @@ async fn found_beside(
     // anything related was found (no words of anyone's are).
     let closest = exchanges.iter().map(|e| e.score).fold(0.0_f32, f32::max);
     log::info!("[memory] searched for the turn in {} ms ({}); {} of {} given; closest {closest:.3}", begun.elapsed().as_millis(), took.iter().map(|(w, ms)| format!("{w} by {ms}")).collect::<Vec<_>>().join(", "), b.shown, b.found);
+    // A message that tells something, with nothing related found: there
+    // is nothing to say about a search. A note that nothing was found,
+    // and that no conversation mentions the names in it, reads as an
+    // answer to a question nobody asked (the names are new because the
+    // person is saying them for the first time).
+    if b.shown == 0 && tells {
+        log::info!("[memory] the message tells and nothing related was found: nothing is put beside it");
+        return (None, None, Vec::new(), stand.note);
+    }
     let read_share = if reading.total > 0 { reading.read as f32 / reading.total as f32 } else { 1.0 };
-    let mut rec = record(SearchReport { ran: true, why_not: None, found: b.found, given: b.shown, read_share, absent_names: absent, withheld, follow_up: followed, today: today.to_string(), partial_percent: partial, closest_only: about.closest_only });
+    let mut rec = record(SearchReport { ran: true, why_not: None, found: b.found, given: b.shown, read_share, absent_names: absent, withheld, follow_up: followed, today: today.to_string(), partial_percent: partial, closest_only: about.closest_only, tells });
     rec.exchanges = b.given;
     rec.lines = b.lines;
     rec.block = mb::fingerprint(&b.text);

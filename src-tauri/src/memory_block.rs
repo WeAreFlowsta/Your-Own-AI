@@ -22,6 +22,9 @@ const TITLE_CHARS: usize = 60;
 
 const RAN: &str = "A search of all their conversations was run for this question.";
 const RULE: &str = "\nRule for questions about their past work: answer only from a line you can quote from these exchanges, and quote it with its date. If none of them answers the question, say plainly that you searched their conversations and found nothing that answers it, and say what you did find. Never answer about their past from guesswork.";
+/// When the message tells something and memory holds related exchanges:
+/// they are there for context, and what is said now stands.
+const RULE_TELLS: &str = "\nThey are telling you something, not asking. What they say now is current: take it as said and reply to it. If it changes something in these exchanges, the new information stands. Do not check what they say against the exchanges, and do not mention the search.";
 /// What the rule is for, and what it leaves alone.
 /// The same rule when only the closest of what was found is given (held
 /// to the wait before the first word): "found nothing" would not be true.
@@ -37,6 +40,33 @@ pub(crate) const RELATED_FLOOR: f32 = 0.38;
 /// were answered as often with each, and only this one keeps the reply to a
 /// question about the past honest ("I searched and found nothing about it").
 const NOT_RELATED: &str = " It found nothing related to this question. If the question is about what they said or did, say that you searched their conversations and found nothing about it, and do not guess. If it is not about their past, answer it from what you know and do not mention the search.";
+
+/// Whether a message asks for something, in fixed words (no model reads
+/// it): it has a question mark, begins with a word that asks or requests,
+/// or holds a phrase that asks about the past. Anything else tells: "The
+/// report goes to Priya first." When in doubt it asks, so a question about
+/// the past is never taken for a statement.
+pub(crate) fn asks(message: &str) -> bool {
+    const FIRST: [&str; 44] = [
+        "what", "whats", "what's", "when", "whens", "when's", "where", "wheres", "where's", "who", "whos", "who's", "whom", "whose", "which", "why", "how", "hows", "how's", "did", "do", "does", "is", "are", "was", "were",
+        "will", "would", "can", "could", "should", "have", "has", "had", "am", "may", "any", "anything", "remind", "tell", "show", "find", "list", "recap",
+    ];
+    const WITHIN: [&str; 14] = ["what did", "what was", "what were", "what we", "what i ", "when did", "where did", "who did", "why did", "tell me", "remind me", "do you remember", "do you know", "did i "];
+    let said = message.trim().to_lowercase().replace('\u{2019}', "'");
+    if said.is_empty() || said.contains('?') {
+        return true;
+    }
+    let mut rest = said.as_str();
+    loop {
+        let next = ["please ", "ok ", "ok, ", "okay ", "okay, ", "hey ", "hey, ", "so ", "so, ", "and ", "also ", "also, "].iter().find_map(|p| rest.strip_prefix(p));
+        match next {
+            Some(r) => rest = r.trim_start(),
+            None => break,
+        }
+    }
+    let first: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '\'').collect();
+    FIRST.contains(&first.as_str()) || WITHIN.iter().any(|p| said.contains(p))
+}
 
 /// Whether what was found is related to the question at all.
 pub(crate) fn related(found: &[Exchange]) -> bool {
@@ -227,6 +257,9 @@ pub(crate) struct About {
     /// Fewer were given than found so that the reply starts soon: the
     /// rule then says so, and that the person can ask to look further.
     pub closest_only: bool,
+    /// The message tells something and does not ask (`asks`): what was
+    /// found is context for it, and nothing is said about a search.
+    pub tells: bool,
 }
 
 /// What was found, held to what the model can read within the wait before
@@ -362,8 +395,8 @@ pub(crate) fn block_with(found: &[Exchange], also_dated: &[String], about: &Abou
     if !about.absent_names.is_empty() {
         report.push_str(&format!(" No conversation anywhere mentions: {}.", about.absent_names.join(", ")));
     }
-    report.push_str(if about.closest_only && n > 0 { RULE_CLOSEST } else { RULE });
-    if wording.rule_scope {
+    report.push_str(if about.tells { RULE_TELLS } else if about.closest_only && n > 0 { RULE_CLOSEST } else { RULE });
+    if wording.rule_scope && !about.tells {
         report.push_str(RULE_SCOPE);
     }
     if unrelated && n == 0 {
@@ -476,6 +509,10 @@ pub struct SearchReport {
     /// the block said so (the person can ask to look further).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closest_only: bool,
+    /// The message told something and did not ask: the block was worded
+    /// for that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tells: bool,
 }
 
 /// What a reply was given by memory: recorded with the reply, as pointers.
@@ -692,7 +729,7 @@ pub(crate) fn rebuild(record: &GivenRecord, at: &dyn Fn(&Ptr) -> Now, wording: W
         }
     }
     let s = &record.search;
-    let about = About { today: s.today.clone(), absent_names: s.absent_names.clone(), partial_percent: s.partial_percent, withheld: s.withheld, replaced_left_out: !record.left_out.is_empty(), closest_only: s.closest_only };
+    let about = About { today: s.today.clone(), absent_names: s.absent_names.clone(), partial_percent: s.partial_percent, withheld: s.withheld, replaced_left_out: !record.left_out.is_empty(), closest_only: s.closest_only, tells: s.tells };
     // Everything that was given is here: put it together again, as given
     // (no budget: what was given already fit).
     let whole = deleted == 0 && not_here == 0;
@@ -943,6 +980,47 @@ pub(crate) fn absent_names(question: &str, mentioned: &dyn Fn(&str) -> bool, clo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_that_tells_gets_what_was_found_as_context_and_no_rule_about_quoting() {
+        let found = vec![Exchange { score: 0.8, ..mill() }];
+        let asked = block_with(&found, &[], &About::default(), 5, 4000, None, Wording::shipped());
+        assert!(asked.text.contains("Rule for questions about their past work"), "{}", asked.text);
+        let told = block_with(&found, &[], &About { tells: true, ..About::default() }, 5, 4000, None, Wording::shipped());
+        assert_eq!(told.shown, asked.shown);
+        assert!(told.text.contains("They are telling you something, not asking."), "{}", told.text);
+        assert!(!told.text.contains("Rule for questions about their past work"), "{}", told.text);
+        assert!(!told.text.contains("found nothing"), "{}", told.text);
+    }
+
+    #[test]
+    fn a_message_that_tells_is_told_apart_from_one_that_asks() {
+        for told in [
+            "The Q3 board report is due on the 14th and goes to Priya first for review.",
+            "New hires get their laptops from Dana in IT and take the security course in week one.",
+            "Our staging server is deploy-02 and releases go out on Thursdays after 4 pm.",
+            "Just so you know, Bettina is our new contact at Alderbrook Insurance.",
+            "I moved the Tuesday standup to 9:30 because Olusegun starts later now.",
+            "ok, Marguerite runs payroll on the last Friday of each month",
+        ] {
+            assert!(!asks(told), "{told}");
+        }
+        for asked in [
+            "What did I tell you about Pruett's invoice?",
+            "when did we decide to switch to Corvane Hosting",
+            "Remind me what the budget for the Lisbon offsite was.",
+            "Please tell me what I said about Pruett.",
+            "Write up what we decided about Corvane Hosting.",
+            "I can't recall, what was the name of that supplier",
+            "Did I mention the deadline",
+            "so who runs payroll",
+            "Marguerite runs payroll, right?",
+            "",
+        ] {
+            assert!(asks(asked), "{asked}");
+        }
+    }
+
 
     const T: i64 = 1_768_896_000_000_000; // 2026-01-20 08:00:00 UTC
 
