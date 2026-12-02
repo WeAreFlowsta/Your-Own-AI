@@ -1062,7 +1062,10 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
             tier: tier(f),
             // A family this computer's own verdicts have marked down stands a grade lower.
             score: crate::everyday::score(questions, grade, crate::everyday::answer_places(place).into_iter().find_map(|p| crate::memory_answers::score_of(app, &f.name, p))) + 4 * i32::from(adj.family(&f.name)),
-            keeps: crate::memory_check::stored(app, &f.name).is_some_and(|s| s.may_keep),
+            // A file whose hash has not been read yet (the first minutes
+            // after it arrives) goes by what ships under its name.
+            keeps: crate::memory_check::stored(app, &f.name).is_some_and(|s| s.may_keep)
+                || (sha.is_none() && crate::local_results::keeps_by_name(&f.name, crate::memory_check::set_version())),
             tps: f.measured_tps,
             released: crate::everyday::released(&f.name),
             params_b: f.params_b,
@@ -1134,7 +1137,7 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
                 keep_loaded(cap(cf), cap(best), tier(cf), tier(best), folder_open, best.load_secs)
             };
             if keep {
-                if !agent_only {
+                if !agent_only && cf.name != best.name {
                     log::info!(
                         "[router] offline pick ({task}, {lean}): keeping the loaded {} (cap {}, fit {}) - best would be {} (cap {}, fit {})",
                         cf.name, cap(cf), tier(cf), best.name, cap(best), tier(best)
@@ -1724,7 +1727,7 @@ fn medical_preferred_model(app: &AppHandle) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn paused_models(app: &AppHandle) -> std::collections::HashSet<String> {
+pub(crate) fn paused_models(app: &AppHandle) -> std::collections::HashSet<String> {
     use tauri_plugin_store::StoreExt;
     let Ok(store) = app.store("settings.json") else { return Default::default() };
     store

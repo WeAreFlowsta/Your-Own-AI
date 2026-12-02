@@ -11,8 +11,20 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$HERE/../src-tauri/target/debug/your-own-ai"
 [ -x "$APP" ] || { echo "no e2e build at $APP - run: npm run e2e:build"; exit 1; }
 pgrep -x your-own-ai >/dev/null && { echo "an app instance is already running (pgrep -x your-own-ai) - close it first"; exit 1; }
+# The desktop's dark or light setting lives in the person's own settings
+# store, which the scratch home does not have: read it first and hand it to
+# the app, so the wizard shows as it would on this desktop.
+DARK=""
+case "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null || true)" in *prefer-dark*) DARK=1;; esac
+THEME="$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null | tr -d "'" || true)"
+case "$THEME" in *-dark*|*-Dark*) DARK=1;; *) THEME="Adwaita:dark";; esac
 export HOME="${WALK_HOME:-$HERE/walkthrough-home}"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
 mkdir -p "$HOME"
+if [ -n "$DARK" ]; then
+  mkdir -p "$XDG_CONFIG_HOME/gtk-3.0"
+  printf '[Settings]\ngtk-application-prefer-dark-theme=1\n' > "$XDG_CONFIG_HOME/gtk-3.0/settings.ini"
+  export GTK_THEME="${GTK_THEME:-$THEME}"
+fi
 echo "scratch home: $HOME (downloads land here, for real)"
 exec "$APP"

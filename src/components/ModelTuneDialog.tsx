@@ -168,6 +168,11 @@ export default component$<ModelTuneDialogProps>((props) => {
       const p = await invoke<{ results: TuneResult[] }>('tune_run', { model: props.model, autoCtx: props.autoCtx ?? null });
       results.value = p.results;
       await placeSlider();
+      // Every setup tried and none loaded: say so, or the dialog looks as
+      // it did before the run.
+      if (!p.results.some((r) => !r.failed && r.gen_tps > 0)) {
+        note.value = 'This model did not load in any setup tried here, so there is nothing to measure. It may be too large for this computer.';
+      }
     } catch (e) {
       note.value = `Measuring did not finish: ${e}`;
     } finally {

@@ -1262,8 +1262,9 @@ export function useChat(props: UseChatProps) {
             props.currentModel.value = preferredModel;
             props.modelTooBig.value = true;
             props.modelIssue.value = "too big";
-            // A fine-tune override (context pin, everything-on-the-card) is
-            // the likely cause when one exists - say so, not "pick smaller".
+            // A fine-tune override (context pin, everything-on-the-card) can
+            // be the cause when one exists, and so can the model itself (a
+            // person sets the rows after Auto has failed): say both.
             let tuned = false;
             try {
               const t = await invoke<{ context?: number; moe_cpu_layers?: number }>("tuning_get", { model: preferredModel });
@@ -1271,7 +1272,7 @@ export function useChat(props: UseChatProps) {
             } catch { /* no tuning store */ }
             abortWith(
               tuned
-                ? `${selectedAi.label}'s model didn't fit - its Fine-tune settings ask for more graphics memory than this machine has. On the Offline Models page, open Fine-tune on that model and set the rows back to Auto, then try again.`
+                ? `${selectedAi.label}'s model didn't fit in this computer's graphics memory. It has Fine-tune settings of its own: if it loaded before they were set, open Fine-tune on that model on the Offline Models page, set the rows back to Auto and try again. If it did not load on Auto either, the model is too large for this computer.`
                 : JSON.stringify({
                     code: "hardware_limit",
                     title: `${selectedAi.label}'s model is too large for this computer`,
@@ -2659,15 +2660,15 @@ export function useChat(props: UseChatProps) {
             props.currentModel.value = preferredModel;
             props.modelTooBig.value = true;
             props.modelIssue.value = "not loaded";
-            // Same honesty as the too-large branch: a fine-tune override is
-            // the likely cause when the model carries one.
+            // As in the too-large branch: a fine-tune override can be the
+            // cause when the model carries one, and so can the model.
             let tunedHere = false;
             try {
               const t = await invoke<{ context?: number; moe_cpu_layers?: number }>("tuning_get", { model: preferredModel || "" });
               tunedHere = !!(t && (t.context != null || t.moe_cpu_layers != null));
             } catch { /* no tuning store */ }
             state.error = tunedHere
-              ? `This model couldn't be loaded - its Fine-tune settings ask for more memory than this machine has. On the Offline Models page, open Fine-tune on it and set the rows back to Auto, then try again.`
+              ? `This model couldn't be loaded. It has Fine-tune settings of its own: if it loaded before they were set, open Fine-tune on it on the Offline Models page, set the rows back to Auto and try again. If it did not load on Auto either, the diagnostic report in Settings › Help & diagnostics says why.`
               : `This model couldn't be loaded. Pick it again from the model menu to retry; if it fails again, the diagnostic report in Settings › Help & diagnostics says why.`;
             state.messages = state.messages.filter(
               (m) => m.id !== assistantId
