@@ -950,6 +950,15 @@ pub struct UsageSummary {
     /// the allowance until it is paid. Absent on older proxies.
     #[serde(default)]
     pub overage_hold: Option<OverageHold>,
+    /// When the allowance starts again, as the service words it ("on the
+    /// 1st", "on 9 December"): a plan runs on its own dates, not on
+    /// calendar months. Empty on older proxies.
+    #[serde(default)]
+    pub resets: String,
+    /// Accrued overage at which the card is charged before the period
+    /// ends. 0 on older proxies.
+    #[serde(default)]
+    pub overage_cap_usd: f64,
     /// This period per model ("<id>" without "online:"): requests, cost,
     /// tokens. Empty on older proxies and for usage before 2026-10-17.
     #[serde(default)]
@@ -994,6 +1003,8 @@ pub async fn flowsta_usage(app: tauri::AppHandle) -> Result<Option<UsageSummary>
         overage_opt_in: v["overage_opt_in"].as_bool().unwrap_or(false),
         requests: v["requests"].as_u64().unwrap_or(0),
         overage_hold: serde_json::from_value::<Option<OverageHold>>(v["overage_hold"].clone()).unwrap_or(None),
+        resets: v["resets"].as_str().unwrap_or_default().to_string(),
+        overage_cap_usd: v["overage_cap_usd"].as_f64().unwrap_or(0.0),
         by_model: v["by_model"]
             .as_object()
             .map(|o| {

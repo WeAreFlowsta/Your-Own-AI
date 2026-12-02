@@ -11,6 +11,8 @@ import { useAiDataActions } from "../contexts/AiDataContext";
 import {
   fetchUsage,
   includedLine,
+  resetsLine,
+  overageCap,
   formatUsage,
   setUsageTickerEnabled,
   usageTickerEnabled,
@@ -644,14 +646,14 @@ export default component$<FlowstaAccountProps>((props) => {
                     {formatUsage(usage.value)}
                   </p>
                   <p class="mt-0.5 text-xs text-[var(--text-muted)]">
-                    {includedLine(usage.value)} · resets on the 1st · {usage.value.requests} requests
+                    {includedLine(usage.value)} · {resetsLine(usage.value)} · {usage.value.requests} requests
                     {usage.value.overage_opt_in && usage.value.overage_usd > 0
                       ? ` · $${usage.value.overage_usd.toFixed(2)} overage so far`
                       : ""}
                   </p>
                   {usage.value.overage_opt_in && (
                     <p class="mt-1 text-xs text-[var(--text-muted)]">
-                      Past your allowance you pay the same rates. We charge your card whenever accrued overage reaches $100, and again at month end; if a charge fails, online models pause past your allowance until the invoice is paid.
+                      Past your allowance you pay the same rates. We charge your card whenever accrued overage reaches {overageCap(usage.value)}, and again when the period ends; if a charge fails, online models pause past your allowance until the invoice is paid.
                     </p>
                   )}
                   {usage.value.overage_hold && (

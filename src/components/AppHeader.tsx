@@ -36,6 +36,7 @@ import { PERMISSION_HINTS } from "../utils/projectContext";
 import {
   fetchUsage,
   formatUsage,
+  resetsLine,
   usageTickerEnabled,
   type UsageSummary,
 } from "../utils/usagePrefs";
@@ -337,7 +338,7 @@ export default component$<AppHeaderProps>(
             {usageTickerOn.value && usageTicker.value && (
               <a
                 href="/settings/"
-                title="Online usage this month - allowance resets on the 1st. Click for details."
+                title={`Online usage this period: the allowance ${resetsLine(usageTicker.value)}. Click for details.`}
                 class="text-xs text-[var(--btn-secondary-text)] hidden lg:flex items-center gap-2 px-3 h-9 bg-[var(--bg-dropdown)] rounded-full border border-[var(--btn-secondary-border)] hover:text-[var(--text-primary)] hover:border-[var(--highlight-solid)] transition-colors"
               >
                 <span class="w-2 h-2 rounded-full bg-[var(--highlight-solid)]" />
