@@ -297,6 +297,13 @@ async fn keeper_for(app: &AppHandle, loaded: &str) -> Option<String> {
         .filter(|f| f.name != loaded && !paused.contains(&f.name) && !crate::model_caps::is_specialist(&f.name))
         .filter(|f| !crate::llm::is_model_too_big(f.name.clone()) && !crate::llm::is_model_rejected(f.name.clone()))
         .collect();
+    // The check's result belongs to an exact file: one whose hash has
+    // not been read yet is read now (nobody is waiting).
+    for f in &fits {
+        if crate::model_hash::get(app, &f.name).is_none() && crate::local_results::keeps_by_name(&f.name, crate::memory_check::set_version()) {
+            let _ = crate::model_hash::ensure(app, &f.name).await;
+        }
+    }
     let checked: Vec<(String, Keeper)> = fits
         .iter()
         .filter_map(|f| {
@@ -352,6 +359,10 @@ async fn run(app: &AppHandle, force: bool, stand_in: bool, queue: Vec<Waiting>, 
     let llm = app.state::<crate::llm::LLMState>();
     let Some(model) = llm.first().current_model.lock().await.clone() else { return Ok(refuse(report, "no model is loaded")) };
     report.model = Some(model.clone());
+    // Its hash, when not read yet, is read once the computer is idle.
+    if (force || crate::machine::would_run(crate::machine::Work::Heavy)) && crate::model_hash::get(app, &model).is_none() && crate::local_results::keeps_by_name(&model, crate::memory_check::set_version()) {
+        let _ = crate::model_hash::ensure(app, &model).await;
+    }
     let may_keep = crate::memory_check::stored(app, &model).is_some_and(|c| c.may_keep);
     // A forced pass runs on whatever is loaded; one that tries the
     // stand-in goes by the check as an ordinary pass does.
