@@ -5220,6 +5220,12 @@ pub(crate) static UTIL_ONE_AT_A_TIME: tokio::sync::Semaphore = tokio::sync::Sema
 /// same few cores and both crawl (a 965-token extraction ran 233 s beside
 /// a reply on a 2-core Mac).
 static FOREGROUND_TURNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Is a reply of the person's being written, or about to be, on this
+/// engine? Work that would change the loaded model asks first.
+pub(crate) fn person_turn_in_flight(state: &LLMState) -> bool {
+    FOREGROUND_TURNS.load(std::sync::atomic::Ordering::SeqCst) > 0 || state.live_streams.count() > 0
+}
 /// How long a load waits for replies in progress before it goes ahead
 /// anyway (the UI's own ceiling is 150 s).
 const FOREGROUND_SWAP_WAIT: std::time::Duration = std::time::Duration::from_secs(120);

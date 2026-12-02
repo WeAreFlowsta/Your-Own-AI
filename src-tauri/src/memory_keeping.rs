@@ -224,6 +224,9 @@ pub struct Report {
     pub ran: bool,
     pub why_not: Option<String>,
     pub model: Option<String>,
+    /// The model that was loaded, when another did the keeping in its
+    /// place and it was put back after.
+    pub stood_in_for: Option<String>,
     /// Exchanges put to the gate.
     pub looked_at: u32,
     pub settled: u32,
@@ -243,19 +246,100 @@ fn refuse(mut report: Report, why: &str) -> Report {
 /// One pass over the queue. `force` (dev builds' tests only) runs it now,
 /// on whatever model is loaded.
 pub(crate) async fn pass(app: &AppHandle, force: bool) -> Report {
+    pass_as(app, force, false).await
+}
+
+/// `pass`, with `stand_in` (dev builds' tests only): run now, and let a
+/// loaded model that may not keep hand the work to one that may, as it
+/// does when the person is away.
+pub(crate) async fn pass_as(app: &AppHandle, force: bool, stand_in: bool) -> Report {
     let _one = RUNNING.lock().await;
     let queue = read_queue(app);
     let report = Report { left_in_queue: queue.len(), ..Default::default() };
     if queue.is_empty() {
         return refuse(report, "no new exchange waits");
     }
-    match run(app, force, queue, report.clone()).await {
+    match run(app, force, stand_in, queue, report.clone()).await {
         Ok(r) => r,
         Err(e) => refuse(report, &e),
     }
 }
 
-async fn run(app: &AppHandle, force: bool, queue: Vec<Waiting>, mut report: Report) -> Result<Report, String> {
+/// One installed model that may keep, as the choice of a stand-in sees it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Keeper {
+    /// How it fits here with the loaded model out of the way: 2 runs
+    /// fully fast, 1 runs.
+    pub tier: u8,
+    /// Right answers on the check's judging part, in its worst run.
+    pub judge_right: u32,
+    /// Tokens a second measured on this computer.
+    pub tps: Option<f64>,
+}
+
+/// The model to keep with in place of a loaded one that may not: the one
+/// that fits best here, then the better judge, then the faster.
+pub(crate) fn choose_keeper(all: &[Keeper]) -> Option<usize> {
+    (0..all.len()).filter(|&i| all[i].tier > 0).max_by(|&a, &b| {
+        let (a, b) = (&all[a], &all[b]);
+        a.tier.cmp(&b.tier).then(a.judge_right.cmp(&b.judge_right)).then(a.tps.partial_cmp(&b.tps).unwrap_or(std::cmp::Ordering::Equal))
+    })
+}
+
+/// The installed model that should keep in place of the loaded one, when
+/// there is one: it passed the check, it runs here, the person has not
+/// paused it, and it is not a model for one kind of question only.
+async fn keeper_for(app: &AppHandle, loaded: &str) -> Option<String> {
+    let paused = crate::router::paused_models(app);
+    let fits: Vec<crate::fit::ModelFit> = crate::fit::assess(app)
+        .await
+        .into_iter()
+        .filter(|f| f.name != loaded && !paused.contains(&f.name) && !crate::model_caps::is_specialist(&f.name))
+        .filter(|f| !crate::llm::is_model_too_big(f.name.clone()) && !crate::llm::is_model_rejected(f.name.clone()))
+        .collect();
+    let checked: Vec<(String, Keeper)> = fits
+        .iter()
+        .filter_map(|f| {
+            let c = crate::memory_check::stored(app, &f.name).filter(|c| c.may_keep)?;
+            Some((f.name.clone(), Keeper { tier: f.fit.tier(), judge_right: c.judge_right, tps: f.measured_tps }))
+        })
+        .collect();
+    let all: Vec<Keeper> = checked.iter().map(|(_, k)| *k).collect();
+    choose_keeper(&all).map(|i| checked[i].0.clone())
+}
+
+/// May the loaded model be swapped for a stand-in now? Not under a reply
+/// or a load, not while a project is open (its session keeps its model),
+/// and not while a second model is loaded beside the first (the room is
+/// spoken for).
+async fn may_swap(app: &AppHandle, llm: &crate::llm::LLMState) -> Result<(), &'static str> {
+    if crate::llm::person_turn_in_flight(llm) || llm.first().loading_model.lock().await.is_some() {
+        return Err("a reply or a load is under way");
+    }
+    if app.state::<crate::agent_bridge::AgentBridgeState>().has_open_folder().await {
+        return Err("a project is open");
+    }
+    if llm.seat(crate::llm::SECOND).current_model.lock().await.is_some() {
+        return Err("a second model is loaded");
+    }
+    Ok(())
+}
+
+/// Put back the model a stand-in took the place of, unless the person's
+/// own turn has changed the model since (their turn decides then).
+async fn put_back(app: &AppHandle, llm: &crate::llm::LLMState, stand_in: &str, was: &str, with_vision: bool) {
+    let still_ours = llm.first().current_model.lock().await.as_deref() == Some(stand_in);
+    if !still_ours || crate::llm::person_turn_in_flight(llm) || llm.first().loading_model.lock().await.is_some() {
+        log::info!("[memory keeping] the model was changed while keeping ran: it is left as it is");
+        return;
+    }
+    match crate::llm::load_model(app.clone(), app.state::<crate::llm::LLMState>(), was.to_string(), with_vision, "memory-keeping-done".into()).await {
+        Ok(()) => log::info!("[memory keeping] {was} is loaded again"),
+        Err(e) => log::warn!("[memory keeping] {was} did not load again ({e}): the next reply loads a model"),
+    }
+}
+
+async fn run(app: &AppHandle, force: bool, stand_in: bool, queue: Vec<Waiting>, mut report: Report) -> Result<Report, String> {
     let key = app.state::<std::sync::Arc<crate::commands_holochain::HolochainState>>().get()?.data_key()?;
     let scope = crate::memory_items::SCOPE;
     let rows = crate::memory_rows::read_cache(app, &key, scope);
@@ -268,8 +352,38 @@ async fn run(app: &AppHandle, force: bool, queue: Vec<Waiting>, mut report: Repo
     let llm = app.state::<crate::llm::LLMState>();
     let Some(model) = llm.first().current_model.lock().await.clone() else { return Ok(refuse(report, "no model is loaded")) };
     report.model = Some(model.clone());
-    if !force && !crate::memory_check::stored(app, &model).is_some_and(|c| c.may_keep) {
-        return Ok(refuse(report, "the loaded model has not passed the check"));
+    let may_keep = crate::memory_check::stored(app, &model).is_some_and(|c| c.may_keep);
+    // A forced pass runs on whatever is loaded; one that tries the
+    // stand-in goes by the check as an ordinary pass does.
+    if !may_keep && (!force || stand_in) {
+        // The loaded model may not keep. With the person away, the best
+        // installed model that may takes its place for the pass.
+        let Some(keeper) = keeper_for(app, &model).await else {
+            return Ok(refuse(report, "the loaded model has not passed the check"));
+        };
+        if !force && !crate::machine::may_run(crate::machine::Work::Heavy, JOB) {
+            return Ok(refuse(report, crate::machine::held_reason(JOB).unwrap_or("the computer is busy")));
+        }
+        if let Err(why) = may_swap(app, &llm).await {
+            crate::machine::done(JOB);
+            return Ok(refuse(report, why));
+        }
+        let with_vision = llm.first().current_mmproj.lock().await.is_some();
+        log::info!("[memory keeping] {model} may not keep: {keeper} keeps in its place while the computer is idle");
+        if let Err(e) = crate::llm::load_model(app.clone(), app.state::<crate::llm::LLMState>(), keeper.clone(), false, "memory-keeping".into()).await {
+            log::warn!("[memory keeping] {keeper} did not load ({e})");
+            if llm.first().current_model.lock().await.is_none() && !crate::llm::person_turn_in_flight(&llm) {
+                let _ = crate::llm::load_model(app.clone(), app.state::<crate::llm::LLMState>(), model.clone(), with_vision, "memory-keeping-done".into()).await;
+            }
+            crate::machine::done(JOB);
+            return Ok(refuse(report, "the model that may keep did not load"));
+        }
+        report.model = Some(keeper.clone());
+        report.stood_in_for = Some(model.clone());
+        let done = look(app, force, &key, &llm, queue, report).await;
+        put_back(app, &llm, &keeper, &model, with_vision).await;
+        crate::machine::done(JOB);
+        return done;
     }
     if !force && !crate::machine::may_run(crate::machine::Work::Heavy, JOB) {
         return Ok(refuse(report, crate::machine::held_reason(JOB).unwrap_or("the computer is busy")));
@@ -493,6 +607,19 @@ mod tests {
         assert_eq!(tool_audience(Some("proj-1"), false, "founding-a"), Some(Audience::Project { project: "proj-1".into() }));
         assert_eq!(tool_audience(Some("proj-1"), true, "founding-a"), Some(Audience::Project { project: "proj-1".into() }));
         assert_eq!(tool_audience(Some(""), true, "founding-a"), Some(Audience::Ai { ai: "founding-a".into() }));
+    }
+
+    #[test]
+    fn the_stand_in_is_the_keeper_that_fits_best_then_the_better_judge() {
+        let k = |tier, judge_right, tps| Keeper { tier, judge_right, tps };
+        // One that only partly fits gives way to one that fits, though it judged better.
+        assert_eq!(choose_keeper(&[k(1, 20, None), k(2, 16, None)]), Some(1));
+        // Both fit: the better judge, then the faster.
+        assert_eq!(choose_keeper(&[k(2, 16, Some(60.0)), k(2, 19, Some(20.0))]), Some(1));
+        assert_eq!(choose_keeper(&[k(2, 19, Some(20.0)), k(2, 19, Some(60.0))]), Some(1));
+        // One that does not fit is no stand-in, and with none there is none.
+        assert_eq!(choose_keeper(&[k(0, 20, None)]), None);
+        assert_eq!(choose_keeper(&[]), None);
     }
 
     fn line(seq: u32, by_person: bool, text: &str) -> Line {

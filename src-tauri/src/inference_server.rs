@@ -1227,7 +1227,10 @@ async fn memory_keeping_dev(
         return err(StatusCode::NOT_FOUND, "not found", "not_found");
     }
     let force = q.get("force").is_some_and(|f| f == "1");
-    Json(json!({ "report": crate::memory_keeping::pass(&app, force).await })).into_response()
+    // "away=1": run now as though the person had stepped away, so a loaded
+    // model that may not keep hands the work to one that may.
+    let away = q.get("away").is_some_and(|f| f == "1");
+    Json(json!({ "report": crate::memory_keeping::pass_as(&app, force || away, away).await })).into_response()
 }
 
 /// Dev builds only: the last request the chat page sent to a model, as it

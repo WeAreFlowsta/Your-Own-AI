@@ -1724,7 +1724,7 @@ fn medical_preferred_model(app: &AppHandle) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn paused_models(app: &AppHandle) -> std::collections::HashSet<String> {
+pub(crate) fn paused_models(app: &AppHandle) -> std::collections::HashSet<String> {
     use tauri_plugin_store::StoreExt;
     let Ok(store) = app.store("settings.json") else { return Default::default() };
     store
