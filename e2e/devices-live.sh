@@ -25,6 +25,7 @@ export DEVICES_NAME="${DEVICES_NAME:-Synced $(date +%H%M)}"
 # on the earlier release added later). DEVICES_A_TREE below is the other way.
 B_TREE="$(cd "${DEVICES_B_TREE:-$HERE/..}" && pwd)"
 if [ "$B_TREE" != "$(pwd)" ]; then
+  export DEVICES_NO_MEMORY=1
   echo "== device B runs from $B_TREE"
   # B drives ITS release's app with THIS spec (an earlier release's copy has
   # no phase d and does not continue the conversation in phase c); the spec
@@ -47,6 +48,8 @@ B_AUTH="$(sed -n 's/^FLOWSTA_AUTH_MATERIAL=\([^ \\]*\).*/\1/p' "$VAULT/scripts/r
 A_TREE="$(cd "${DEVICES_A_TREE:-$HERE/..}" && pwd)"
 a_auth=()
 if [ "$A_TREE" != "$(pwd)" ]; then
+  # An earlier release has no memory items: those steps are passed over.
+  export DEVICES_NO_MEMORY=1
   echo "== device A runs from $A_TREE"
   cp "$HERE/specs/devices/devices.e2e.ts" "$A_TREE/e2e/specs/devices/devices.e2e.ts"
   a_auth=(FLOWSTA_AUTH_MATERIAL="$B_AUTH")
