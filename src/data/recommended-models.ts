@@ -724,18 +724,11 @@ export const modelFamilies: ModelFamily[] = [
         minRAM: 16,
         downloadUrl: 'https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/e998672c8018dd704e347d3b6843c112547244d1/gemma-4-E4B_q4_0-it.gguf',
         filename: 'gemma-4-E4B_q4_0-it.gguf',
-        // MLX artifact (preview): revision-pinned; verified via the
-        // model-addition pre-flight 2026-08-24.
-        artifacts: {
-          mlx: {
-            filename: 'mlx-gemma-4-e4b-it-OptiQ-4bit',
-            downloadUrl: 'https://huggingface.co/mlx-community/gemma-4-e4b-it-OptiQ-4bit',
-            hfRepo: 'mlx-community/gemma-4-e4b-it-OptiQ-4bit',
-            revision: '6be2eaf50f08b88b5dadca0f4a02c0a0880e7bd3',
-            sizeGb: 6.6,
-            quantization: '4-bit',
-          },
-        },
+        // No MLX build offered: the one listed before
+        // (mlx-community/gemma-4-e4b-it-OptiQ-4bit) has no audio embedding
+        // weights, and the MLX engine stops loading it ("Key
+        // embed_audio.embedding_projection.weight not found"). One returns
+        // here when a build has loaded on a Mac.
         quantization: 'Q4_0 (QAT)'
       },
       {

@@ -3577,6 +3577,11 @@ async fn start_mlx_server(
     *state.seat(seat).spawned_backend.lock().await = Some("mlx".to_string());
     crate::gpu_safety::note_gpu_started(app_handle);
     let name_for_log = model_name.to_string();
+    // Set when the engine's process ends. The running flag cannot tell this
+    // wait: its lock is held here for the whole start, so an engine that
+    // stopped two seconds in was waited on for the full two minutes.
+    let exited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let exited_seen = exited.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
             match event {
@@ -3586,6 +3591,7 @@ async fn start_mlx_server(
                 }
                 tauri_plugin_shell::process::CommandEvent::Terminated(t) => {
                     chat_server_ended(seat, mlx_pid);
+                    exited_seen.store(true, std::sync::atomic::Ordering::SeqCst);
                     log::warn!("[swiftlm] process terminated: {:?}", t.code);
                     break;
                 }
@@ -3604,7 +3610,8 @@ async fn start_mlx_server(
             return Ok(());
         }
         // A dead child means it will never come healthy.
-        if !**is_running {
+        if exited.load(std::sync::atomic::Ordering::SeqCst) || !**is_running {
+            log::warn!("[LLM] the MLX engine stopped {:.1} s into the load", t_spawn.elapsed().as_secs_f64());
             break;
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
