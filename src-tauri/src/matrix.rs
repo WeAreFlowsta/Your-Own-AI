@@ -963,7 +963,7 @@ pub async fn leg_grade(app: &AppHandle, bin: &Path, dir: &Path, redo: bool, sink
         .iter()
         .filter(|m| {
             let hash = hashes.get(*m).cloned().flatten();
-            let has_questions = crate::local_results::questions_for(m).is_some_and(|q| q.set == QUALITY_HARD_SET);
+            let has_questions = crate::local_results::questions_for(m, hash.as_deref()).is_some_and(|q| q.set == QUALITY_HARD_SET);
             let has_memory = crate::local_results::memory_for(m, hash.as_deref(), memory_set).is_some();
             redo || !(has_questions && has_memory)
         })
