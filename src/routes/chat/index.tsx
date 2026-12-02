@@ -1701,6 +1701,9 @@ export default component$(() => {
       // An AI that leaves the choice to the app starts on the model the
       // app would choose for an ordinary question, so the first question
       // is not answered by whatever happened to be loaded last time.
+      // Before the first load: an MLX copy the catalog no longer offers
+      // is retired, so no model's first chat is sent to it.
+      await import("../../data/recommended-models").then((m) => m.retireUnlistedMlx()).catch(() => {});
       const chosen = ownFile ? null : await invoke<string | null>("everyday_model").catch(() => null);
       const targetModel = ownFile && aiModel
         ? aiModel

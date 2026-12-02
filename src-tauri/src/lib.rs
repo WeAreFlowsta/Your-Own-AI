@@ -805,6 +805,7 @@ pub fn run() {
             mlx_artifacts::download_mlx_artifact,
             mlx_artifacts::mlx_artifact_status,
             mlx_artifacts::delete_mlx_artifact,
+            mlx_artifacts::retire_unlisted_mlx,
             mlx_engine::mlx_engine_status,
             mlx_engine::download_mlx_engine,
             mlx_engine::remove_mlx_engine,

@@ -465,6 +465,62 @@ pub async fn mlx_artifact_status(app: AppHandle, repo: String) -> Result<MlxArti
     })
 }
 
+/// The mapped MLX copies the catalog no longer offers, as (model file,
+/// repo): a copy that was downloaded while it was offered and has since
+/// been withdrawn (it did not load, say). Nothing is unlisted when the
+/// catalog offers none at all: an empty list is a caller's mistake, not a
+/// reason to retire every copy.
+pub(crate) fn unlisted(
+    map: &std::collections::HashMap<String, String>,
+    offered: &[String],
+) -> Vec<(String, String)> {
+    if offered.is_empty() {
+        return Vec::new();
+    }
+    let mut out: Vec<(String, String)> = map
+        .iter()
+        .filter(|(_, repo)| !offered.iter().any(|o| o == *repo))
+        .map(|(gguf, repo)| (gguf.clone(), repo.clone()))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Retire every MLX copy the catalog no longer offers: its mapping goes,
+/// so the model's chats are never sent to it, and its folder goes with it.
+/// Such a copy is on no page, so nobody could remove it by hand, and it
+/// was tried first for its model's chats on every start. `offered` is the
+/// catalog's MLX repos. Returns the folders retired.
+#[tauri::command]
+pub async fn retire_unlisted_mlx(app: AppHandle, offered: Vec<String>) -> Result<Vec<String>, String> {
+    let mut map = read_map(&app);
+    let gone = unlisted(&map, &offered);
+    if gone.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut retired = Vec::new();
+    for (gguf, repo) in gone {
+        // A download of it in flight is left alone.
+        if artifact_inflight_set().lock().map(|s| s.contains(&repo)).unwrap_or(true) {
+            continue;
+        }
+        map.remove(&gguf);
+        let dir = artifact_dir(&app, &repo)?;
+        let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        if name.starts_with(MLX_DIR_PREFIX) && dir.is_dir() {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(()) => log::info!("[MLX] retired a copy the catalog no longer offers: {}", name),
+                Err(e) => log::warn!("[MLX] could not remove the retired copy {}: {}", name, e),
+            }
+        }
+        retired.push(name);
+    }
+    if let Some(p) = map_path(&app) {
+        let _ = std::fs::write(p, serde_json::to_vec_pretty(&map).unwrap_or_default());
+    }
+    Ok(retired)
+}
+
 /// Delete an MLX artifact directory entirely (its GGUF sibling, if any,
 /// is untouched - deleting one artifact never deletes the model).
 #[tauri::command]
@@ -493,6 +549,23 @@ pub async fn delete_mlx_artifact(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_copy_the_catalog_no_longer_offers_is_unlisted() {
+        let map: std::collections::HashMap<String, String> = [
+            ("a.gguf".to_string(), "mlx-community/a-4bit".to_string()),
+            ("b.gguf".to_string(), "mlx-community/b-4bit".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let offered = vec!["mlx-community/a-4bit".to_string(), "mlx-community/c-4bit".to_string()];
+        assert_eq!(super::unlisted(&map, &offered), vec![("b.gguf".to_string(), "mlx-community/b-4bit".to_string())]);
+        // Everything offered: nothing goes.
+        let all = vec!["mlx-community/a-4bit".to_string(), "mlx-community/b-4bit".to_string()];
+        assert!(super::unlisted(&map, &all).is_empty());
+        // An empty catalog list retires nothing.
+        assert!(super::unlisted(&map, &[]).is_empty());
+    }
+
     /// One large file is nearly the whole download: its bytes move the
     /// percent while it is in flight (field: a 2.6 GB file of 2.78 GB showed
     /// 0% for 72 seconds).

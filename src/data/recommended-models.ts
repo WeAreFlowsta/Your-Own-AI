@@ -2008,6 +2008,37 @@ export const modalityInfo: Record<Modality, { label: string }> = {
 const DEFAULT_MODALITY: { in: Modality[]; out: Modality[] } = { in: ['text'], out: ['text'] };
 
 /** A family's modality, defaulting to text→text (most current models). */
+/** A model's title with its size: "Qwen 3.8 9B". A family already named
+ *  for its one size ("Nemotron 3.5 Bolt E4B") is not given it twice. */
+export function variantTitle(familyName: string, size: string): string {
+  return familyName.endsWith(` ${size}`) ? familyName : `${familyName} ${size}`;
+}
+
+/** Every MLX repo the catalog offers. */
+export function offeredMlxRepos(): string[] {
+  const repos: string[] = [];
+  for (const fam of modelFamilies) {
+    for (const v of fam.variants) {
+      const repo = v.artifacts?.mlx?.hfRepo;
+      if (repo) repos.push(repo);
+    }
+  }
+  return repos;
+}
+
+let mlxRetired = false;
+/** Once a run: have the app retire any MLX copy the catalog no longer
+ *  offers (it is on no page, and it was tried first for its model's
+ *  chats). Quiet: a failure changes nothing. */
+export async function retireUnlistedMlx(): Promise<void> {
+  if (mlxRetired) return;
+  mlxRetired = true;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('retire_unlisted_mlx', { offered: offeredMlxRepos() });
+  } catch { /* nothing to retire, or not this platform */ }
+}
+
 export function getModality(family: ModelFamily): { in: Modality[]; out: Modality[] } {
   return family.modality ?? DEFAULT_MODALITY;
 }
