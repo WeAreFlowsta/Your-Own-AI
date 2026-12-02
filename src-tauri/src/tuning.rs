@@ -593,6 +593,7 @@ pub async fn bench_one(
     if arm.kv_q8 {
         args.extend(kv_q8_args().iter().map(|s| s.to_string()));
     }
+    crate::llm::expert_split_guard(models_dir, &mut args);
     let mut cmd = Command::new(bin);
     cmd.args(&args)
         .current_dir(models_dir)

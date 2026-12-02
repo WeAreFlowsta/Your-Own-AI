@@ -383,7 +383,8 @@ async fn spawn_bench_server(
     // the engine keeps the states of past prompts in memory, up to 8 GB of
     // them: a long leg (36 questions of a model that writes at length) grew
     // past 6 GB and was stopped for memory. It keeps none here.
-    let args = bench_engine_args(bin, args);
+    let mut args = bench_engine_args(bin, args);
+    crate::llm::expert_split_guard(work_dir, &mut args);
     let child = bench_command(bin, &args)
         .current_dir(work_dir)
         .stdout(Stdio::null())
