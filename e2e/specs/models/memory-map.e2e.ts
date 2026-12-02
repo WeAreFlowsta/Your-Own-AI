@@ -253,7 +253,11 @@ describe("the Map", () => {
     expect(log.length).toBeGreaterThan(40);
     expect((await placed()).length).toBeGreaterThan(1);
     // At most one change of view: from About you alone to the whole map.
-    expect(steps.length).toBeLessThanOrEqual(2);
+    // The move is drawn over a few frames, so a reading can land inside
+    // it: one move is every change going the same way, never back.
+    const turns = steps.slice(1).map((p, i) => Math.sign(p[1] - steps[i][1]));
+    expect(new Set(turns).size).toBeLessThanOrEqual(1);
+    expect(steps.length).toBeLessThanOrEqual(6);
     // And it is still in the last second.
     const late = log.filter((p) => p[0] > 4000).map((p) => p[1]);
     expect(new Set(late).size).toBe(1);
