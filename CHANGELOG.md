@@ -395,6 +395,24 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   how well it does the job at that size, then our own measurements of
   answer quality and of how soon the first reply arrives. Each pick in
   the panel says why it was picked.
+- **Auto chooses among your installed models by what we measured.** For
+  an ordinary question, Auto now picks the installed model that did best
+  on our own tests, where models run on your computer. Models that score
+  about the same are told apart by which is clearly faster here, then by
+  which is newer. The same choice decides which model loads when the app
+  starts, so the first question no longer goes to whichever model was
+  loaded last time. Code, images and health questions are chosen as
+  before, and so is a model you pick by name.
+- **Inkling 2 Mini loads on an 8 GB graphics card.** Both sizes failed
+  as "too big" on such a card; they now load and answer. Two sizes of one
+  model also show their file size in the title, so they can be told
+  apart.
+- Fine-tune: Measure now says so when the model did not load in any
+  setup, where it used to finish and look as it did before. A model that
+  will not load no longer puts the blame on its Fine-tune settings alone.
+- Apple Silicon: the MLX version of Gemma 4 E4B is no longer offered; it
+  did not load. The standard version is unchanged. An MLX model that
+  stops during a load is now reported at once, not after two minutes.
 - **What we measured for a model is on its card.** A model's Technical
   details on the Offline Models page now show how it did on our own
   tests: harder questions, answers from your conversations, project
