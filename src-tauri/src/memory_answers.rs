@@ -136,11 +136,11 @@ pub(crate) fn score_of(app: &tauri::AppHandle, model: &str, place: &str) -> Opti
     let here = stands_for(place).iter().find_map(|p| {
         kept.models.get(model).and_then(|v| v.iter().find(|k| k.answers.place == *p && (k.sha256.is_none() || now.is_none() || k.sha256 == now)).map(|k| k.answers.score()))
     });
-    here.or_else(|| shipped(model, place))
+    here.or_else(|| shipped(model, now.as_deref(), place))
 }
 
-fn shipped(model: &str, place: &str) -> Option<i32> {
-    stands_for(place).iter().find_map(|p| crate::local_results::answers_for(model, p).map(Answers::score))
+fn shipped(model: &str, sha256: Option<&str>, place: &str) -> Option<i32> {
+    stands_for(place).iter().find_map(|p| crate::local_results::answers_for(model, sha256, p).map(Answers::score))
 }
 
 /// The model that should take a question memory has something for, in
@@ -187,7 +187,7 @@ mod tests {
             for x in &r.answers {
                 assert!(["card", "apple", "processor"].contains(&x.place.as_str()), "{}", r.file);
                 assert!(x.asked > 0 && x.right + x.bad + x.missed <= x.asked, "{}", r.file);
-                assert_eq!(shipped(&r.file, &x.place), Some(x.score()));
+                assert_eq!(shipped(&r.file, r.sha256.as_deref(), &x.place), Some(x.score()));
             }
         }
     }
@@ -204,14 +204,14 @@ mod tests {
         // What ships: a file measured on both kinds answers each with its
         // own, and a file measured on a card alone answers a Mac with that.
         for r in crate::local_results::all() {
-            let own = |p: &str| crate::local_results::answers_for(&r.file, p).map(Answers::score);
+            let own = |p: &str| crate::local_results::answers_for(&r.file, r.sha256.as_deref(), p).map(Answers::score);
             match (own("card"), own("apple")) {
                 (Some(card), Some(apple)) => {
-                    assert_eq!(shipped(&r.file, "card"), Some(card), "{}", r.file);
-                    assert_eq!(shipped(&r.file, "apple"), Some(apple), "{}", r.file);
+                    assert_eq!(shipped(&r.file, r.sha256.as_deref(), "card"), Some(card), "{}", r.file);
+                    assert_eq!(shipped(&r.file, r.sha256.as_deref(), "apple"), Some(apple), "{}", r.file);
                 }
-                (Some(card), None) => assert_eq!(shipped(&r.file, "apple"), Some(card), "{}: a Mac goes by the card's result", r.file),
-                (None, Some(_)) => assert_eq!(shipped(&r.file, "card"), None, "{}: a card never goes by a Mac's result", r.file),
+                (Some(card), None) => assert_eq!(shipped(&r.file, r.sha256.as_deref(), "apple"), Some(card), "{}: a Mac goes by the card's result", r.file),
+                (None, Some(_)) => assert_eq!(shipped(&r.file, r.sha256.as_deref(), "card"), None, "{}: a card never goes by a Mac's result", r.file),
                 (None, None) => {}
             }
         }

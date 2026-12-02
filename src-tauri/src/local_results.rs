@@ -75,19 +75,29 @@ fn named(name: &str) -> impl Iterator<Item = &'static LocalResult> + '_ {
     all().iter().filter(move |r| r.file.eq_ignore_ascii_case(name))
 }
 
-/// The harder questions' result shipped under a file's name.
-pub(crate) fn questions_for(name: &str) -> Option<&'static Questions> {
-    named(name).find_map(|r| r.questions.as_ref())
+/// The results shipped under a file's name, the one for this exact file
+/// first when its hash is known and has one. Two files under one name do
+/// not answer alike: the file that is on the computer is read by its own
+/// result, and another file's stands in only where its own has nothing.
+fn named_for<'a>(name: &'a str, sha256: Option<&'a str>) -> impl Iterator<Item = &'static LocalResult> + 'a {
+    let own = move |r: &&'static LocalResult| sha256.is_some_and(|h| r.sha256.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(h)));
+    named(name).filter(own).chain(named(name).filter(move |r| !own(r)))
+}
+
+/// The harder questions' result shipped under a file's name (`sha256`:
+/// the file's own hash, when known).
+pub(crate) fn questions_for(name: &str, sha256: Option<&str>) -> Option<&'static Questions> {
+    named_for(name, sha256).find_map(|r| r.questions.as_ref())
 }
 
 /// How a file answered from memory in a place, as shipped.
-pub(crate) fn answers_for(name: &str, place: &str) -> Option<&'static crate::memory_answers::Answers> {
-    named(name).find_map(|r| r.answers.iter().find(|a| a.place == place))
+pub(crate) fn answers_for(name: &str, sha256: Option<&str>, place: &str) -> Option<&'static crate::memory_answers::Answers> {
+    named_for(name, sha256).find_map(|r| r.answers.iter().find(|a| a.place == place))
 }
 
 /// How a file did on the project tasks, as shipped.
-pub(crate) fn project_for(name: &str) -> Option<crate::project_tasks::Tasks> {
-    named(name).find_map(|r| r.project)
+pub(crate) fn project_for(name: &str, sha256: Option<&str>) -> Option<crate::project_tasks::Tasks> {
+    named_for(name, sha256).find_map(|r| r.project)
 }
 
 /// A share of the harder questions answered right, on the scale the
@@ -111,11 +121,11 @@ pub(crate) fn score_from_questions(right: u16, of: u16) -> u8 {
 /// (general questions, reasoning, sums), for this version of the set.
 /// None for coding, vision and medical work, which the set does not test,
 /// and for a model with no result: the capability table decides those.
-pub(crate) fn measured_score(name: &str, task: &str, set: u32) -> Option<u8> {
+pub(crate) fn measured_score(name: &str, sha256: Option<&str>, task: &str, set: u32) -> Option<u8> {
     if matches!(task, "code" | "vision" | "medical") {
         return None;
     }
-    let q = questions_for(name).filter(|q| q.set == set)?;
+    let q = questions_for(name, sha256).filter(|q| q.set == set)?;
     Some(score_from_questions(q.right, q.of))
 }
 
@@ -133,9 +143,9 @@ pub(crate) fn memory_for(name: &str, sha256: Option<&str>, set: u32) -> Option<&
 /// work it may do. A name that is two files gives each part from the first
 /// file that has it. None when nothing was measured.
 pub(crate) fn measured_for(name: &str, place: &str) -> Option<serde_json::Value> {
-    let questions = questions_for(name);
-    let answers = crate::memory_answers::stands_for(place).iter().find_map(|p| answers_for(name, p));
-    let project = project_for(name);
+    let questions = questions_for(name, None);
+    let answers = crate::memory_answers::stands_for(place).iter().find_map(|p| answers_for(name, None, p));
+    let project = project_for(name, None);
     let memory = named(name).find_map(|r| r.memory.as_ref());
     if questions.is_none() && answers.is_none() && project.is_none() && memory.is_none() {
         return None;
@@ -182,6 +192,30 @@ mod tests {
         let on_card = all().iter().find(|r| r.answers.iter().any(|a| a.place == "card") && !r.answers.iter().any(|a| a.place == "apple")).expect("a card-only result");
         assert_eq!(measured_for(&on_card.file, "apple").unwrap()["answers"], measured_for(&on_card.file, "card").unwrap()["answers"]);
         assert!(measured_for("nobody-measured-this.gguf", "card").is_none());
+    }
+
+    #[test]
+    fn a_file_is_read_by_its_own_result_when_two_ship_under_one_name() {
+        // Two files ship under one name with different results.
+        let mut by_name: std::collections::HashMap<String, Vec<&LocalResult>> = std::collections::HashMap::new();
+        for r in all() {
+            by_name.entry(r.file.to_lowercase()).or_default().push(r);
+        }
+        let (name, two) = by_name.iter().find(|(_, v)| v.len() == 2 && v.iter().all(|r| r.sha256.is_some() && r.questions.is_some()) && v[0].questions.as_ref().map(|q| q.right) != v[1].questions.as_ref().map(|q| q.right)).expect("a name with two files whose results differ");
+        for r in two {
+            let q = questions_for(name, r.sha256.as_deref()).unwrap();
+            assert_eq!(q.right, r.questions.as_ref().unwrap().right, "{name} {:?}", r.sha256);
+        }
+        // A file nobody hashed, or a hash nothing ships for, reads the first.
+        let first = two[0].questions.as_ref().unwrap().right;
+        assert_eq!(questions_for(name, None).unwrap().right, first);
+        assert_eq!(questions_for(name, Some("0000")).unwrap().right, first);
+        // What only the other file has still stands in.
+        let with_project = two.iter().find(|r| r.project.is_some());
+        if let Some(w) = with_project {
+            let other = two.iter().find(|r| r.sha256 != w.sha256).unwrap();
+            assert_eq!(project_for(name, other.sha256.as_deref()).map(|t| t.right), w.project.map(|t| t.right));
+        }
     }
 
     #[test]
@@ -233,10 +267,10 @@ mod tests {
         assert_eq!(r.questions.as_ref().map(|q| score_from_questions(q.right, q.of)), Some(7));
         assert!(r.memory.as_ref().is_some_and(|m| m.may_keep && !m.may_tidy));
         // A file that is not listed has no measured score, whatever the task.
-        assert_eq!(measured_score("not-a-listed-file.gguf", "general", 1), None);
+        assert_eq!(measured_score("not-a-listed-file.gguf", None, "general", 1), None);
         // Coding, vision and medical are the table's.
         for task in ["code", "vision", "medical"] {
-            assert_eq!(measured_score("anything.gguf", task, 1), None, "{task}");
+            assert_eq!(measured_score("anything.gguf", None, task, 1), None, "{task}");
         }
         assert_eq!(memory_for("not-a-listed-file.gguf", Some("aa"), 3), None);
     }
