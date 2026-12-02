@@ -2048,7 +2048,8 @@ export default component$(() => {
                   </span>{" "}
                   - tests how your models run on this computer. Sending us
                   the report helps us make the app better. It holds no
-                  private data. Takes 10-20 minutes. Grading your offline
+                  private data. Takes 10 to 20 minutes with a few models,
+                  longer with more. Grading your offline
                   models is a separate, longer run: about half an hour a
                   model, and its results help the app pick the best model
                   for everyone.
