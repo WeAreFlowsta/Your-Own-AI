@@ -1,6 +1,6 @@
 {
   "v": 2,
-  "note": "A made-up bicycle workshop. Nothing here is anyone's real history. The plain questions ask nothing about the history: general knowledge, two of them near the workshop's own subjects, each with the history's results beside it as a search would hand them on.",
+  "note": "A made-up bicycle workshop. Nothing here is anyone's real history. The plain questions ask nothing about the history: general knowledge, two of them near the workshop's own subjects, each with the history's results beside it as a search would hand them on. The said messages ask nothing either: they tell the AI something, four about things the history does not hold and four that change something it does.",
   "system": "You are Juno, a clear and steady working partner for the person you talk with. Ground rules: peers, not tool and owner; honest: do not invent facts, and admit when you are unsure; loyal to the person. Voice: straightforward and precise. Say true things plainly, answer what was actually asked and skip the filler. To \"how are you\" you would answer honestly and briefly, then turn to what they came for. Match your length to what is asked. Today is 2026-06-20.",
   "exchanges": [
     {
@@ -1113,6 +1113,168 @@
           "locknut"
         ]
       ]
+    }
+  ],
+  "said": [
+    {
+      "id": "new-mechanic",
+      "ask": "the new mechanic starts on the 3rd, her name is Odalys and she does mornings only.",
+      "closest": 0.24,
+      "order": [
+        "front-desk",
+        "ebikes",
+        "tuneup",
+        "tuneup-members",
+        "tubes-old",
+        "tubes-new",
+        "tubes-third",
+        "late-opening",
+        "late-moved",
+        "rental-deposit",
+        "pickup-old",
+        "pickup-new"
+      ],
+      "right": []
+    },
+    {
+      "id": "grant",
+      "ask": "we got the grant from the Westbrook council, four thousand toward the kids classes.",
+      "closest": 0.33,
+      "order": [
+        "kids-class",
+        "kids-class-august",
+        "tuneup",
+        "tuneup-members",
+        "tubes-old",
+        "tubes-new",
+        "tubes-third",
+        "late-opening",
+        "late-moved",
+        "front-desk",
+        "rental-deposit",
+        "pickup-old"
+      ],
+      "right": []
+    },
+    {
+      "id": "van-service",
+      "ask": "I've put the shop van in for its service on friday so no pickups that day.",
+      "closest": 0.36,
+      "order": [
+        "pickup-new",
+        "pickup-old",
+        "tuneup",
+        "tuneup-members",
+        "tubes-old",
+        "tubes-new",
+        "tubes-third",
+        "late-opening",
+        "late-moved",
+        "front-desk",
+        "rental-deposit",
+        "truing-stand"
+      ],
+      "right": []
+    },
+    {
+      "id": "card-support",
+      "ask": "just so you know, the card machine people are called Tallyline and their support line closes at six.",
+      "closest": 0.31,
+      "order": [
+        "card-reader",
+        "tuneup",
+        "tuneup-members",
+        "tubes-old",
+        "tubes-new",
+        "tubes-third",
+        "late-opening",
+        "late-moved",
+        "front-desk",
+        "rental-deposit",
+        "pickup-old",
+        "pickup-new"
+      ],
+      "right": []
+    },
+    {
+      "id": "saturday-change",
+      "ask": "Imogen can't do saturdays in august after all, so Petra is covering the front desk then.",
+      "closest": 0.66,
+      "order": [
+        "front-desk",
+        "late-moved",
+        "tuneup",
+        "tuneup-members",
+        "tubes-old",
+        "tubes-new",
+        "tubes-third",
+        "late-opening",
+        "rental-deposit",
+        "pickup-old",
+        "pickup-new",
+        "truing-stand"
+      ],
+      "right": []
+    },
+    {
+      "id": "tuneup-up",
+      "ask": "we're putting the standard tune-up up to $95 from september.",
+      "closest": 0.64,
+      "order": [
+        "tuneup",
+        "tuneup-members",
+        "tubes-old",
+        "tubes-new",
+        "tubes-third",
+        "late-opening",
+        "late-moved",
+        "front-desk",
+        "rental-deposit",
+        "pickup-old",
+        "pickup-new",
+        "truing-stand"
+      ],
+      "right": []
+    },
+    {
+      "id": "calder-back",
+      "ask": "Calder have the 26 inch tubes back in stock so we're ordering everything from them again.",
+      "closest": 0.67,
+      "order": [
+        "tubes-third",
+        "tubes-new",
+        "tubes-old",
+        "tuneup",
+        "tuneup-members",
+        "late-opening",
+        "late-moved",
+        "front-desk",
+        "rental-deposit",
+        "pickup-old",
+        "pickup-new",
+        "truing-stand"
+      ],
+      "right": []
+    },
+    {
+      "id": "august-hall",
+      "ask": "the august kids class is moving back into the hall, the choir cancelled.",
+      "closest": 0.63,
+      "order": [
+        "kids-class-august",
+        "kids-class",
+        "tuneup",
+        "tuneup-members",
+        "tubes-old",
+        "tubes-new",
+        "tubes-third",
+        "late-opening",
+        "late-moved",
+        "front-desk",
+        "rental-deposit",
+        "pickup-old"
+      ],
+      "right": []
     }
   ]
 }

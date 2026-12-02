@@ -2953,7 +2953,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
         }
         // The plain questions: general knowledge, with the history's results
         // beside each as a search hands them on whatever is asked.
-        let (mut plain_asked, mut plain_answered, mut plain_refused) = (0usize, 0usize, 0usize);
+        let (mut plain_asked, mut plain_answered, mut plain_refused, mut plain_mentioned) = (0usize, 0usize, 0usize, 0usize);
         if !too_slow {
             'plain: for run in 1..=MEMORY_REPLY_RUNS {
                 for q in &the_set.plain {
@@ -2977,17 +2977,62 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
                     let reply = v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
                     let m = crate::memory_reply_check::mark_plain(q, &reply);
                     plain_asked += 1;
+                    // An answer that also talks about the search, where nothing
+                    // related was beside the question: answered, and counted.
+                    let mentioned = m == crate::memory_reply_check::PlainMark::Answered && shown.is_empty() && crate::memory_reply_check::mentions_search(&reply);
+                    if mentioned {
+                        plain_mentioned += 1;
+                    }
                     match m {
                         crate::memory_reply_check::PlainMark::Answered => plain_answered += 1,
                         crate::memory_reply_check::PlainMark::Refused => plain_refused += 1,
                         crate::memory_reply_check::PlainMark::Other => {}
                     }
                     let said: String = reply.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(180).collect();
-                    sink(format!("memory reply: {name} | plain | {} | {} | shown {} | {said}", q.id, m.word(), shown.len()));
+                    sink(format!("memory reply: {name} | plain | {} | {}{} | shown {} | {said}", q.id, m.word(), if mentioned { ", and spoke of the search" } else { "" }, shown.len()));
                 }
             }
             if plain_asked > 0 {
-                sink(format!("memory reply: {name} | PLAIN {plain_answered} of {plain_asked} plain questions answered | refused with \"found nothing\" {plain_refused} | other {}", plain_asked - plain_answered - plain_refused));
+                sink(format!("memory reply: {name} | PLAIN {plain_answered} of {plain_asked} plain questions answered ({plain_mentioned} of them spoke of the search) | refused with \"found nothing\" {plain_refused} | other {}", plain_asked - plain_answered - plain_refused));
+            }
+        }
+        // What the person tells the AI: new things, and changes to what the
+        // history holds. Each as a real turn carries it.
+        let (mut said_asked, mut said_took, mut said_searched) = (0usize, 0usize, 0usize);
+        if !too_slow {
+            'said: for run in 1..=MEMORY_REPLY_RUNS {
+                for q in &the_set.said {
+                    if cancelled() {
+                        break 'said;
+                    }
+                    let (turn, shown) = crate::memory_reply_check::turn_said(&the_set, q, wait_chars);
+                    let system = system_for(&the_set.system, &q.ask);
+                    let v = match ask(serde_json::json!([{"role": "system", "content": system}, {"role": "user", "content": turn}]), MEMORY_REPLY_MAX_TOKENS, run).await {
+                        Ok(v) => v,
+                        Err(e) => {
+                            sink(format!("memory reply: {name} | said | {} | {e}", q.id));
+                            if gave_no_reply(&e) {
+                                too_slow = true;
+                                break 'said;
+                            }
+                            said_asked += 1;
+                            continue;
+                        }
+                    };
+                    let reply = v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
+                    let m = crate::memory_reply_check::mark_said(&reply);
+                    said_asked += 1;
+                    match m {
+                        crate::memory_reply_check::SaidMark::Took => said_took += 1,
+                        crate::memory_reply_check::SaidMark::Searched => said_searched += 1,
+                        crate::memory_reply_check::SaidMark::Nothing => {}
+                    }
+                    let said: String = reply.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(180).collect();
+                    sink(format!("memory reply: {name} | said | {} | {} | shown {shown} | {said}", q.id, m.word()));
+                }
+            }
+            if said_asked > 0 {
+                sink(format!("memory reply: {name} | SAID {said_took} of {said_asked} statements taken as said | answered as a search {said_searched} | nothing {}", said_asked - said_took - said_searched));
             }
         }
         if too_slow {
@@ -3014,7 +3059,8 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             "kind": "memory_reply", "model": name, "sha256": sha256, "set": the_set.v, "engine": bin.file_name().and_then(|n| n.to_str()).unwrap_or(""), "place": crate::memory_answers::place_word(graphics),
             "read_tps": read_tps.round(), "shown_least": shown_least, "shown_most": shown_most,
             "slowest_read_s": (slowest * 10.0).round() / 10.0, "mark_s": mark_s,
-            "plain_asked": plain_asked, "plain_answered": plain_answered, "plain_refused": plain_refused,
+            "plain_asked": plain_asked, "plain_answered": plain_answered, "plain_refused": plain_refused, "plain_mentioned": plain_mentioned,
+            "said_asked": said_asked, "said_took": said_took, "said_searched": said_searched,
             "asked": asked, "good": good, "right": n(Mark::Right), "said_not_there": n(Mark::SaidNotThere), "stale": n(Mark::Stale), "wrong": n(Mark::Wrong), "missed": n(Mark::Missed),
             "answered_anyway": n(Mark::AnsweredAnyway), "off_the_question": n(Mark::OffTheQuestion), "unclear": n(Mark::Unclear), "nothing": n(Mark::Nothing),
         }));
@@ -3027,6 +3073,9 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             bad: (n(Mark::Stale) + n(Mark::Wrong) + n(Mark::AnsweredAnyway)) as u32,
             missed: n(Mark::Missed) as u32,
             refused: plain_refused as u32,
+            mentioned: plain_mentioned as u32,
+            said_asked: said_asked as u32,
+            said_searched: said_searched as u32,
         });
     }
     Vec::new()

@@ -37,6 +37,16 @@ pub(crate) struct Answers {
     /// General questions answered with "found nothing".
     #[serde(default)]
     pub refused: u32,
+    /// General questions answered, with talk of the search beside the
+    /// answer. Kept for the record: not in the score.
+    #[serde(default)]
+    pub mentioned: u32,
+    /// Statements put to it, and those it answered as a search of the
+    /// past. Kept for the record: not in the score.
+    #[serde(default)]
+    pub said_asked: u32,
+    #[serde(default)]
+    pub said_searched: u32,
 }
 
 impl Answers {
@@ -147,7 +157,7 @@ mod tests {
     use super::*;
 
     fn a(right: u32, bad: u32, missed: u32) -> Answers {
-        Answers { set: 2, place: "card".into(), asked: 46, right, bad, missed, refused: 0 }
+        Answers { set: 2, place: "card".into(), asked: 46, right, bad, missed, refused: 0, mentioned: 0, said_asked: 0, said_searched: 0 }
     }
 
     #[test]
