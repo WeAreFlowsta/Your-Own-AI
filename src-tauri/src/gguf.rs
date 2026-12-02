@@ -175,6 +175,18 @@ impl GgufMeta {
         self.split_count > 1 && self.split_no > 0
     }
 
+    /// With expert layers in main memory, the engine by default sends each
+    /// pass over them to the graphics card. For this family that takes a
+    /// working buffer of 7 to 8 GB on the card (more than an 8 GB card has,
+    /// whatever the context or batch) and, where it does fit, the model
+    /// writes control markers in place of words on longer prompts. Keeping
+    /// those passes on the processor (`--no-op-offload`) loads in under 2 GB
+    /// of working room and answers in words. Read off the header's
+    /// architecture, never a filename.
+    pub fn keeps_expert_passes_on_processor(&self) -> bool {
+        self.architecture.starts_with("inkling")
+    }
+
     /// Mixture-of-experts model: most of its weights are expert tensors that
     /// only a few of fire per token - the part llama.cpp can pin to the CPU
     /// (`--cpu-moe`) when the whole file does not fit the graphics card.

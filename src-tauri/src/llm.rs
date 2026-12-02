@@ -3418,6 +3418,45 @@ fn load_calibration_write(app: &AppHandle, model: &str, c: LoadCalibration) {
     }
 }
 
+/// Models whose load ran out of graphics memory this session with expert
+/// layers already in main memory: the next load keeps the passes over those
+/// layers on the processor too (the working buffer on the card is what ran
+/// out, not the weights). Session-scoped like the too-big set.
+fn expert_passes_on_processor_set() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    S.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+/// Are expert layers going to main memory in these engine arguments?
+pub(crate) fn args_split_experts(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--cpu-moe" || a == "--n-cpu-moe")
+}
+
+/// The flag that keeps passes over main-memory expert layers on the
+/// processor, added once, and only to a load that splits the experts.
+/// `always` = the model's family needs it; otherwise the caller decides.
+pub(crate) fn keep_expert_passes_on_processor(args: &mut Vec<String>) -> bool {
+    if !args_split_experts(args) || args.iter().any(|a| a == "--no-op-offload") {
+        return false;
+    }
+    args.push("--no-op-offload".to_string());
+    true
+}
+
+/// For engine starts outside the chat path (the tune bench, the report's
+/// legs): the same family rule the chat load applies, read from the header
+/// of the file named after `--model`.
+pub(crate) fn expert_split_guard(models_dir: &std::path::Path, args: &mut Vec<String>) {
+    if !args_split_experts(args) {
+        return;
+    }
+    let Some(name) = args.iter().position(|a| a == "--model").and_then(|i| args.get(i + 1)).cloned() else { return };
+    if crate::gguf::read_meta(&models_dir.join(&name)).is_ok_and(|m| m.keeps_expert_passes_on_processor()) {
+        keep_expert_passes_on_processor(args);
+    }
+}
+
 /// Models whose split ran out of graphics memory this session: the next
 /// load pins every expert layer to the CPU instead of guessing again.
 /// Session-scoped like the too-big set - the user may free VRAM.
@@ -3983,6 +4022,24 @@ pub(crate) async fn start_engine(
         }
     }
 
+    // Expert layers in main memory: where the passes over them run. On the
+    // processor for a family that needs it, and for a model whose load ran
+    // out of graphics memory earlier this session with the split in place.
+    let mut expert_passes_kept = false;
+    if args_split_experts(&args) {
+        let family = header.as_ref().is_some_and(|(m, _)| m.keeps_expert_passes_on_processor());
+        let learned = loading_name.as_ref().is_some_and(|n| {
+            expert_passes_on_processor_set().lock().map(|s| s.contains(n)).unwrap_or(false)
+        });
+        if (family || learned) && keep_expert_passes_on_processor(&mut args) {
+            expert_passes_kept = true;
+            log::info!(
+                "[LLM] passes over the expert layers in main memory stay on the processor (--no-op-offload) - {}",
+                if family { "this model family needs it" } else { "the card's working buffer ran out earlier this session" }
+            );
+        }
+    }
+
     // Where the model's weights really live decides HOW the file is loaded.
     // A full card load: the mapped file drains to the card and costs
     // nothing after - keep the map (and the page cache between restarts).
@@ -4342,6 +4399,16 @@ pub(crate) async fn start_engine(
                     // too-large model: pin every expert layer to the CPU for
                     // the rest of the session and let the loader try that
                     // once, immediately.
+                    // With expert layers in main memory, the first thing to
+                    // give back is the card's working buffer for the passes
+                    // over them: keep those on the processor and try again.
+                    if let (true, false, Some(name)) = (moe_plan.is_some(), expert_passes_kept, loading_name.clone()) {
+                        log::warn!("[LLM] the load ran out of graphics memory with expert layers in main memory - next attempt keeps the passes over them on the processor");
+                        if let Ok(mut s) = expert_passes_on_processor_set().lock() {
+                            s.insert(name);
+                        }
+                        return Err("MODEL_OOM_SPLIT".to_string());
+                    }
                     if let (Some((n, _, _)), Some(name)) = (moe_plan, loading_name.clone()) {
                         let n_layers = header.as_ref().map(|(m, _)| m.expert_bytes_per_layer.len()).unwrap_or(0);
                         if n < n_layers {
@@ -7006,8 +7073,13 @@ async fn load_model_inner(
     // The expert split ran out of graphics memory: the model is not too
     // large, the split was too generous. The session now pins every expert
     // layer to the CPU for this model - try that once before giving up.
-    if matches!(&started, Err(e) if e == "MODEL_OOM_SPLIT") {
-        log::warn!("[LLM] retrying '{}' with all expert layers on the CPU", filename);
+    // Two steps at most: the passes over the expert layers move to the
+    // processor, then every expert layer does.
+    for _ in 0..2 {
+        if !matches!(&started, Err(e) if e == "MODEL_OOM_SPLIT") {
+            break;
+        }
+        log::warn!("[LLM] retrying '{}' with less on the graphics card", filename);
         *state.first().is_server_running.lock().await = false;
         started = start_llama_server(
             app_handle.clone(),
@@ -9176,6 +9248,24 @@ mod background_choice_tests {
 
 #[cfg(test)]
 mod load_turn_tests {
+    #[test]
+    fn expert_passes_flag_goes_only_on_a_split_load_and_once() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<String>>();
+        let mut dense = s(&["--model", "a.gguf", "--ctx-size", "8192"]);
+        assert!(!super::keep_expert_passes_on_processor(&mut dense));
+        assert!(!dense.iter().any(|a| a == "--no-op-offload"));
+        let mut split = s(&["--model", "a.gguf", "--n-cpu-moe", "21"]);
+        assert!(super::keep_expert_passes_on_processor(&mut split));
+        assert!(!super::keep_expert_passes_on_processor(&mut split));
+        assert_eq!(split.iter().filter(|a| *a == "--no-op-offload").count(), 1);
+        let mut all = s(&["--model", "a.gguf", "--cpu-moe"]);
+        assert!(super::keep_expert_passes_on_processor(&mut all));
+        // a file that cannot be read leaves the arguments alone
+        let mut unknown = s(&["--model", "no-such-file.gguf", "--cpu-moe"]);
+        super::expert_split_guard(std::path::Path::new("/nonexistent"), &mut unknown);
+        assert!(!unknown.iter().any(|a| a == "--no-op-offload"));
+    }
+
     use super::*;
 
     #[test]
