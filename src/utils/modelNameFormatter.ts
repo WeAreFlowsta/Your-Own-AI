@@ -75,7 +75,16 @@ export function formatModelDisplayName(filename: string): string {
 export function richModelName(filename: string): string {
   for (const family of modelFamilies) {
     const variant = family.variants.find((v) => v.filename === filename);
-    if (variant) return `${family.name} ${variant.parameterCount}`;
+    if (!variant) continue;
+    const title = `${family.name} ${variant.parameterCount}`;
+    // Two files of one model size (a smaller and a larger build of the same
+    // model) would read the same: the file's size tells them apart, in the
+    // unit the Offline Models page shows.
+    const twins = family.variants.filter((v) => v.parameterCount === variant.parameterCount);
+    if (twins.length > 1 && variant.size > 0) {
+      return `${title} · ${((variant.size * 1e9) / 2 ** 30).toFixed(1)} GB`;
+    }
+    return title;
   }
   return formatModelDisplayName(filename);
 }
