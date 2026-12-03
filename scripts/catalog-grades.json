@@ -164,8 +164,8 @@
     "medical": 3,
     "agent": 5,
     "known": true,
-    "everyday": 44,
-    "keeps": false
+    "everyday": 53,
+    "keeps": true
   },
   "LFM3-VL-2B-Q4_K_M.gguf": {
     "overall": 5,
