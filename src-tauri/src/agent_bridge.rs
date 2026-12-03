@@ -235,6 +235,31 @@ pub(crate) fn subagents_block() -> String {
     format!("[subagents]\nmax_concurrent = {SUBAGENTS_MAX_CONCURRENT}\nlimit_behavior = \"queue\"\nmax_depth = 1\n")
 }
 
+/// How long the app waits for the helper to open a session before it says
+/// that none came. A session is created in a second or two; a first start
+/// that also reads a large folder's settings has been seen to take ten.
+pub(crate) const SESSION_START_LIMIT_SECS: u64 = 90;
+
+/// Whether the wait for a session has run out: the helper that was asked is
+/// still the one running, and it has opened none.
+pub(crate) fn session_start_is_overdue(same_helper: bool, running: bool, has_session: bool) -> bool {
+    same_helper && running && !has_session
+}
+
+/// What the helper said when it refused to open a session, in a line for a
+/// person: its message, and the detail it gave if any. The helper's own
+/// words only; nothing of the person's is in them.
+pub(crate) fn session_refused_text(msg: &Value) -> String {
+    let said = msg.pointer("/error/message").and_then(Value::as_str).unwrap_or("").trim();
+    let detail = msg.pointer("/error/data").and_then(Value::as_str).unwrap_or("").trim();
+    match (said.is_empty(), detail.is_empty()) {
+        (true, true) => "The project helper would not open a session, and gave no reason.".to_string(),
+        (false, true) => format!("The project helper would not open a session: {said}."),
+        (true, false) => format!("The project helper would not open a session: {detail}."),
+        (false, false) => format!("The project helper would not open a session: {said} ({detail})."),
+    }
+}
+
 /// The name of the helper's own folder in the person's home.
 const HELPER_DIR: &str = ".your-own-ai-build";
 /// The variable that tells the helper where its own folder is.
@@ -559,6 +584,22 @@ pub(crate) fn tool_result_cap_bytes(ctx_tokens: u64) -> usize {
 
 #[cfg(test)]
 mod tool_result_cap_tests {
+    #[test]
+    fn a_session_that_does_not_come_is_said() {
+        use serde_json::json;
+        // The helper refused, as it does with no settings to read.
+        let refused = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32000, "message": "Authentication required", "data": "no auth method id provided" } });
+        assert_eq!(super::session_refused_text(&refused), "The project helper would not open a session: Authentication required (no auth method id provided).");
+        assert_eq!(super::session_refused_text(&json!({ "error": { "message": "Internal error" } })), "The project helper would not open a session: Internal error.");
+        assert_eq!(super::session_refused_text(&json!({ "result": {} })), "The project helper would not open a session, and gave no reason.");
+        // The wait has run out only for the helper that was asked, still
+        // running, with no session.
+        assert!(super::session_start_is_overdue(true, true, false));
+        assert!(!super::session_start_is_overdue(true, true, true));
+        assert!(!super::session_start_is_overdue(false, true, false));
+        assert!(!super::session_start_is_overdue(true, false, false));
+    }
+
     #[test]
     fn the_helper_is_told_where_its_folder_is() {
         use std::ffi::OsString;
@@ -1246,6 +1287,22 @@ async fn handle_agent_message(
                 }
             });
             let _ = write_line(&state, &request).await;
+            // A helper that never answers: the page would wait without end
+            // and say nothing. After the limit, say so.
+            let waiting_app = app.clone();
+            let asked_by = state.generation.load(Ordering::SeqCst);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(SESSION_START_LIMIT_SECS)).await;
+                let bridge = waiting_app.state::<AgentBridgeState>();
+                let same_helper = bridge.generation.load(Ordering::SeqCst) == asked_by;
+                let has_session = bridge.session_id.lock().await.is_some();
+                let running = bridge.child.lock().await.is_some();
+                if session_start_is_overdue(same_helper, running, has_session) {
+                    let reason = format!("The project helper did not answer within {SESSION_START_LIMIT_SECS} seconds.");
+                    log::warn!("[agent] no session after {SESSION_START_LIMIT_SECS} s: the helper has not answered session/new");
+                    let _ = waiting_app.emit("agent-start-failed", json!({ "reason": reason }));
+                }
+            });
         }
         (None, Some(SESSION_NEW_ID)) => {
             let session_id = msg
@@ -1295,7 +1352,12 @@ async fn handle_agent_message(
                     }
                 }
                 None => {
+                    // The helper refused: said in the log and to the page,
+                    // which otherwise waits on a session that will not come.
+                    let reason = session_refused_text(&msg);
+                    log::warn!("[agent] session/new refused: {reason}");
                     let _ = app.emit("agent-log", format!("session/new failed: {}", msg));
+                    let _ = app.emit("agent-start-failed", json!({ "reason": reason }));
                 }
             }
         }

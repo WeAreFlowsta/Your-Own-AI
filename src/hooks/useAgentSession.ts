@@ -3064,6 +3064,28 @@ export function useAgentSession(props: UseAgentSessionProps) {
       }
     });
 
+    // The helper would not open a session, or never answered: the page
+    // stops waiting and says so, in the helper's words.
+    const unStartFailed = await listen<{ reason: string }>("agent-start-failed", (e) => {
+      if (!ownsAgentSession(ownerId.value)) return;
+      if (state.status !== "starting") return;
+      const reason = e.payload?.reason || "The project helper would not open a session.";
+      state.status = "stopped";
+      state.statusNote = reason;
+      // Said in the conversation: nothing else on the page shows it.
+      props.chatState.messages = [
+        ...props.chatState.messages,
+        {
+          id: uuidv4(),
+          role: "assistant",
+          content: "",
+          model: props.selectedAi.value.id,
+          aiLabel: props.selectedAi.value.label,
+          error: `This project could not be opened for work. ${reason} Close the project and open it again to try once more.`,
+        },
+      ];
+      uiLog(`[agent] the session did not start: ${String(e.payload?.reason || "").slice(0, 200)}`);
+    });
     const unExit = await listen<{ code: number | null }>("agent-exit", (e) => {
       if (!ownsAgentSession(ownerId.value)) return;
       const wasOpen = state.folderPath !== null;
@@ -3120,6 +3142,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       unTurn();
       unLog();
       unExit();
+      unStartFailed();
     };
     cleanup(() => {
       // The page's own hooks go with the page.
