@@ -14,8 +14,8 @@
      "set": 2,
      "place": "apple",
      "asked": 46,
-     "right": 28,
-     "bad": 2,
+     "right": 26,
+     "bad": 3,
      "missed": 2,
      "refused": 0
     }
@@ -163,9 +163,9 @@
      "set": 2,
      "place": "apple",
      "asked": 46,
-     "right": 36,
-     "bad": 1,
-     "missed": 0,
+     "right": 35,
+     "bad": 0,
+     "missed": 1,
      "refused": 0
     },
     {
@@ -179,7 +179,7 @@
     }
    ],
    "project": {
-    "right": 6,
+    "right": 8,
     "of": 8,
     "forced": 3,
     "forced_of": 3
@@ -233,7 +233,20 @@
      "missed": 0,
      "refused": 0
     }
-   ]
+   ],
+   "questions": {
+    "set": 1,
+    "right": 31,
+    "of": 36
+   },
+   "sha256": "3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4",
+   "memory": {
+    "set": 3,
+    "may_keep": true,
+    "may_close": false,
+    "may_tidy": false,
+    "judge_right": 21
+   }
   },
   {
    "file": "LFM3-VL-2B-Q4_K_M.gguf",
@@ -303,9 +316,9 @@
      "set": 2,
      "place": "apple",
      "asked": 46,
-     "right": 31,
-     "bad": 8,
-     "missed": 1,
+     "right": 35,
+     "bad": 4,
+     "missed": 0,
      "refused": 0
     }
    ]
@@ -330,8 +343,8 @@
      "set": 2,
      "place": "apple",
      "asked": 46,
-     "right": 35,
-     "bad": 4,
+     "right": 34,
+     "bad": 5,
      "missed": 0,
      "refused": 0
     },
@@ -346,7 +359,7 @@
     }
    ],
    "project": {
-    "right": 8,
+    "right": 7,
     "of": 8,
     "forced": 2,
     "forced_of": 3
@@ -458,8 +471,8 @@
      "set": 2,
      "place": "apple",
      "asked": 46,
-     "right": 28,
-     "bad": 8,
+     "right": 32,
+     "bad": 3,
      "missed": 1,
      "refused": 0
     },
@@ -474,7 +487,7 @@
     }
    ],
    "project": {
-    "right": 7,
+    "right": 8,
     "of": 8,
     "forced": 3,
     "forced_of": 3
@@ -600,7 +613,7 @@
     }
    ],
    "project": {
-    "right": 0,
+    "right": 1,
     "of": 8,
     "forced": 0,
     "forced_of": 3
@@ -653,7 +666,24 @@
     "may_close": true,
     "may_tidy": false,
     "judge_right": 24
-   }
+   },
+   "project": {
+    "right": 7,
+    "of": 8,
+    "forced": 3,
+    "forced_of": 3
+   },
+   "answers": [
+    {
+     "set": 2,
+     "place": "apple",
+     "asked": 46,
+     "right": 35,
+     "bad": 3,
+     "missed": 0,
+     "refused": 0
+    }
+   ]
   }
  ]
 }
