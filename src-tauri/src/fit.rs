@@ -496,6 +496,20 @@ pub fn grade(need_gb: f64, free_vram_gb: Option<f64>, free_ram_gb: f64) -> Fit {
     }
 }
 
+/// What a dense model is graded on against the card: the estimate, or
+/// what its last load on this card measured when that is less. The
+/// estimate runs high for some models (one measured 3.2 GB against an
+/// estimate of 3.7, and was graded too large for a 4 GB card it ran on in
+/// full). The measured figure is taken only where the estimate itself is
+/// within the card: a load larger than the card can measure no more than
+/// the card holds, and that is not evidence that it fits.
+pub fn card_need_gb(estimate_gb: f64, measured_gb: Option<f64>, vram_gb: f64) -> f64 {
+    match measured_gb {
+        Some(m) if m > 0.1 && m < estimate_gb && estimate_gb <= vram_gb => m,
+        _ => estimate_gb,
+    }
+}
+
 /// What a model occupies on disk: every shard of a sharded file, not just
 /// the first (the engine loads the set; the first part alone under-counts
 /// a 35B by two thirds). Missing shards count zero - the inventory marks
@@ -959,7 +973,21 @@ async fn assess_uncached(app: &AppHandle) -> Vec<ModelFit> {
             (None, Some(c)) => c.actual_gb,
             _ => need_gb,
         };
-        let mut fit = grade(ram_need_gb, free_vram_gb, free_ram_gb);
+        // A dense model that has loaded on this card at this shape is
+        // graded on what the card measured, where that is less than the
+        // estimate (see card_need_gb).
+        let card_measured = if meta.is_moe() {
+            None
+        } else {
+            crate::llm::load_calibration_read(app, &m.name)
+                .filter(|c| c.moe_cpu_layers.is_none() && c.ctx == ctx && c.matches(ctx, crate::tuning::kv_choice(app, &m.name).q8))
+                .map(|c| c.actual_gb)
+        };
+        let graded_need_gb = match free_vram_gb {
+            Some(vram) => card_need_gb(ram_need_gb, card_measured, vram),
+            None => ram_need_gb,
+        };
+        let mut fit = grade(graded_need_gb, free_vram_gb, free_ram_gb);
         let mut moe_offload = false;
         let mut moe_cpu_layers_pick: Option<u32> = None;
         // The tuned expert split replaces the automatics here too - the
@@ -1170,6 +1198,23 @@ mod tests {
         assert_eq!(grade(4.0, None, 16.0), Fit::Green);
         assert_eq!(grade(13.0, None, 16.0), Fit::Yellow);
         assert_eq!(grade(20.0, None, 16.0), Fit::Red);
+    }
+
+    #[test]
+    fn a_dense_model_that_loaded_on_the_card_is_graded_on_what_it_measured() {
+        // Estimated just over the line of a 4 GB card, measured under it.
+        assert_eq!(grade(3.67, Some(4.0), 16.0), Fit::Red);
+        assert_eq!(grade(card_need_gb(3.67, Some(3.22), 4.0), Some(4.0), 16.0), Fit::Green);
+        // No record: the estimate stands.
+        assert_eq!(card_need_gb(3.67, None, 4.0), 3.67);
+        // A higher measurement does not replace the estimate.
+        assert_eq!(card_need_gb(3.3, Some(3.5), 4.0), 3.3);
+        // An estimate larger than the card: a measurement cannot exceed
+        // what the card holds, so it proves nothing.
+        assert_eq!(card_need_gb(9.0, Some(7.0), 8.0), 9.0);
+        assert_eq!(grade(card_need_gb(9.0, Some(7.0), 8.0), Some(8.0), 16.0), Fit::Red);
+        // An implausible record is ignored.
+        assert_eq!(card_need_gb(3.67, Some(0.0), 4.0), 3.67);
     }
 
     /// Synthetic header approximating a Muse-Glimmer-class 30B MoE 2-bit

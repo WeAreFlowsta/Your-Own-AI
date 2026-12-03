@@ -426,6 +426,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   Vision, Inkling 2 Mini (two sizes, for computers with 24 GB of
   memory or more) and Spark-X2.6-4B from XHToken, a 3.5 GB model for
   computers with 8 GB of memory.
+- A model that has run in full on your graphics card is graded on what
+  it measured there. A model estimated just over the card's size was
+  marked too large, or "runs slower", on a card it ran on in full.
 - The engine is llama.cpp v1.1.0.
 - Fine-tune: a model's row on the Offline Models page shows a saved change
   at once. A change saved within a few seconds of opening the page showed
