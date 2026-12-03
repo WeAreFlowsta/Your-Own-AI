@@ -104,7 +104,7 @@
     "medical": 3,
     "agent": 3,
     "known": true,
-    "everyday": 54,
+    "everyday": 62,
     "keeps": false
   },
   "Inkling-2-Mini-UD-Q8_K_XL.gguf": {
@@ -116,7 +116,7 @@
     "medical": 3,
     "agent": 3,
     "known": true,
-    "everyday": 54,
+    "everyday": 57,
     "keeps": false
   },
   "Inkling-2-Mini-mmproj-F16.gguf": {
@@ -332,7 +332,7 @@
     "medical": 3,
     "agent": 7,
     "known": true,
-    "everyday": 68,
+    "everyday": 63,
     "keeps": false
   },
   "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-Q4_0.gguf": {
@@ -704,7 +704,7 @@
     "medical": 3,
     "agent": 5,
     "known": true,
-    "everyday": 54,
+    "everyday": 60,
     "keeps": true
   },
   "dspark-DeepSeek-V4-Flash-0731-Q8_0.gguf": {
