@@ -1075,7 +1075,7 @@ impl DirectAnswer {
     /// model kept from thinking called a tool it had no use for on a
     /// question that needed none, and with a short thought it answered.
     pub(crate) fn apply(&self, body: &mut serde_json::Value) {
-        let offers_tools = body.get("tools").and_then(|t| t.as_array()).is_some_and(|t| !t.is_empty());
+        let offers_tools = offers_tools(body);
         if offers_tools && self.keep_out.is_some() {
             if let Some(e) = self.effort {
                 body["reasoning_effort"] = serde_json::json!(e);
@@ -1092,6 +1092,29 @@ impl DirectAnswer {
             body["logit_bias"] = serde_json::json!([[t, false]]);
         }
     }
+}
+
+impl DirectAnswer {
+    /// Whether the reply to this request is opened for the model, as words
+    /// (the one-space prefill, `REPLY_PREFILL`). A template steered only by
+    /// effort writes nothing for the model's turn, so the model opens the
+    /// turn itself and picks the kind of block. Measured on such a model
+    /// with the app's instructions and a memory block before the question,
+    /// its thinking opener kept out: 0 of 8 replies began with words (it
+    /// thought without the marker, or wrote a tool block), and the
+    /// engine's stream carried nothing at all for those turns, so the chat
+    /// showed an empty reply. With the turn opened by the template, as
+    /// text: 28 of 28 streamed replies were the answer from the first
+    /// character. Not with tools offered: a reply opened as words cannot
+    /// call one.
+    pub(crate) fn opens_reply_as_text(&self, body: &serde_json::Value) -> bool {
+        self.keep_out.is_some() && !offers_tools(body)
+    }
+}
+
+/// Whether a request body offers the model tools.
+fn offers_tools(body: &serde_json::Value) -> bool {
+    body.get("tools").and_then(|t| t.as_array()).is_some_and(|t| !t.is_empty())
 }
 
 /// The controls for a direct answer, given what the model's template takes.
@@ -1304,20 +1327,21 @@ pub(crate) fn template_forces_thought_in(dir: &std::path::Path, model_name: &str
 /// Everything a chat turn does to be answered without thinking, applied to
 /// a request body whose `messages` are built: the engine's budget / effort
 /// (chat_turn_reasoning_controls) and, for a template that forces a
-/// thought, the empty-thought prefill. One shape for the app's chat turn
+/// thought or leaves the model to open its own turn, the prefill. One shape for the app's chat turn
 /// and the truth matrix's chat legs, so the matrix asks the way the app
-/// asks (10-22: the matrix kept reporting "thought first despite the
+/// asks (the matrix kept reporting "thought first despite the
 /// no-thinking ask" for a model the app had already fixed). Returns
-/// whether a thought was prefilled.
+/// whether the reply was prefilled.
 pub(crate) fn apply_no_think(body: &mut serde_json::Value, dir: &std::path::Path, model: &str) -> bool {
-    chat_turn_reasoning_controls(model).apply(body);
-    let forced = template_forces_thought_in(dir, model);
-    if forced {
+    let controls = chat_turn_reasoning_controls(model);
+    controls.apply(body);
+    let prefill = template_forces_thought_in(dir, model) || controls.opens_reply_as_text(body);
+    if prefill {
         if let Some(arr) = body["messages"].as_array_mut() {
-            arr.push(serde_json::json!({ "role": "assistant", "content": EMPTY_THOUGHT_PREFILL }));
+            arr.push(serde_json::json!({ "role": "assistant", "content": REPLY_PREFILL }));
         }
     }
-    forced
+    prefill
 }
 
 /// `apply_no_think` for a model in the app's own models folder.
@@ -1328,10 +1352,12 @@ pub(crate) fn apply_no_think_here(body: &mut serde_json::Value, model: &str) -> 
     }
 }
 
-/// The assistant prefill that closes a forced thought: one space, which the
-/// template wraps as an empty thinking block followed by the reply's first
-/// character. The stream drops the leading whitespace it produces.
-pub(crate) const EMPTY_THOUGHT_PREFILL: &str = " ";
+/// The assistant prefill that starts a reply for the model: one space. A
+/// template that forces a thought wraps it as an empty thinking block
+/// followed by the reply's first character; a template that leaves the
+/// model to open its own turn writes the turn's opening, as text, in
+/// front of it. The stream drops the leading whitespace it produces.
+pub(crate) const REPLY_PREFILL: &str = " ";
 
 /// How much memory the chat engine may use to keep the states of past
 /// prompts, in MiB: a sixteenth of the machine's memory, at least 512 and
@@ -7642,13 +7668,20 @@ pub async fn stream_chat_completion(
     // A template that always opens a thought and has no switch: prefill an
     // empty one for chat turns, so the reply starts with words (see
     // model_forces_thought). Report turns leave the thought open.
-    let prefilled_thought = online_model.is_none()
-        && external_model.is_none()
-        && !should_think
-        && model_forces_thought(&model_name);
+    // The same prefill opens the reply as words for a template that leaves
+    // the model to open its own turn (see opens_reply_as_text); a chat turn
+    // offers no tools.
+    let local_chat_turn = online_model.is_none() && external_model.is_none() && !should_think;
+    let forced_thought = local_chat_turn && model_forces_thought(&model_name);
+    let opened_as_text = local_chat_turn && !forced_thought && chat_turn_reasoning_controls(&model_name).opens_reply_as_text(&serde_json::Value::Null);
+    let prefilled_thought = forced_thought || opened_as_text;
     if prefilled_thought {
-        all_messages.push(serde_json::json!({ "role": "assistant", "content": EMPTY_THOUGHT_PREFILL }));
-        log::info!("[LLM] empty thought prefilled for '{}' - its template opens a thinking block with no switch", model_name);
+        all_messages.push(serde_json::json!({ "role": "assistant", "content": REPLY_PREFILL }));
+        if forced_thought {
+            log::info!("[LLM] empty thought prefilled for '{}' - its template opens a thinking block with no switch", model_name);
+        } else {
+            log::info!("[LLM] reply opened as text for '{}' - its template leaves the model to open its own turn", model_name);
+        }
     }
     let mut body = serde_json::json!({
         "model": model_name,
@@ -9337,6 +9370,22 @@ mod load_turn_tests {
         assert_eq!(direct_answer_for(Some("low"), None), DirectAnswer { budget: None, effort: Some("low"), keep_out: None });
         // An opener means nothing for a template the budget already reaches.
         assert_eq!(direct_answer_for(None, Some(5)), plain);
+    }
+
+    #[test]
+    fn a_reply_is_opened_as_text_for_a_template_that_leaves_the_turn_to_the_model() {
+        use super::direct_answer_for;
+        let effort_only = direct_answer_for(Some("none"), Some(200008));
+        let no_tools = serde_json::json!({ "messages": [] });
+        let tools = serde_json::json!({ "tools": [{ "type": "function" }] });
+        // No tools offered: the reply is opened for it.
+        assert!(effort_only.opens_reply_as_text(&no_tools));
+        assert!(effort_only.opens_reply_as_text(&serde_json::json!({ "tools": [] })));
+        // Tools offered: the model opens its own turn, so it can call one.
+        assert!(!effort_only.opens_reply_as_text(&tools));
+        // Opener not known, or a template the budget reaches: nothing is opened.
+        assert!(!direct_answer_for(Some("low"), None).opens_reply_as_text(&no_tools));
+        assert!(!direct_answer_for(None, None).opens_reply_as_text(&no_tools));
     }
 
     #[test]
