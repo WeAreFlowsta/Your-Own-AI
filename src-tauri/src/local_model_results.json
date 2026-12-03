@@ -179,7 +179,7 @@
     }
    ],
    "project": {
-    "right": 8,
+    "right": 6,
     "of": 8,
     "forced": 3,
     "forced_of": 3
@@ -192,6 +192,72 @@
     "judge_right": 25
    },
    "sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"
+  },
+  {
+   "file": "Inkling-2-Mini-UD-Q4_K_XL.gguf",
+   "project": {
+    "right": 3,
+    "of": 8,
+    "forced": 3,
+    "forced_of": 3
+   },
+   "answers": [
+    {
+     "set": 2,
+     "place": "card",
+     "asked": 46,
+     "right": 29,
+     "bad": 1,
+     "missed": 0,
+     "refused": 0
+    }
+   ],
+   "questions": {
+    "set": 1,
+    "right": 35,
+    "of": 36
+   },
+   "sha256": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3",
+   "memory": {
+    "set": 3,
+    "may_keep": false,
+    "may_close": false,
+    "may_tidy": false,
+    "judge_right": 0
+   }
+  },
+  {
+   "file": "Inkling-2-Mini-UD-Q8_K_XL.gguf",
+   "project": {
+    "right": 4,
+    "of": 8,
+    "forced": 3,
+    "forced_of": 3
+   },
+   "answers": [
+    {
+     "set": 2,
+     "place": "card",
+     "asked": 46,
+     "right": 26,
+     "bad": 2,
+     "missed": 0,
+     "refused": 0
+    }
+   ],
+   "questions": {
+    "set": 1,
+    "right": 35,
+    "of": 36
+   },
+   "sha256": "2da51788d43a17e1f033bec420fa83ba9cb87ac1f0130dc9135a4d2ed2678b68",
+   "memory": {
+    "set": 3,
+    "may_keep": false,
+    "may_close": false,
+    "may_tidy": false,
+    "judge_right": 0
+   }
   },
   {
    "file": "LFM2.5-8B-A1B-Q4_K_M.gguf",
@@ -361,7 +427,7 @@
    "project": {
     "right": 7,
     "of": 8,
-    "forced": 2,
+    "forced": 3,
     "forced_of": 3
    }
   },
@@ -438,14 +504,14 @@
      "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 36,
-     "bad": 1,
+     "right": 35,
+     "bad": 3,
      "missed": 1,
      "refused": 0
     }
    ],
    "project": {
-    "right": 8,
+    "right": 7,
     "of": 8,
     "forced": 3,
     "forced_of": 3
@@ -646,9 +712,9 @@
     }
    ],
    "project": {
-    "right": 7,
+    "right": 8,
     "of": 8,
-    "forced": 1,
+    "forced": 3,
     "forced_of": 3
    }
   },
@@ -681,6 +747,15 @@
      "right": 35,
      "bad": 3,
      "missed": 0,
+     "refused": 0
+    },
+    {
+     "set": 2,
+     "place": "card",
+     "asked": 46,
+     "right": 35,
+     "bad": 3,
+     "missed": 1,
      "refused": 0
     }
    ]
