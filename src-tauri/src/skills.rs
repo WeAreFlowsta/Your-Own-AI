@@ -65,11 +65,7 @@ pub struct SkillInfo {
 
 /// `~/.your-own-ai-build/skills` - created on first use.
 pub(crate) fn skills_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|e| format!("cannot resolve home dir: {e}"))?;
-    let dir = home.join(".your-own-ai-build").join("skills");
+    let dir = crate::agent_bridge::helper_home(app)?.join("skills");
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create skills folder: {e}"))?;
     Ok(dir)
 }
