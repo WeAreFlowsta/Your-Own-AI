@@ -20,6 +20,7 @@ import { AgentWorkingBox, type AgentHeadline } from './AgentWorkingBox';
 import ThinkingMark from './ThinkingMark';
 import LiquidMetalButton from './LiquidMetalButton';
 import GivenPanel from './GivenPanel';
+import { LOOK_FURTHER } from '../utils/openOffer';
 import { invoke } from '@tauri-apps/api/core';
 import { givenLineWords, type Sent, hasMemoryToShow } from '../utils/givenLine';
 import { useMoreMemoryControls } from '../utils/memoryMore';
@@ -125,11 +126,14 @@ const BsTerminalIcon = component$(() => (
 interface ChatMessageProps {
   message: Message;
   isLast?: boolean;
+  /** Memory gave this reply only the closest of what it found: the reply
+   *  ends with the offer to go through the rest. */
+  offerFurther?: boolean;
   onRetry$?: QRL<(originalContent: string | undefined) => void>;
   onGround$?: QRL<() => void>;
   onScrollNeeded$?: QRL<() => void>;
   /** Redo this turn on the other side ("Try online" / "Redo on your device"). */
-  onRouteRetry$?: QRL<(target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper') => void>;
+  onRouteRetry$?: QRL<(target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further') => void>;
   /** Whether this AI may go online at all (auto online-offline mode). */
   canRouteOnline?: boolean;
   /** This AI carries tools (a direct reply offers them). */
@@ -327,7 +331,7 @@ interface ActionBarProps {
   theme: 'light' | 'dark';
   onGround$?: QRL<() => void>;
   isLast?: boolean;
-  onRouteRetry$?: QRL<(target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper') => void>;
+  onRouteRetry$?: QRL<(target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further') => void>;
   canRouteOnline?: boolean;
   /** This AI carries tools (a direct reply offers them). */
   canUseTools?: boolean;
@@ -1792,6 +1796,21 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                 <p class="mt-1 pl-0 md:pl-10 lg:pl-10 text-xs text-[var(--text-muted)]">
                   Stopped here - kept in your records as far as it got.
                 </p>
+              )}
+              {/* An open offer (utils/openOffer.ts) at the end of the reply
+                  it belongs to: one button, no sentence; pressing sends its
+                  words as the person's message. */}
+              {props.offerFurther && props.onRouteRetry$ && !props.message.isLoading && (
+                <div class="mt-3 pl-0 md:pl-10 lg:pl-10" data-testid="open-offer" data-offer="look-further">
+                  <LiquidMetalButton
+                    variant="secondary"
+                    testId="open-offer-take"
+                    class="h-9 px-4 sm:px-5 text-[0.9375rem]"
+                    onClick$={() => props.onRouteRetry$!('look-further')}
+                  >
+                    {LOOK_FURTHER.label}
+                  </LiquidMetalButton>
+                </div>
               )}
               {codeData && !props.isDesktop && isCodePanelOpen.value && (
                 <div class="mt-2 pl-2 md:pl-10 lg:pl-10">

@@ -29,7 +29,9 @@ interface ConversationViewProps {
   /** Marks the end of real content (before the turn spacer) - the
    *  follow-the-tip scroll keeps this in view while an agent turn works. */
   tipRef?: Signal<HTMLDivElement | undefined>;
-  retry$: QRL<(id: string, target?: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper') => void>;
+  /** The reply that ends with the offer to look further, if any. */
+  furtherFor?: string;
+  retry$: QRL<(id: string, target?: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further') => void>;
   canRouteOnline: boolean;
   /** This AI carries tools: a direct reply offers "Answer again with tools". */
   canUseTools?: boolean;
@@ -50,6 +52,7 @@ interface ConversationViewProps {
 export default component$<ConversationViewProps>(({
   messages,
   earlierBeingRead,
+  furtherFor,
   messagesEndRef,
   onPermissionRespond$,
   onPermissionOffscreen$,
@@ -87,6 +90,7 @@ export default component$<ConversationViewProps>(({
           key={message.id}
           message={message}
           isLast={index === messages.length - 1}
+          offerFurther={!!furtherFor && message.id === furtherFor}
           onPermissionRespond$={onPermissionRespond$}
           onPermissionOffscreen$={onPermissionOffscreen$}
           onOpenTerminal$={onOpenTerminal$}
@@ -97,7 +101,7 @@ export default component$<ConversationViewProps>(({
           agentRulesFile={agentRulesFile}
           onUndoTurn$={onUndoTurn$}
           onRetry$={message.id ? $(() => retry$(message.id!)) : undefined}
-          onRouteRetry$={message.id ? $((target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper') => retry$(message.id!, target)) : undefined}
+          onRouteRetry$={message.id ? $((target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further') => retry$(message.id!, target)) : undefined}
           canRouteOnline={canRouteOnline}
           canUseTools={canUseTools}
           onGround$={message.groundingSource && message.id ? $(() => onGround$?.(message.id!)) : undefined}

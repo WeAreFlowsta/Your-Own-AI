@@ -13,8 +13,10 @@
 export interface OpenOffer {
   /** Which offer it is. */
   id: string;
-  /** On the button, and sent as the person's message when pressed. */
+  /** Sent as the person's message when the button is pressed. */
   say: string;
+  /** The words on the button. */
+  label: string;
   /** Short answers that take the offer, besides its own words. Lower
    *  case, no punctuation. */
   takes: string[];
@@ -29,7 +31,8 @@ const YES = [
 /** After a reply that was given only the closest of what memory found. */
 export const LOOK_FURTHER: OpenOffer = {
   id: "look-further",
-  say: "Look further",
+  say: "Dig deeper",
+  label: "Dig Deeper",
   takes: [
     "look further", "look farther", "look deeper", "look again", "look harder", "look more", "look some more", "keep looking", "keep searching", "keep going",
     "search further", "search more", "search deeper", "search again", "search harder", "dig deeper", "dig further", "check further", "check again", "try again",
