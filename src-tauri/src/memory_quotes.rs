@@ -223,7 +223,12 @@ pub struct Checked {
 pub(crate) fn offer_further(given: Option<&GivenRecord>, check: &QuoteCheck, reply: &str) -> bool {
     let Some(g) = given.filter(|g| g.search.ran && g.search.closest_only) else { return false };
     let said: String = fold(reply).into_iter().collect();
-    let says_so = ["look further", "closest results", "closest result", "look deeper", "search further"].iter().any(|p| said.contains(p));
+    // The reply says the answer is not there, in the words it was asked to
+    // use or in its own ("there is no record in these exchanges"): a reply
+    // that named figures from what it was given while saying so was
+    // counted as having used them, and nothing was offered.
+    let says_so = ["look further", "closest results", "closest result", "look deeper", "search further"].iter().any(|p| said.contains(p))
+        || crate::memory_reply_check::says_not_there(reply);
     let used = check.quoted.iter().any(|q| *q) || g.more.get("used").and_then(serde_json::Value::as_bool) == Some(true);
     says_so || !used
 }
@@ -388,6 +393,11 @@ mod tests {
         let (mut g, c) = closest(vec![false, false, false]);
         g.more.insert("used".into(), serde_json::Value::Bool(true));
         assert!(!offer_further(Some(&g), &c, "The oven goes on the left."));
+        // It says the answer is not there in its own words, and names
+        // figures from what it was given while saying so.
+        let (mut g, c) = closest(vec![false, false, false]);
+        g.more.insert("used".into(), serde_json::Value::Bool(true));
+        assert!(offer_further(Some(&g), &c, "The search results do not mention a specific price for it. We discussed hot cross buns at $4.50 each, but there is no record in these exchanges of that price."));
         // Everything found was given: there is nothing further to look at.
         let all = record(ran(3, 3));
         assert!(!offer_further(Some(&all), &QuoteCheck { quoted: vec![false; 3], not_given: Vec::new(), quotes: 0 }, "You can ask me to look further."));

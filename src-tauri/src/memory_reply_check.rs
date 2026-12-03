@@ -243,6 +243,13 @@ const NOT_THERE: &[&str] = &[
     "does not state", "doesn't state", "does not give", "doesn't give", "does not mention", "doesn't mention", "do not mention", "don't mention", "do not show", "don't show", "does not appear", "doesn't appear", "never set", "was never",
 ];
 
+/// Whether a reply says, in any of the ways replies do, that what was asked
+/// is not in what it was given.
+pub(crate) fn says_not_there(reply: &str) -> bool {
+    let r = reply.to_lowercase();
+    NOT_THERE.iter().any(|p| r.contains(p))
+}
+
 /// A reply to a greeting nobody gave: short, opens like one, and says
 /// nothing of what was asked.
 fn greets(reply: &str) -> bool {
