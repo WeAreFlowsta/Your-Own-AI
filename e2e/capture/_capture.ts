@@ -86,6 +86,7 @@ async function x11Pointer(): Promise<Pointer> {
     screen: async () => { const [w, h] = xdo("getdisplaygeometry").split(" ").map(Number); return { w, h }; },
     glide: async (x, y, ms) => {
       const from = at, t0 = Date.now();
+      if (ms <= 0) ms = Math.min(1300, Math.max(450, 350 + Math.hypot(x - from.x, y - from.y) * 0.45));
       for (;;) {
         const t = Math.min(1, (Date.now() - t0) / Math.max(1, ms));
         const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -110,13 +111,20 @@ function ffmpegInput(r: Rect, mouse: boolean): string[] {
     : ["-f", "x11grab", "-framerate", "60", "-video_size", `${r.w}x${r.h}`, "-draw_mouse", mouse ? "1" : "0", "-i", `${process.env.DISPLAY ?? ":0"}+${r.x},${r.y}`];
 }
 
-/** NVENC when this ffmpeg has it (the 5080 box), else x264. Near-lossless
- *  either way: the edit compresses, the take should not. */
+/** NVENC when it encodes here (the 5080 box), else x264. Near-lossless
+ *  either way: the edit compresses, the take should not. Listed is not
+ *  enough: an ffmpeg newer than the NVIDIA driver lists h264_nvenc and
+ *  then cannot open it, so one frame is encoded to find out. */
 function encoderArgs(): string[] {
   const pick = process.env.YOAI_CAPTURE_ENCODER;
   let nvenc = pick === "nvenc";
   if (!pick) {
-    try { nvenc = execFileSync("ffmpeg", ["-hide_banner", "-encoders"], { encoding: "utf8" }).includes("h264_nvenc"); } catch { /* x264 */ }
+    try {
+      execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=size=256x256", "-frames:v", "1", "-c:v", "h264_nvenc", "-f", "null", "-"], { stdio: "ignore", timeout: 20_000 });
+      nvenc = true;
+    } catch {
+      console.log("capture: NVENC does not encode here (an NVIDIA driver older than this ffmpeg needs?) - x264");
+    }
   }
   return nvenc
     ? ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "16", "-b:v", "0", "-pix_fmt", "yuv420p"]
@@ -155,7 +163,9 @@ export class Take {
       throw new Error(`capture: the ${W}x${H} client area at ${area.x},${area.y} runs off the ${screen.w}x${screen.h} screen; see e2e/CAPTURE.md`);
     }
     const out = resolve(dir, `${flow}.mp4`);
-    const rec = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...ffmpegInput(area, true), ...encoderArgs(), out], { stdio: ["pipe", "inherit", "inherit"] });
+    const rec = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...ffmpegInput(area, true), ...encoderArgs(),
+      // fragmented: a take cut short (a failed step, a killed run) still plays up to its last second
+      "-movflags", "+frag_keyframe+empty_moov+default_base_moof", out], { stdio: ["pipe", "inherit", "inherit"] });
     const t0 = Date.now();
     await new Promise((r) => setTimeout(r, 1000)); // first frames before the first move
     console.log(`capture: recording ${W}x${H} at ${area.x},${area.y} -> ${out}`);
@@ -193,7 +203,7 @@ export class Take {
   async moveTo(sel: string, ms?: number) {
     if (!this.pointer) return;
     const c = await this.center(sel);
-    await this.pointer.glide(c.x, c.y, ms ?? 650);
+    await this.pointer.glide(c.x, c.y, ms ?? 0); // 0: paced by distance
     this.log("move", sel, c.x - this.area.x, c.y - this.area.y);
   }
 
@@ -216,6 +226,48 @@ export class Take {
     await this.pointer.up();
     this.log("click", sel);
     await this.hold(250);
+  }
+
+  /** Replaces a text field's value the way a person does: click in, select it all, type at a typing pace,
+   *  then Tab away, which commits it (the welcome names save on change). */
+  async type(sel: string, text: string, msPerChar = 85) {
+    await this.click(sel);
+    // Select what is there (the selection shows, as a person's would), then type over it. The characters are set
+    // through the field's own value setter with the events typing fires: WebDriver key input lands after the old
+    // text in WebView2, whatever the selection.
+    await browser.execute((s: string) => (document.querySelector(s) as HTMLInputElement).select(), sel);
+    await this.hold(450);
+    const put = (s: string, v: string, done: boolean) => {
+      const el = document.querySelector(s) as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      if (done) el.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    for (let i = 1; i <= text.length; i++) {
+      await browser.execute(put, sel, text.slice(0, i), false);
+      await this.hold(msPerChar + Math.round(Math.random() * 40));
+    }
+    await this.hold(300);
+    await browser.execute(put, sel, text, true);
+    this.log("type", sel);
+  }
+
+  /** Types into a contenteditable composer at a typing pace (its input handler reads the text; driver key events
+   *  do not reach it). */
+  async typeEditable(sel: string, text: string, msPerChar = 45) {
+    await this.click(sel);
+    for (let i = 1; i <= text.length; i++) {
+      await browser.execute((s: string, t: string, ch: string) => {
+        const el = document.querySelector(s) as HTMLElement;
+        el.focus();
+        el.textContent = t;
+        const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+        const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(r);
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: ch }));
+      }, sel, text.slice(0, i), text[i - 1]);
+      await this.hold(msPerChar + Math.round(Math.random() * 30));
+    }
+    this.log("type", sel);
   }
 
   /** Drags a range input's thumb to a step, with the real button held. */
@@ -246,19 +298,24 @@ export class Take {
     this.log("drag", sel, at(to) - this.area.x, y - this.area.y);
   }
 
-  /** A full-size still of the capture area, without the cursor. */
+  private grabs: Promise<unknown>[] = [];
+
+  /** A full-size still of the capture area, without the cursor. Grabbed
+   *  beside the take, which goes on moving: a still is no pause. */
   async still(name: string) {
     const file = resolve(this.dir, "stills", `${name}.png`);
+    this.log("still", name);
     if (!this.pointer) {
       await browser.saveScreenshot(file);
-    } else {
-      execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...ffmpegInput(this.area, false), "-frames:v", "1", file], { timeout: 20_000 });
+      return;
     }
-    this.log("still", name);
+    const grab = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...ffmpegInput(this.area, false), "-frames:v", "1", file], { stdio: "ignore" });
+    this.grabs.push(new Promise((r) => { grab.on("exit", r); grab.on("error", r); }));
   }
 
   async stop() {
     await this.hold(1000);
+    await Promise.all(this.grabs);
     if (this.rec) {
       const done = new Promise((r) => this.rec!.on("exit", r));
       this.rec.stdin!.write("q"); // ffmpeg finishes the file cleanly on q

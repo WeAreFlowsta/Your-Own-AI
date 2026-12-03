@@ -3,14 +3,48 @@
 // WebDriver server, never in a release build), wipes the scratch profile,
 // and runs every spec in e2e/specs. Screenshots land in e2e/shots.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { SevereServiceError } from "webdriverio";
 
 const here = resolve(import.meta.dirname ?? ".");
 export const SHOTS = resolve(here, "shots");
-const PROFILE = resolve(here, "profile");
-const launcher = resolve(here, process.platform === "win32" ? "launch-app.cmd" : "launch-app.sh");
+const WIN = process.platform === "win32";
+/** A page of the app: WebView2 serves it from http://tauri.localhost, WebKit from tauri://localhost. */
+export const appUrl = (path: string) => (WIN ? "http://tauri.localhost" : "tauri://localhost") + path;
+// YOAI_E2E_HOME moves it (launch-app.sh reads the same variable): on Windows
+// WebView2 and the keystore fail in a profile path near 260 characters.
+const PROFILE = resolve(process.env.YOAI_E2E_HOME || resolve(here, "profile"));
+// YOAI_E2E_KEEP=1: the profile is kept between runs (a video shoot's AIs, conversations and memory); without it
+// every run starts empty. Point YOAI_E2E_HOME at the shoot's own folder when keeping.
+const KEEP = !!process.env.YOAI_E2E_KEEP;
+/**
+ * Linux and macOS start the app through launch-app.sh. Windows starts the
+ * binary itself: Node will not spawn a .cmd without a shell (EINVAL), so
+ * the isolated profile is the environment the service passes to the app.
+ * Its real path, links resolved: the app finds its resources beside it, and
+ * Windows loads nothing from a path over 260 characters (a target folder
+ * linked to a short one keeps them under).
+ */
+const appExe = resolve(here, "..", "src-tauri", "target", "debug", "app.exe");
+const launcher = WIN ? (existsSync(appExe) ? realpathSync.native(appExe) : appExe) : resolve(here, "launch-app.sh");
+const windowsAppEnv: Record<string, string> = WIN
+  ? {
+      USERPROFILE: PROFILE,
+      APPDATA: resolve(PROFILE, "AppData", "Roaming"),
+      LOCALAPPDATA: resolve(PROFILE, "AppData", "Local"),
+      // a test launch never downloads a model (launch-app.sh sets the same)
+      YOAI_BLOCK_MODEL_DOWNLOADS: "1",
+      ...(process.env.YOAI_E2E_CPU_ONLY ? { FLOWSTA_CPU_ONLY: "1" } : {}),
+      // YOAI_E2E_ONLINE: the staging proxy and an unanswered Vault port (see launch-app.sh)
+      ...(process.env.YOAI_E2E_ONLINE
+        ? {
+            YOAI_PROXY_URL: process.env.YOAI_PROXY_URL || "https://yoai-model-proxy-staging-386500392150.us-central1.run.app",
+            YOAI_VAULT_PORT: process.env.YOAI_VAULT_PORT || "27990",
+          }
+        : {}),
+    }
+  : {};
 
 /**
  * Each spec file is its own session, and the service ends the app between
@@ -19,10 +53,12 @@ const launcher = resolve(here, process.platform === "win32" ? "launch-app.cmd" :
  * sessions and the next spec's model had no room. Kill, by pid, every
  * process whose program lives in src-tauri/bin and whose parent is not a
  * live test app (the desktop's session manager adopts orphans, so a parent
- * of 1 is not the test). Linux and macOS; Windows later.
+ * of 1 is not the test). On Windows an orphan also keeps the app's
+ * inherited sockets, the WebDriver port among them, so the next session's
+ * app cannot open it.
  */
 function reapSidecars() {
-  if (process.platform === "win32") return;
+  if (WIN) return reapWindowsSidecars();
   try {
     const bin = resolve(here, "..", "src-tauri", "bin") + "/";
     // The CUDA engine runs from the scratch profile's engines folder
@@ -40,6 +76,39 @@ function reapSidecars() {
       const from = args.startsWith(bin) ? bin : args.startsWith(profileBin) && /llama-server|holochain|lair-keystore/.test(args.slice(profileBin.length).split(" ")[0]) ? profileBin : null;
       if (from && !liveApps.has(ppid)) {
         try { process.kill(Number(pid), "SIGTERM"); console.log(`e2e: reaped orphaned sidecar ${pid}: ${args.slice(from.length, from.length + 60)}`); } catch { /* gone */ }
+      }
+    }
+  } catch (e) {
+    console.warn("e2e: sidecar reap skipped:", (e as Error).message);
+  }
+}
+
+/**
+ * Windows: every process started from this checkout's src-tauri (links
+ * resolved: a debug build runs its sidecars from the source folder) or from
+ * the scratch profile (the linked CUDA engine) whose parent is not a live
+ * test app. The installed app's own processes live elsewhere and are left.
+ * At the end of a run (endOfRun) nothing of the run is live: the service
+ * ends the last test app only after onComplete, so it is ended here, and
+ * every sidecar with it.
+ */
+function reapWindowsSidecars(endOfRun = false) {
+  try {
+    const out = execFileSync("powershell.exe", ["-NoProfile", "-Command",
+      "Get-CimInstance Win32_Process | Where-Object ExecutablePath | Select-Object ProcessId,ParentProcessId,ExecutablePath | ConvertTo-Json -Compress"], { encoding: "utf8" });
+    const rows = ([] as { ProcessId: number; ParentProcessId: number; ExecutablePath: string }[]).concat(JSON.parse(out || "[]"));
+    const real = (p: string) => { try { return realpathSync.native(p).toLowerCase(); } catch { return p.toLowerCase(); } };
+    const src = real(resolve(here, "..", "src-tauri")) + "\\";
+    const profile = PROFILE.toLowerCase() + "\\";
+    const app = real(launcher);
+    const apps = rows.filter((r) => real(r.ExecutablePath) === app).map((r) => r.ProcessId);
+    if (endOfRun) for (const pid of apps) { try { process.kill(pid); } catch { /* gone */ } }
+    const liveApps = new Set(endOfRun ? [] : apps);
+    for (const r of rows) {
+      const p = r.ExecutablePath.toLowerCase();
+      const ours = real(r.ExecutablePath).startsWith(src) || p.startsWith(profile);
+      if (ours && real(r.ExecutablePath) !== app && !liveApps.has(r.ParentProcessId)) {
+        try { process.kill(r.ProcessId); console.log(`e2e: reaped orphaned sidecar ${r.ProcessId}: ${r.ExecutablePath.split("\\").pop()}`); } catch { /* gone */ }
       }
     }
   } catch (e) {
@@ -101,7 +170,7 @@ function holdIdleLock() {
 
 /**
  * Windows: what launch-app.sh does per launch on Linux, done once per run
- * (cmd cannot write JSON safely). The scratch profile reads the person's
+ * (the app is started directly, with no script around it). The scratch profile reads the person's
  * real models folder (their own settings' modelsDir, else the default) and,
  * with YOAI_E2E_WITH_CUDA, links their installed engines folder (a
  * junction: no admin rights needed). Nothing is downloaded or written there.
@@ -111,16 +180,22 @@ function seedWindowsProfile() {
   const realData = resolve(process.env.APPDATA, "com.solar.yourowai");
   const testData = resolve(PROFILE, "AppData", "Roaming", "com.solar.yourowai");
   mkdirSync(testData, { recursive: true });
+  mkdirSync(resolve(PROFILE, "AppData", "Local"), { recursive: true });
   if (process.env.YOAI_E2E_WITH_MODELS) {
     let models = process.env.YOAI_E2E_MODELS_DIR ?? "";
     if (!models) {
       try { models = JSON.parse(readFileSync(resolve(realData, "settings.json"), "utf8")).modelsDir ?? ""; } catch { /* no settings */ }
     }
-    writeFileSync(resolve(testData, "settings.json"), JSON.stringify({ modelsDir: models || resolve(realData, "models") }));
+    // A kept profile (YOAI_E2E_KEEP) keeps its own settings: only the models folder is set in them.
+    const file = resolve(testData, "settings.json");
+    let settings: Record<string, unknown> = {};
+    if (KEEP) try { settings = JSON.parse(readFileSync(file, "utf8")); } catch { /* none yet */ }
+    writeFileSync(file, JSON.stringify({ ...settings, modelsDir: models || resolve(realData, "models") }));
   }
   if (process.env.YOAI_E2E_WITH_CUDA) {
     const engines = process.env.YOAI_E2E_ENGINES_DIR ?? resolve(realData, "engines");
-    if (existsSync(engines)) symlinkSync(engines, resolve(testData, "engines"), "junction");
+    if (existsSync(resolve(testData, "engines"))) { /* a kept profile is already linked */ }
+    else if (existsSync(engines)) symlinkSync(engines, resolve(testData, "engines"), "junction");
     else console.warn(`e2e: no engines folder at ${engines} - the bundled engine runs (install CUDA in the app first)`);
   }
 }
@@ -159,6 +234,7 @@ export const config: WebdriverIO.Config = {
         captureBackendLogs: true,
         captureFrontendLogs: true,
         startTimeout: 90_000,
+        env: windowsAppEnv,
       },
     ],
   ],
@@ -181,13 +257,18 @@ export const config: WebdriverIO.Config = {
     reapSidecars();
     // YOAI_E2E_KEEP_PROFILE=1 starts from the scratch profile as the last
     // run left it (a long history already loaded and read).
-    if (!process.env.YOAI_E2E_KEEP_PROFILE) rmSync(PROFILE, { recursive: true, force: true });
+    if (!KEEP && !process.env.YOAI_E2E_KEEP_PROFILE) rmSync(PROFILE, { recursive: true, force: true });
     rmSync(SHOTS, { recursive: true, force: true });
     mkdirSync(SHOTS, { recursive: true });
     seedWindowsProfile();
   },
   before: async function () {
     activateWindow();
+    // The service otherwise checks window focus before every element
+    // lookup through a page bridge this app does not carry: 5 s each, which
+    // left 10 s of stillness before every move in a take. A switch to the
+    // window it is on tells the service the window is chosen.
+    await browser.switchToWindow(await browser.getWindowHandle());
   },
   beforeTest: async function () {
     // Something else on the desktop may have taken focus mid-run.
@@ -195,9 +276,11 @@ export const config: WebdriverIO.Config = {
   },
   async onComplete() {
     idleInhibitor?.kill();
-    // The last session's servers outlive it by a moment: none stays behind.
+    // The last session's servers outlive it by a moment (afterSession can run before the
+    // service has ended the last app): none stays behind.
     await new Promise((r) => setTimeout(r, 3_000));
-    reapSidecars();
+    if (WIN) reapWindowsSidecars(true);
+    else reapSidecars();
   },
   afterSession() {
     reapSidecars();

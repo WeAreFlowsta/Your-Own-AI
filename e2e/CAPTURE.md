@@ -38,7 +38,7 @@ Settings (environment variables):
 |---|---|
 | `YOAI_CAPTURE_MODEL` | the model a take uses (file name, e.g. `LFM2.5-8B-A1B-Q4_K_M.gguf`) |
 | `YOAI_CAPTURE_WIDTH` / `YOAI_CAPTURE_HEIGHT` | the client area, physical pixels (default 1920 x 1080) |
-| `YOAI_CAPTURE_ENCODER` | `nvenc` or `x264` (default: NVENC when ffmpeg lists it) |
+| `YOAI_CAPTURE_ENCODER` | `nvenc` or `x264` (default: NVENC when a test frame encodes) |
 | `YOAI_CAPTURE_DRY` | no recording, no real pointer: driver clicks and WebDriver screenshots, to check a take's steps on a machine that cannot record |
 | `YOAI_E2E_MODELS_DIR` / `YOAI_E2E_ENGINES_DIR` | override where the real models / engines are read from |
 
@@ -65,16 +65,25 @@ git --version; node --version; cargo --version; gh --version; ffmpeg -hide_banne
 ```
 
 `node` must be 20 or newer. The ffmpeg line should list `h264_nvenc` on an
-NVIDIA card. WebView2 ships with Windows 11. `gh auth login` once (the
+NVIDIA card; it encodes only with a driver as new as that ffmpeg needs
+(9.0 wants 610 or newer), else the take falls back to x264. WebView2 ships with Windows 11. `gh auth login` once (the
 engine download below uses it).
 
 ### 2. The repository and its downloaded parts
+
+Clone to a short path such as `C:\code\Your-Own-AI`. The MSVC linker,
+WebView2 and Windows' process launch all stop at 260 characters, and the
+build, the scratch profile and the bundled programs all live under the
+checkout.
 
 ```powershell
 git clone https://github.com/WeAreFlowsta/Your-Own-AI.git
 cd Your-Own-AI
 npm ci
 ```
+
+npm 11 leaves out install scripts it has not been told to allow (esbuild,
+sharp, edgedriver, geckodriver); none is needed here.
 
 The bundled binaries are not in git; fetch the same ones the release build
 uses (the versions are in `.github/workflows/build-release.yml`: the llama
@@ -119,6 +128,13 @@ The take records a 1920x1080 client area, so the screen must be bigger than
 that plus the window's title bar: a 1440p or 4K monitor (a 1080p screen
 cannot fit it; the take stops and says so).
 
+On a 1080p screen, record the largest 16:9 area that clears the title bar
+and the taskbar, and scale it up in the edit (1.09x):
+
+```powershell
+$env:YOAI_CAPTURE_WIDTH = "1760"; $env:YOAI_CAPTURE_HEIGHT = "990"
+```
+
 Windows' display scale decides how the app LOOKS at that size:
 
 | Monitor / scale | App layout | Looks like |
@@ -138,7 +154,7 @@ While a take records:
 
 ### 6. First run: prove the harness, then take
 
-The UI tests have not yet run on Windows. Run one spec first:
+Run one spec first, to prove the harness on this machine:
 
 ```powershell
 node e2e/run.mjs models --spec e2e/specs/models/offline-models.e2e.ts
@@ -151,17 +167,32 @@ $env:YOAI_CAPTURE_MODEL = "<model file name>"
 node e2e/run.mjs capture --spec e2e/capture/finetune.capture.ts
 ```
 
-Afterwards, check Task Manager for a leftover `llama-server` from
-`src-tauri\bin` (the sidecar cleanup between sessions runs on Linux and
-macOS only so far) and end it.
+A run ends the sidecars a finished session leaves behind, and any left
+from an interrupted run when the next one starts.
 
 ### If something fails
 
-- **The app never starts / the service cannot launch the `.cmd`:**
-  `e2e/launch-app.cmd` has not run on Windows before. Check the WebdriverIO
-  log; the service may need `appBinaryPath` pointed at
-  `src-tauri\target\debug\app.exe` with the scratch-profile variables set
-  another way.
+- **`LNK1104: cannot open file`, "WebView2 error ... Catastrophic
+  failure", or "The system cannot find the path specified" for
+  `llama-server` / `lair-keystore` in the app's log
+  (`<profile>\AppData\Local\com.solar.yourowai\logs`):** a path past 260
+  characters. Move the checkout to a short path and rebuild. Where it
+  cannot move: build with `CARGO_TARGET_DIR` set to a short folder
+  linked from `src-tauri\target` (a junction), from a short junction to
+  the checkout (a debug build finds its programs in the source folder it
+  was built from), and set `YOAI_E2E_HOME` to a short folder for the
+  scratch profile.
+- **The page never leaves the chat page:** a spec opened a
+  `tauri://localhost/...` URL; on Windows pages are
+  `http://tauri.localhost/...`. Use `appUrl()` from `wdio.conf.ts`.
+- **"Tauri core.invoke not available after 5s timeout" warnings, a take
+  standing still for 10 s before each move:** the service's window check
+  is back (the app carries only the embedded driver, not the page bridge
+  it needs). `wdio.conf.ts`'s `before` hook turns it off by choosing the
+  window; check that it still does.
+- **A notification in the frame:** toasts draw over every window,
+  pinned or not. Do not disturb on, and nothing else posting
+  notifications while the take records.
 - **Clicks land in the wrong place:** the pointer helper
   (`e2e/capture/pointer-win.ps1`) works in physical pixels and the page
   positions are CSS pixels x `devicePixelRatio`. If a run's moves are off
