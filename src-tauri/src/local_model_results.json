@@ -390,6 +390,39 @@
    ]
   },
   {
+   "file": "medgemma-2-E4B-it-Q4_K_M.gguf",
+   "sha256": "05504e11c3876b474142ef414604e72b179eb4e826f68887b9be90b7265c470d",
+   "questions": {
+    "set": 1,
+    "right": 34,
+    "of": 36
+   },
+   "memory": {
+    "set": 3,
+    "may_keep": false,
+    "may_close": false,
+    "may_tidy": false,
+    "judge_right": 19
+   },
+   "project": {
+    "right": 5,
+    "of": 8,
+    "forced": 3,
+    "forced_of": 3
+   },
+   "answers": [
+    {
+     "set": 2,
+     "place": "card",
+     "asked": 46,
+     "right": 37,
+     "bad": 2,
+     "missed": 0,
+     "refused": 0
+    }
+   ]
+  },
+  {
    "file": "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
    "questions": {
     "set": 1,
