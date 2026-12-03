@@ -475,6 +475,15 @@ async fn look(app: &AppHandle, force: bool, key: &[u8; 32], llm: &crate::llm::LL
             report.exchanges.push(serde_json::json!({ "conversation": conv.started_at, "seq": person.seq, "verdict": "settled", "kept": false }));
             continue;
         };
+        // An email or web address that only the AI wrote is not kept on
+        // its say: a model makes such things up, and memory would then
+        // hand the invention back as something known.
+        if address_only_the_ai_wrote(&written.statement, lines.iter().filter(|l| l.by_person).map(|l| l.text.as_str())).is_some() {
+            report.nothing += 1;
+            log::info!("[memory keeping] not kept: the item holds an address the person never wrote in that conversation");
+            report.exchanges.push(serde_json::json!({ "conversation": conv.started_at, "seq": person.seq, "verdict": "settled", "kept": false, "why": "address" }));
+            continue;
+        }
         let by = format!("ai:{}", w.ai);
         let audience = w.project.clone().map(|project| Audience::Project { project });
         let ptr = crate::memory_block::Ptr { c: conv.started_at, s: person.seq, t: person.at, a: 0, b: 0 };
@@ -491,6 +500,34 @@ async fn look(app: &AppHandle, force: bool, key: &[u8; 32], llm: &crate::llm::LL
     report.left_in_queue = waiting.len();
     write_queue(app, &waiting);
     Ok(report)
+}
+
+/// The email and web addresses written in a text, lowercased, without the
+/// punctuation around them.
+pub(crate) fn addresses_in(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for word in text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '(' | ')' | '[' | ']' | '"' | '\'' | ',' | ';')) {
+        let w = word.trim_matches(|c: char| matches!(c, '.' | ':' | '!' | '?' | '*' | '_' | '`')).to_lowercase();
+        if w.len() < 4 {
+            continue;
+        }
+        let email = w.split_once('@').is_some_and(|(name, host)| !name.is_empty() && host.contains('.') && !host.starts_with('.') && !host.contains('@'));
+        let web = w.starts_with("http://") || w.starts_with("https://") || w.starts_with("www.");
+        if (email || web) && !out.contains(&w) {
+            out.push(w);
+        }
+    }
+    out
+}
+
+/// An address in a statement the AI wrote that the person wrote nowhere in
+/// the conversation: the first such, or None. A web address is compared
+/// without its scheme, "www." and a closing slash.
+pub(crate) fn address_only_the_ai_wrote<'a>(statement: &str, person_said: impl Iterator<Item = &'a str>) -> Option<String> {
+    let bare = |a: &str| a.trim_start_matches("https://").trim_start_matches("http://").trim_start_matches("www.").trim_end_matches('/').to_string();
+    let theirs: Vec<String> = person_said.flat_map(addresses_in).map(|a| bare(&a)).collect();
+    let said = statement.to_string();
+    addresses_in(&said).into_iter().find(|a| !theirs.contains(&bare(a)))
 }
 
 /// Keep something as an AI: not confirmed by the person, in the change
@@ -609,6 +646,24 @@ pub(crate) fn start(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_address_only_the_ai_wrote_is_not_kept() {
+        use super::{address_only_the_ai_wrote, addresses_in};
+        assert_eq!(addresses_in("Write to careers@example.org, or see https://Example.org/jobs."), vec!["careers@example.org", "https://example.org/jobs"]);
+        assert!(addresses_in("Meet at 4 pm @ the hall. Version 2.1 is out.").is_empty());
+        // The person gave the address: the item may be kept.
+        let person = ["my work address is dana@northfield.example, use that one"];
+        assert_eq!(address_only_the_ai_wrote("Their work address is dana@northfield.example.", person.iter().copied()), None);
+        // The AI supplied one the person never wrote.
+        assert_eq!(address_only_the_ai_wrote("Applications go to careers@northfield.example.", person.iter().copied()), Some("careers@northfield.example".to_string()));
+        // A web address counts the same way, however it is written.
+        let person = ["the page is www.northfield.example/jobs"];
+        assert_eq!(address_only_the_ai_wrote("The jobs page is https://northfield.example/jobs/.", person.iter().copied()), None);
+        assert!(address_only_the_ai_wrote("See https://northfield.example/apply.", person.iter().copied()).is_some());
+        // No address at all: nothing to hold back.
+        assert_eq!(address_only_the_ai_wrote("The audit is on 22 January.", person.iter().copied()), None);
+    }
+
     use super::*;
 
     #[test]

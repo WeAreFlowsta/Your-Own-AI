@@ -235,8 +235,60 @@ pub(crate) fn subagents_block() -> String {
     format!("[subagents]\nmax_concurrent = {SUBAGENTS_MAX_CONCURRENT}\nlimit_behavior = \"queue\"\nmax_depth = 1\n")
 }
 
+/// How long the app waits for the helper to open a session before it says
+/// that none came. A session is created in a second or two; a first start
+/// that also reads a large folder's settings has been seen to take ten.
+pub(crate) const SESSION_START_LIMIT_SECS: u64 = 90;
+
+/// Whether the wait for a session has run out: the helper that was asked is
+/// still the one running, and it has opened none.
+pub(crate) fn session_start_is_overdue(same_helper: bool, running: bool, has_session: bool) -> bool {
+    same_helper && running && !has_session
+}
+
+/// What the helper said when it refused to open a session, in a line for a
+/// person: its message, and the detail it gave if any. The helper's own
+/// words only; nothing of the person's is in them.
+pub(crate) fn session_refused_text(msg: &Value) -> String {
+    let said = msg.pointer("/error/message").and_then(Value::as_str).unwrap_or("").trim();
+    let detail = msg.pointer("/error/data").and_then(Value::as_str).unwrap_or("").trim();
+    match (said.is_empty(), detail.is_empty()) {
+        (true, true) => "The project helper would not open a session, and gave no reason.".to_string(),
+        (false, true) => format!("The project helper would not open a session: {said}."),
+        (true, false) => format!("The project helper would not open a session: {detail}."),
+        (false, false) => format!("The project helper would not open a session: {said} ({detail})."),
+    }
+}
+
+/// The name of the helper's own folder in the person's home.
+const HELPER_DIR: &str = ".your-own-ai-build";
+/// The variable that tells the helper where its own folder is.
+pub(crate) const HELPER_HOME_VAR: &str = "YOUR_OWN_AI_BUILD_HOME";
+
+/// The helper's own folder (its settings, sessions, skills, tool list):
+/// the one named in `YOUR_OWN_AI_BUILD_HOME` when that is set, else
+/// `.your-own-ai-build` in the home folder.
+pub(crate) fn helper_home_from(named: Option<std::ffi::OsString>, home: &std::path::Path) -> std::path::PathBuf {
+    match named.filter(|n| !n.is_empty()) {
+        Some(n) => std::path::PathBuf::from(n),
+        None => home.join(HELPER_DIR),
+    }
+}
+
+/// The helper's own folder for this app. The app writes the helper's
+/// settings there and starts the helper with the folder named to it, so
+/// the two always agree. Left to itself the helper finds its folder from
+/// the environment's home, and the app from the system's record of it: on
+/// Windows those can differ (a redirected profile), and a helper that read
+/// another folder found no settings and refused to open a session
+/// ("Authentication required"), with nothing shown.
+pub(crate) fn helper_home(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let home = app.path().home_dir().map_err(|e| format!("cannot resolve home dir: {}", e))?;
+    Ok(helper_home_from(std::env::var_os(HELPER_HOME_VAR), &home))
+}
+
 fn ensure_agent_model_entry(
-    home: &std::path::Path,
+    helper_home: &std::path::Path,
     slug: &str,
     agent_ctx: u64,
     plan_ctx: u64,
@@ -244,7 +296,7 @@ fn ensure_agent_model_entry(
     web_allowed: bool,
 ) -> Result<(), String> {
     let inference_port = crate::ports::inference();
-    let config_path = home.join(".your-own-ai-build").join("config.toml");
+    let config_path = helper_home.join("config.toml");
     let existing = std::fs::read_to_string(&config_path).unwrap_or_default();
     let header = format!("[model.{}]", slug);
     // The key this run's Build helper sends, so the endpoint knows its own
@@ -428,8 +480,8 @@ fn splice_toml_key(content: &str, header: &str, key: &str, line: &str) -> String
 /// the command, so the judge call carries nothing it hasn't seen; offline
 /// AIs judge locally for free) with `prompt_type = "just_command"` so only
 /// the command itself is judged, never the transcript.
-fn ensure_agent_permission_config(home: &std::path::Path) -> Result<(), String> {
-    let config_path = home.join(".your-own-ai-build").join("config.toml");
+fn ensure_agent_permission_config(helper_home: &std::path::Path) -> Result<(), String> {
+    let config_path = helper_home.join("config.toml");
     let content = std::fs::read_to_string(&config_path).unwrap_or_default();
     let content = splice_toml_key(&content, "[ui]", "permission_mode", "permission_mode = \"ask\"");
     let content = splice_toml_key(&content, "[auto_mode]", "classifier", "classifier = \"model\"");
@@ -451,8 +503,8 @@ pub(crate) fn compact_config_line(auto: bool) -> String {
     format!("auto_compact_threshold_percent = {}", if auto { AUTO_COMPACT_AT } else { 100 })
 }
 
-fn ensure_agent_compact_config(home: &std::path::Path, auto: bool) -> Result<(), String> {
-    let config_path = home.join(".your-own-ai-build").join("config.toml");
+fn ensure_agent_compact_config(helper_home: &std::path::Path, auto: bool) -> Result<(), String> {
+    let config_path = helper_home.join("config.toml");
     let content = std::fs::read_to_string(&config_path).unwrap_or_default();
     let content = splice_toml_key(&content, "[session]", "auto_compact_threshold_percent", &compact_config_line(auto));
     if let Some(parent) = config_path.parent() {
@@ -532,6 +584,36 @@ pub(crate) fn tool_result_cap_bytes(ctx_tokens: u64) -> usize {
 
 #[cfg(test)]
 mod tool_result_cap_tests {
+    #[test]
+    fn a_session_that_does_not_come_is_said() {
+        use serde_json::json;
+        // The helper refused, as it does with no settings to read.
+        let refused = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32000, "message": "Authentication required", "data": "no auth method id provided" } });
+        assert_eq!(super::session_refused_text(&refused), "The project helper would not open a session: Authentication required (no auth method id provided).");
+        assert_eq!(super::session_refused_text(&json!({ "error": { "message": "Internal error" } })), "The project helper would not open a session: Internal error.");
+        assert_eq!(super::session_refused_text(&json!({ "result": {} })), "The project helper would not open a session, and gave no reason.");
+        // The wait has run out only for the helper that was asked, still
+        // running, with no session.
+        assert!(super::session_start_is_overdue(true, true, false));
+        assert!(!super::session_start_is_overdue(true, true, true));
+        assert!(!super::session_start_is_overdue(false, true, false));
+        assert!(!super::session_start_is_overdue(true, false, false));
+    }
+
+    #[test]
+    fn the_helper_is_told_where_its_folder_is() {
+        use std::ffi::OsString;
+        use std::path::Path;
+        let home = Path::new("/home/someone");
+        // Nothing named: the folder in the home folder.
+        assert_eq!(super::helper_home_from(None, home), home.join(".your-own-ai-build"));
+        assert_eq!(super::helper_home_from(Some(OsString::new()), home), home.join(".your-own-ai-build"));
+        // A folder named in the environment is the one both use.
+        assert_eq!(super::helper_home_from(Some(OsString::from("/elsewhere/helper")), home), Path::new("/elsewhere/helper"));
+        // The variable is the one the helper reads.
+        assert_eq!(super::HELPER_HOME_VAR, "YOUR_OWN_AI_BUILD_HOME");
+    }
+
     use super::tool_result_cap_bytes;
 
     #[test]
@@ -659,10 +741,7 @@ pub async fn start_build_agent(
     // the serving window - handed to the harness as its env tier.
     let mut tool_result_cap: Option<usize> = None;
     if let Some(slug) = &model {
-        let home = app_handle
-            .path()
-            .home_dir()
-            .map_err(|e| format!("cannot resolve home dir: {}", e))?;
+        let home = helper_home(&app_handle)?;
         // context_window = the SERVING model's window per slot (an online
         // Sol session has a million-token window; a local one has the
         // loaded size - the agent's compaction must believe the truth).
@@ -873,6 +952,8 @@ pub async fn start_build_agent(
     };
     let mut command = crate::webview_env::strip_shell(app_handle.shell().command(&binary))
         .args(["--disallowed-tools", &disallowed, "agent", "stdio"])
+        // The helper reads its settings where the app wrote them.
+        .env(HELPER_HOME_VAR, helper_home(&app_handle)?)
         .current_dir(std::path::PathBuf::from(&cwd));
     if let Some(cap) = tool_result_cap {
         // The harness's env tier for its MCP inline cap (above the user
@@ -1206,6 +1287,22 @@ async fn handle_agent_message(
                 }
             });
             let _ = write_line(&state, &request).await;
+            // A helper that never answers: the page would wait without end
+            // and say nothing. After the limit, say so.
+            let waiting_app = app.clone();
+            let asked_by = state.generation.load(Ordering::SeqCst);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(SESSION_START_LIMIT_SECS)).await;
+                let bridge = waiting_app.state::<AgentBridgeState>();
+                let same_helper = bridge.generation.load(Ordering::SeqCst) == asked_by;
+                let has_session = bridge.session_id.lock().await.is_some();
+                let running = bridge.child.lock().await.is_some();
+                if session_start_is_overdue(same_helper, running, has_session) {
+                    let reason = format!("The project helper did not answer within {SESSION_START_LIMIT_SECS} seconds.");
+                    log::warn!("[agent] no session after {SESSION_START_LIMIT_SECS} s: the helper has not answered session/new");
+                    let _ = waiting_app.emit("agent-start-failed", json!({ "reason": reason }));
+                }
+            });
         }
         (None, Some(SESSION_NEW_ID)) => {
             let session_id = msg
@@ -1255,7 +1352,12 @@ async fn handle_agent_message(
                     }
                 }
                 None => {
+                    // The helper refused: said in the log and to the page,
+                    // which otherwise waits on a session that will not come.
+                    let reason = session_refused_text(&msg);
+                    log::warn!("[agent] session/new refused: {reason}");
                     let _ = app.emit("agent-log", format!("session/new failed: {}", msg));
+                    let _ = app.emit("agent-start-failed", json!({ "reason": reason }));
                 }
             }
         }
@@ -1559,12 +1661,7 @@ pub async fn read_agent_task_logs(
     let (Some(folder), Some(session)) = (folder, session) else {
         return Ok(Default::default());
     };
-    let home = app_handle
-        .path()
-        .home_dir()
-        .map_err(|e| format!("cannot resolve home dir: {}", e))?;
-    let dir = home
-        .join(".your-own-ai-build")
+    let dir = helper_home(&app_handle)?
         .join("sessions")
         .join(session_dir_encode(&folder))
         .join(&session)

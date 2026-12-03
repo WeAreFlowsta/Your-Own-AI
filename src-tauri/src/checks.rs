@@ -17,7 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 /// Bump when the script or hook JSON changes; written into the files so a
 /// stale copy is recognized and replaced.
@@ -28,8 +28,7 @@ const SCRIPT_PS1: &str = "your-own-ai-checks.ps1";
 pub const LAST_JSON: &str = "your-own-ai-checks.last.json";
 
 fn hooks_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let home = app.path().home_dir().map_err(|e| format!("cannot resolve home dir: {e}"))?;
-    let dir = home.join(".your-own-ai-build").join("hooks");
+    let dir = crate::agent_bridge::helper_home(app)?.join("hooks");
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create hooks folder: {e}"))?;
     Ok(dir)
 }

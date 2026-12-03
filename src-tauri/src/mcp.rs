@@ -111,11 +111,7 @@ pub struct SyncDecl {
 }
 
 fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|e| format!("cannot resolve home dir: {e}"))?;
-    let dir = home.join(".your-own-ai-build");
+    let dir = crate::agent_bridge::helper_home(app)?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create agent folder: {e}"))?;
     Ok(dir.join("mcp-servers.json"))
 }
@@ -1024,7 +1020,7 @@ pub struct StartFailure {
 #[tauri::command]
 pub async fn mcp_start_failures(names: Vec<String>) -> Result<Vec<StartFailure>, String> {
     let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from) else { return Ok(vec![]) };
-    let dir = home.join(".your-own-ai-build").join("logs").join("mcp");
+    let dir = crate::agent_bridge::helper_home_from(std::env::var_os(crate::agent_bridge::HELPER_HOME_VAR), &home).join("logs").join("mcp");
     let mut out = vec![];
     for name in names {
         let p = dir.join(format!("{name}.stderr.log"));

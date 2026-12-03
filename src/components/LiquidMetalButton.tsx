@@ -17,7 +17,12 @@ export default component$<{
   title?: string;
   /** Stable hook for the UI tests (e2e/): rendered as data-testid. */
   testId?: string;
-}>(({ onClick$, class: className, disabled = false, type = "button", variant = "primary", title, testId }) => {
+  /** What the button is called when its words are an icon alone, and
+   *  whether the part it opens is open: both reach the page, for people
+   *  who use a screen reader. */
+  "aria-label"?: string;
+  "aria-expanded"?: boolean;
+}>(({ onClick$, class: className, disabled = false, type = "button", variant = "primary", title, testId, "aria-label": ariaLabel, "aria-expanded": ariaExpanded }) => {
   const variantClass =
     variant === "secondary" ? "btn-secondary-metal" :
     variant === "danger" ? "btn-danger-metal" :
@@ -29,6 +34,8 @@ export default component$<{
       onClick$={onClick$}
       disabled={disabled}
       title={title}
+      aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
       data-testid={testId}
       class={`btn-liquid-metal ${variantClass} ${className || ""}${disabled ? " opacity-50 cursor-not-allowed" : ""}`}
     >
