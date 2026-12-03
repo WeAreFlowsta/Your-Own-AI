@@ -899,6 +899,54 @@
     "everyday": 44,
     "keeps": false
   },
+  "medgemma-2-26B-A4B-it-Q4_K_M.gguf": {
+    "overall": 5,
+    "coding": 3,
+    "reasoning": 6,
+    "math": 4,
+    "vision": 8,
+    "medical": 9,
+    "agent": 1,
+    "known": true,
+    "everyday": 44,
+    "keeps": false
+  },
+  "medgemma-2-26B-A4B-it-mmproj-Q8_0.gguf": {
+    "overall": 5,
+    "coding": 3,
+    "reasoning": 6,
+    "math": 4,
+    "vision": 6,
+    "medical": 6,
+    "agent": 1,
+    "known": true,
+    "everyday": 44,
+    "keeps": false
+  },
+  "medgemma-2-E4B-it-Q4_K_M.gguf": {
+    "overall": 5,
+    "coding": 3,
+    "reasoning": 6,
+    "math": 4,
+    "vision": 8,
+    "medical": 8,
+    "agent": 1,
+    "known": true,
+    "everyday": 44,
+    "keeps": false
+  },
+  "medgemma-2-E4B-it-mmproj-Q8_0.gguf": {
+    "overall": 5,
+    "coding": 3,
+    "reasoning": 6,
+    "math": 4,
+    "vision": 6,
+    "medical": 6,
+    "agent": 1,
+    "known": true,
+    "everyday": 44,
+    "keeps": false
+  },
   "medgemma-27b-it-Q4_K_M.gguf": {
     "overall": 6,
     "coding": 3,

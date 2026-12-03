@@ -1231,7 +1231,7 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
     return p ? { f: p.family, v: p.variant } : null;
   };
   const medicalPick =
-    pickFor(f => f.capabilities.includes('medical'), 'medical', 'medgemma',
+    pickFor(f => f.capabilities.includes('medical'), 'medical', 'medgemma-2',
       { specialist: 0, quality: 1, balanced: 2, fast: 3 }) ??
     pickFor(f => f.capabilities.includes('reasoning') || f.capabilities.includes('chat'), 'overall');
   const medicalIsSpecialist = medicalPick !== null && medicalPick.f.capabilities.includes('medical');

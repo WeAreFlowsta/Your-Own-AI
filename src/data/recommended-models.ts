@@ -448,6 +448,32 @@ export const VISION_PROJECTORS: CapabilityModel[] = [
     size: 0.8,
   },
   {
+    id: 'medgemma-2-e4b-vision',
+    name: 'MedGemma 2 E4B vision',
+    role: 'vision-projector',
+    description:
+      'Lets MedGemma 2 E4B see medical images you attach - X-rays, skin photos, scans. Needs the MedGemma 2 E4B model downloaded.',
+    // Saved under our model-first name (upstream is mmproj-first): the key
+    // "medgemma-2-e4b-it" prefixes the model filename for pairing.
+    filename: 'medgemma-2-E4B-it-mmproj-Q8_0.gguf',
+    downloadUrl:
+      'https://huggingface.co/ggml-org/medgemma-2-E4B-it-GGUF/resolve/d0468cf62617bbcdb51df0e5b82733c3b9d1fe19/mmproj-medgemma-2-E4B-it-Q8_0.gguf',
+    size: 0.56,
+    sha256: '86798ce6d3173405129548f89a0f61f1ef136e30c5d1d54fccdfcece9b3e4f4a',
+  },
+  {
+    id: 'medgemma-2-26b-vision',
+    name: 'MedGemma 2 26B vision',
+    role: 'vision-projector',
+    description:
+      'Lets MedGemma 2 26B see medical images you attach - X-rays, skin photos, scans. Needs the MedGemma 2 26B model downloaded.',
+    filename: 'medgemma-2-26B-A4B-it-mmproj-Q8_0.gguf',
+    downloadUrl:
+      'https://huggingface.co/ggml-org/medgemma-2-26B-A4B-it-GGUF/resolve/bfce49924963e47b2cbe54da9efbd354b8f25635/mmproj-medgemma-2-26B-A4B-it-Q8_0.gguf',
+    size: 0.81,
+    sha256: '251a354550621f4f24eda36fdc5dea35f9fd475f8bfde35433228d6d5fc3e592',
+  },
+  {
     id: 'qwythos-9b-vision',
     name: 'Qwythos 9B vision',
     role: 'vision-projector',
@@ -1763,6 +1789,61 @@ export const modelFamilies: ModelFamily[] = [
             quantization: '4-bit',
           },
         },
+        quantization: 'Q4_K_M',
+      },
+    ],
+  },
+  {
+    // MedGemma 2 (Google, 2026-12-03): Gemma 4 E4B and 26B-A4B with no
+    // change to the architecture, trained for medical text and images.
+    // ggml-org's conversions, pre-flighted 2026-12-04. The E4B ran the
+    // whole matrix on a 4 GB card; the 26B is the Gemma 4 26B layout (128
+    // experts, 8 in use) and splits between the card and main memory.
+    id: 'medgemma-2',
+    maker: 'Google',
+    quantizedBy: 'ggml-org',
+    contextWindow: 131072,
+    released: '2026-12-03',
+    name: 'MedGemma 2',
+    description:
+      "Google's newest open medical models, built on Gemma 4 - discuss your own health records, lab results, and medical images (X-rays, skin photos, scans) privately on your device. For understanding and preparing questions, not diagnosis.",
+    category: 'specialist',
+    recommended: false,
+    capabilities: ['medical', 'analysis', 'reasoning'],
+    traits: ['new'],
+    modality: { in: ['text', 'vision'], out: ['text'] },
+    license: {
+      id: 'hai-def',
+      name: 'Health AI Developer Foundations terms',
+      url: 'https://developers.google.com/health-ai-developer-foundations/terms',
+      notice:
+        'HAI-DEF is provided under and subject to the Health AI Developer Foundations Terms of Use.',
+      points: [
+        'Not for clinical use: no diagnosing or treating patients. Use it to understand your own results and prepare questions for your doctor.',
+        'Restricted uses in the Health AI Developer Foundations Prohibited Use Policy apply.',
+        'These same terms pass to anyone you share the model with.',
+      ],
+    },
+    variants: [
+      {
+        parameterCount: 'E4B',
+        size: 5.65,
+        minRAM: 16,
+        downloadUrl:
+          'https://huggingface.co/ggml-org/medgemma-2-E4B-it-GGUF/resolve/d0468cf62617bbcdb51df0e5b82733c3b9d1fe19/medgemma-2-E4B-it-Q4_K_M.gguf',
+        filename: 'medgemma-2-E4B-it-Q4_K_M.gguf',
+        sha256: '05504e11c3876b474142ef414604e72b179eb4e826f68887b9be90b7265c470d',
+        quantization: 'Q4_K_M',
+      },
+      {
+        parameterCount: '26B-A4B (MoE)',
+        size: 17.55,
+        minRAM: 32,
+        contextWindow: 262144,
+        downloadUrl:
+          'https://huggingface.co/ggml-org/medgemma-2-26B-A4B-it-GGUF/resolve/bfce49924963e47b2cbe54da9efbd354b8f25635/medgemma-2-26B-A4B-it-Q4_K_M.gguf',
+        filename: 'medgemma-2-26B-A4B-it-Q4_K_M.gguf',
+        sha256: 'ea0cc30939ea64910a74dcf191fcde9fb4ce84c352d907a05e9f1b95ec7cd17d',
         quantization: 'Q4_K_M',
       },
     ],

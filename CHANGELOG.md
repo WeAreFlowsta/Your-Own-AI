@@ -432,6 +432,12 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   Vision, Inkling 2 Mini (two sizes, for computers with 24 GB of
   memory or more) and Spark-X2.6-4B from XHToken, a 3.5 GB model for
   computers with 8 GB of memory.
+- **MedGemma 2 is in the catalog.** Google's new medical models, built
+  on Gemma 4, in two sizes: E4B (5.7 GB, for computers with 16 GB of
+  memory) and 26B (17.6 GB, for 32 GB), each with a vision add-on for
+  X-rays, skin photos and scans. Health questions on Auto go to it when
+  it is downloaded, and stay on your computer. MedGemma 1.5 and 27B stay
+  listed. For understanding and preparing questions, not diagnosis.
 - A model that has run in full on your graphics card is graded on what
   it measured there. A model estimated just over the card's size was
   marked too large, or "runs slower", on a card it ran on in full.
