@@ -45,8 +45,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **You can see what memory gave.** The line under a reply opens the
   messages that were given for it, each in its conversation.
 - **When memory holds nothing on it, the AI says so.** It can then look
-  further: press Look further, or say it, and everything the search found
-  is given.
+  further: press Dig Deeper under the reply, or ask it to look further,
+  and everything the search found is given.
 - **Remember, where you are.** Press Remember under a reply, select words
   and keep only those, or say "remember that" in the chat. A Kept line
   shows what was kept, with Undo. "Forget that" and "that's right" work the

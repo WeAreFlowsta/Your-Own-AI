@@ -8,7 +8,6 @@ import InitialView from './InitialView';
 import ConversationView from './ConversationView';
 import SelectionRemember from './SelectionRemember';
 import { ChatInputBar, type ReplyOffer } from './ChatInputBar';
-import { LOOK_FURTHER } from '../utils/openOffer';
 import { lastKnownEntitled } from '../utils/entitlement';
 import { Message, SelectedAiModel, ChatAction, AttachedFile, AttachedImage } from '../types';
 
@@ -238,10 +237,12 @@ export default component$<ChatContainerProps>((props) => {
             : lastReply.buildOffer
               ? { messageId: lastReply.id, kind: 'build' }
               : lastReply.lookFurther
-                ? { messageId: lastReply.id, kind: 'look-further', say: LOOK_FURTHER.say }
+                ? { messageId: lastReply.id, kind: 'look-further' }
                 : null
       : null;
 
+  // The offer to look further is drawn at the end of its reply
+  // (ChatMessage), not above the message box.
   // Show InitialView when there are no messages
   // (WelcomeModal handles first-time setup, banner handles errors when submitting without models)
   if (messages.length === 0) {
@@ -289,6 +290,7 @@ export default component$<ChatContainerProps>((props) => {
           messages={props.messages}
           messagesEndRef={props.messagesEndRef}
           earlierBeingRead={props.earlierBeingRead}
+          furtherFor={replyOffer?.kind === 'look-further' ? replyOffer.messageId : undefined}
           onPermissionRespond$={props.onPermissionRespond$}
           onPermissionOffscreen$={props.onPermissionOffscreen$}
           onOpenTerminal$={props.onOpenTerminal$}
@@ -356,7 +358,7 @@ export default component$<ChatContainerProps>((props) => {
           handleSubmit$={props.handleSubmit$}
           isLoading={props.isLoading}
           aiSwitchLocked={props.aiSwitchLocked}
-          replyOffer={replyOffer}
+          replyOffer={replyOffer?.kind === 'look-further' ? null : replyOffer}
           onReplyOffer$={props.retry$}
           stopChat$={props.stopChat$}
           currentPlaceholder={props.currentPlaceholder}

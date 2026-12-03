@@ -1,8 +1,8 @@
-// "Look further", on the built app with the made-up bakery history, on a
+// "Dig Deeper" (the offer to look further), on the built app with the made-up bakery history, on a
 // computer that reads slowly (a debug build told its reading speed):
 // memory gives a reply only the closest of what it found and tells the
-// model so; when the reply did not have what it needed, one button above
-// the message box offers to look further. Pressing it sends its words as
+// model so; when the reply did not have what it needed, one button at
+// the end of the reply offers to look further. Pressing it sends its words as
 // the person's message and that question is searched again with everything
 // found. Saying it in other words does the same. Any other message is an
 // ordinary message and the offer is gone.
@@ -124,13 +124,13 @@ describe("look further, when memory gave only the closest results", () => {
     this.timeout(2_400_000);
     const first = await untilOffered();
     const button = await $('[data-testid="open-offer-take"]');
-    expect(await button.getText()).toBe("Look further");
+    expect(await button.getText()).toBe("Dig Deeper");
     // One button, no sentence.
-    expect((await (await offer()).getText()).trim()).toBe("Look further");
+    expect((await (await offer()).getText()).trim()).toBe("Dig Deeper");
     await shot("look-further-offered");
     await browser.execute((e) => (e as HTMLElement).click(), button);
     await browser.waitUntil(async () => (await userMessages()).length === 2, { timeout: 30_000, timeoutMsg: "pressing the offer sent no message" });
-    expect((await userMessages())[1]).toContain("Look further");
+    expect((await userMessages())[1]).toContain("Dig deeper");
     await waitForReplyDone(900_000);
     const again = await lastSearch(2);
     console.log(`e2e: LOOK FURTHER after the press: given ${again.given} of ${again.found}, closest only ${again.closest_only === true}`);
@@ -138,7 +138,7 @@ describe("look further, when memory gave only the closest results", () => {
     expect(again.given!).toBeGreaterThan(first.given);
     // It is recorded as the person's own message, as typed.
     const entries = await recorded();
-    expect(entries.filter((e) => e.role === "user").map((e) => e.content.trim())).toEqual([first.question, "Look further"]);
+    expect(entries.filter((e) => e.role === "user").map((e) => e.content.trim())).toEqual([first.question, "Dig deeper"]);
     // Everything was given: there is nothing further to offer.
     expect(await (await offer()).isExisting()).toBe(false);
   });
