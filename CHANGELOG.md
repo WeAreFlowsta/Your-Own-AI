@@ -44,6 +44,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   to the AI with their dates.
 - **You can see what memory gave.** The line under a reply opens the
   messages that were given for it, each in its conversation.
+- **An address the AI made up is not kept.** An item an AI keeps after
+  a conversation is held back when it quotes an email or web address you
+  wrote nowhere in that conversation. You can still keep it yourself.
 - **When memory holds nothing on it, the AI says so.** It can then look
   further: press Dig Deeper under the reply, or ask it to look further,
   and everything the search found is given.
@@ -432,6 +435,13 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - A model that has run in full on your graphics card is graded on what
   it measured there. A model estimated just over the card's size was
   marked too large, or "runs slower", on a card it ran on in full.
+- A project that cannot be opened for work says why. When the helper
+  would not start a session, or did not answer, the project stayed at
+  starting with nothing shown. On Windows with a redirected profile
+  folder the helper could not find its settings at all, and no project
+  session started; the app now tells it where they are.
+- The button under a reply that shows which model answered has a name
+  for screen readers.
 - The engine is llama.cpp v1.1.0.
 - Fine-tune: a model's row on the Offline Models page shows a saved change
   at once. A change saved within a few seconds of opening the page showed
