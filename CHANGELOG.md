@@ -413,7 +413,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   setup, where it used to finish and look as it did before. A model that
   will not load no longer puts the blame on its Fine-tune settings alone.
 - Apple Silicon: the MLX version of Gemma 4 E4B is no longer offered; it
-  did not load. The standard version is unchanged. An MLX model that
+  did not load. A copy downloaded earlier is removed when the app
+  starts, so that model's chats are no longer sent to it first. The
+  standard version is unchanged. An MLX model that
   stops during a load is now reported at once, not after two minutes.
 - **What we measured for a model is on its card.** A model's Technical
   details on the Offline Models page now show how it did on our own

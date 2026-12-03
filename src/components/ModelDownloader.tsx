@@ -38,6 +38,7 @@ import {
   type Capability,
   traitInfo,
   capabilityInfo,
+  variantTitle,
 } from '../data/recommended-models';
 import { modelManager, type DownloadProgress } from '../utils/modelManager';
 import { refreshCatalogModes } from '../utils/modelCache';
@@ -718,7 +719,7 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
     store.error = null;
     rememberActiveDownload({
       familyId,
-      familyName: `${hit.family.name} ${hit.variant.parameterCount}`,
+      familyName: variantTitle(hit.family.name, hit.variant.parameterCount),
       filename: draft.filename,
       modelFilename,
       stage: 'draft',
@@ -977,7 +978,7 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
 
     const modelsBeforeDownload = await modelManager.listModels();
     const isFirstModel = modelsBeforeDownload.length === 0 && !othersInFlight;
-    const displayName = `${family.name} ${variant.parameterCount}`;
+    const displayName = variantTitle(family.name, variant.parameterCount);
 
     // Persist active download so it survives page navigation
     const activeDownload: ActiveDownload = {
@@ -1771,7 +1772,7 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
                     {a.title}
                   </p>
                   <p class="text-base font-semibold text-[var(--text-primary)] leading-tight">
-                    {f.name} {v.parameterCount}
+                    {variantTitle(f.name, v.parameterCount)}
                   </p>
                   <p class="text-xs text-[var(--text-secondary)] flex-1">
                     {a.blurb} {v.size} GB.
@@ -1885,7 +1886,7 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
                 return variant ? { family, variant } : null;
               }, null);
               const displayName = catalogMatch
-                ? `${catalogMatch.family.name} ${catalogMatch.variant.parameterCount}`
+                ? variantTitle(catalogMatch.family.name, catalogMatch.variant.parameterCount)
                 : formatModelDisplayName(model.name);
               const quantization = catalogMatch?.variant.quantization || model.quantization;
               const isPaused = store.pausedModels.includes(model.name);
