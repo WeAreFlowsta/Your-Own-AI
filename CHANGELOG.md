@@ -406,7 +406,10 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Inkling 2 Mini loads on an 8 GB graphics card.** Both sizes failed
   as "too big" on such a card; they now load and answer. An ordinary
   question is answered directly: the model used to think at its highest
-  setting and could fill its whole reply with thinking. Two sizes of one
+  setting and could fill its whole reply with thinking. It answers on
+  the first ask with your conversations beside the question too, where
+  it could write nothing the first time and answer only when asked
+  again. Two sizes of one
   model also show their file size in the title, so they can be told
   apart.
 - Fine-tune: Measure now says so when the model did not load in any
