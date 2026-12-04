@@ -3,7 +3,7 @@
 All notable changes to Your Own AI are documented here. The release workflow
 extracts the entry matching the pushed tag into the GitHub release notes.
 
-## [0.9.5] - 2026-11-28
+## [0.9.5] - 2026-12-04
 
 ### Highlights
 - **Memory is rebuilt: your AIs can search every conversation you have
@@ -389,7 +389,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   spare, and neither has to load again. One reply is written at a time.
   The second model is unloaded first whenever memory is short or another
   program needs the graphics card, and on a computer with no room for two
-  nothing changes. The header's model chip names the model that is
+  nothing changes. The header's model name shows the model that is
   answering. Settings, Engines has "A second model kept ready" for
   turning it off.
 - **Recommendations follow one order everywhere.** The first model the
