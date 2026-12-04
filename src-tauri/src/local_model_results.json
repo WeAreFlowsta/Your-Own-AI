@@ -14,8 +14,8 @@
      "set": 2,
      "place": "apple",
      "asked": 46,
-     "right": 26,
-     "bad": 3,
+     "right": 30,
+     "bad": 2,
      "missed": 2,
      "refused": 0
     }
@@ -163,9 +163,9 @@
      "set": 2,
      "place": "apple",
      "asked": 46,
-     "right": 35,
-     "bad": 0,
-     "missed": 1,
+     "right": 36,
+     "bad": 1,
+     "missed": 0,
      "refused": 0
     },
     {
@@ -196,7 +196,7 @@
   {
    "file": "Inkling-2-Mini-UD-Q4_K_XL.gguf",
    "project": {
-    "right": 3,
+    "right": 5,
     "of": 8,
     "forced": 3,
     "forced_of": 3
@@ -206,7 +206,7 @@
      "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 29,
+     "right": 30,
      "bad": 1,
      "missed": 0,
      "refused": 0
@@ -239,9 +239,9 @@
      "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 26,
+     "right": 24,
      "bad": 2,
-     "missed": 0,
+     "missed": 1,
      "refused": 0
     }
    ],
@@ -382,12 +382,45 @@
      "set": 2,
      "place": "apple",
      "asked": 46,
-     "right": 35,
-     "bad": 4,
-     "missed": 0,
+     "right": 27,
+     "bad": 12,
+     "missed": 2,
      "refused": 0
     }
    ]
+  },
+  {
+   "file": "medgemma-2-26B-A4B-it-Q4_K_M.gguf",
+   "project": {
+    "right": 8,
+    "of": 8,
+    "forced": 3,
+    "forced_of": 3
+   },
+   "answers": [
+    {
+     "set": 2,
+     "place": "card",
+     "asked": 46,
+     "right": 37,
+     "bad": 0,
+     "missed": 1,
+     "refused": 2
+    }
+   ],
+   "questions": {
+    "set": 1,
+    "right": 36,
+    "of": 36
+   },
+   "sha256": "ea0cc30939ea64910a74dcf191fcde9fb4ce84c352d907a05e9f1b95ec7cd17d",
+   "memory": {
+    "set": 3,
+    "may_keep": true,
+    "may_close": true,
+    "may_tidy": true,
+    "judge_right": 30
+   }
   },
   {
    "file": "medgemma-2-E4B-it-Q4_K_M.gguf",
@@ -405,12 +438,21 @@
     "judge_right": 19
    },
    "project": {
-    "right": 5,
+    "right": 4,
     "of": 8,
     "forced": 3,
     "forced_of": 3
    },
    "answers": [
+    {
+     "set": 2,
+     "place": "apple",
+     "asked": 46,
+     "right": 37,
+     "bad": 1,
+     "missed": 0,
+     "refused": 0
+    },
     {
      "set": 2,
      "place": "card",
@@ -442,8 +484,8 @@
      "set": 2,
      "place": "apple",
      "asked": 46,
-     "right": 34,
-     "bad": 5,
+     "right": 33,
+     "bad": 6,
      "missed": 0,
      "refused": 0
     },
@@ -458,9 +500,9 @@
     }
    ],
    "project": {
-    "right": 7,
+    "right": 8,
     "of": 8,
-    "forced": 3,
+    "forced": 2,
     "forced_of": 3
    }
   },
@@ -571,8 +613,8 @@
      "place": "apple",
      "asked": 46,
      "right": 32,
-     "bad": 3,
-     "missed": 1,
+     "bad": 4,
+     "missed": 0,
      "refused": 0
     },
     {
@@ -712,7 +754,7 @@
     }
    ],
    "project": {
-    "right": 1,
+    "right": 0,
     "of": 8,
     "forced": 0,
     "forced_of": 3
@@ -747,7 +789,7 @@
    "project": {
     "right": 8,
     "of": 8,
-    "forced": 3,
+    "forced": 2,
     "forced_of": 3
    }
   },
@@ -777,8 +819,8 @@
      "set": 2,
      "place": "apple",
      "asked": 46,
-     "right": 35,
-     "bad": 3,
+     "right": 34,
+     "bad": 5,
      "missed": 0,
      "refused": 0
     },
