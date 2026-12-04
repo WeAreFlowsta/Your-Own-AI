@@ -10,9 +10,21 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   had.** When you ask something, Your Own AI searches all your
   conversations on this computer and gives the AI the closest messages
   with your question, so it answers from what was said, with the date. A
-  line under the reply opens exactly what memory gave it. What you choose
-  to keep sits on a map, by subject, where you can correct it, move it or
-  forget it. (Memory)
+  line under the reply opens exactly what memory gave it. (Memory)
+- **You can see your memory as a map.** Each circle is something your
+  AIs can draw on: a subject memory has kept, a project, your
+  conversations, a folder of documents, a skill. A bigger circle holds
+  more, and a line joins subjects that come up together. Press a circle
+  to see what it holds, correct it, move it or forget it. (Memory)
+- **New models, chosen by what we measured.** MedGemma 2 (Google's new
+  medical models, in two sizes), Inkling 2 Mini, Spark-X2.6-4B, LFM3 and
+  LFM3 Vision, LFM2.5-24B-A2B and Nemotron 3.5 Bolt E4B join the
+  catalog. Auto now picks among your installed models by how they did on
+  our own tests, each model's card shows those results, and two models
+  stay ready at once when your computer has room. (Models)
+- **A new look.** A cleaner design in both themes, with Light, Dark or
+  Auto. Pick your highlight color from seven, and one mark shows whether
+  your AI is thinking, writing or loading a model. (How it looks)
 - **Your Own AI updates itself.** It looks for a new version when it
   starts and every few hours, downloads it in the background, checks that
   it is the file Flowsta signed, and installs it when you choose Restart
@@ -30,11 +42,6 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   when other programs leave the processor alone, memory is not short, the
   computer is on mains power and you have stepped away for a few minutes.
   What you ask for never waits. (Your computer)
-- **A computer that replaces one you no longer have brings its
-  conversations back.** When you restore on the new computer, Your Own AI
-  names the computer that still holds conversations; choose "is gone:
-  restore here" and it restores what that computer backed up to your
-  Vault. (Devices)
 
 ### Memory
 - **Every conversation can be found.** Your conversations are read into
@@ -364,6 +371,11 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   next reply loads it again.
 
 ### Devices
+- **A computer that replaces one you no longer have brings its
+  conversations back.** When you restore on the new computer, Your Own AI
+  names the computer that still holds conversations; choose "is gone:
+  restore here" and it restores what that computer backed up to your
+  Vault.
 - A conversation copied from another device becomes this device's own as
   soon as its records arrive, in the open drawer and the open
   conversation, with no reopening.
