@@ -26,6 +26,8 @@
   "lfm3-vl-2b-q4_k_m.gguf": "2026-10-19",
   "ling-mini-2.0-q4_k_m.gguf": "2025-09-08",
   "medgemma-1.5-4b-it-q4_k_m.gguf": "2026-01-14",
+  "medgemma-2-26b-a4b-it-q4_k_m.gguf": "2026-12-03",
+  "medgemma-2-e4b-it-q4_k_m.gguf": "2026-12-03",
   "medgemma-27b-it-q4_k_m.gguf": "2026-01-14",
   "ministral-3-14b-instruct-2512-q4_k_m.gguf": "2025-12-02",
   "ministral-3-3b-instruct-2512-q4_k_m.gguf": "2025-12-02",
