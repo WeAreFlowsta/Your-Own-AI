@@ -734,6 +734,12 @@ export function useChat(props: UseChatProps) {
       const offered = state.messages.filter((m) => m.role === "assistant" && m.id !== assistantId && !m.isLoading).pop()?.lookFurther;
       const further = offered && takesOffer(LOOK_FURTHER, userInput) ? offered : null;
       if (further) uiLog("[memory] look further: the question before is searched again, everything found given");
+      // Whether this turn was given anything from the person's
+      // conversations, known once memory has searched for it (with the
+      // question before it, for a short follow-up). The live-information
+      // offer waits on it.
+      let memoryGaveSomething: (gave: boolean) => void = () => {};
+      const gaveFromMemory = new Promise<boolean>((r) => { memoryGaveSomething = r; });
       const queryVecPromise: Promise<number[] | null> = import(
         "../utils/embeddings"
       )
@@ -783,7 +789,20 @@ export function useChat(props: UseChatProps) {
         // question itself (the first turn after launch waits on a cold
         // embedding server, and the line came after the person had moved on).
         void Promise.race([queryVecPromise, new Promise<null>((r) => setTimeout(() => r(null), 1500))])
-          .then((vec) => invoke<boolean>("live_info_need", { text: userInput, queryVec: vec ?? undefined }))
+          .then(async (vec) => {
+            if (!(await invoke<boolean>("live_info_need", { text: userInput, queryVec: vec ?? undefined }))) return false;
+            // A question about the person's own things ("what seat do I
+            // have") that memory gave this turn something for is answered
+            // from their conversations, not from the world: nothing live
+            // to offer. What the turn was given is the measure (it is
+            // searched with the question before it; the question alone
+            // may find nothing).
+            const { asksAboutTheirOwn } = await import("../utils/liveOffer");
+            if (!asksAboutTheirOwn(userInput)) return true;
+            const gave = await Promise.race([gaveFromMemory, new Promise<boolean>((r) => setTimeout(() => r(false), 20_000))]);
+            if (gave) uiLog("[live] the question is about their own things and memory gave the turn something for it - no offer");
+            return !gave;
+          })
           .then((need) => {
             if (!need) return;
             uiLog("[live] the question needs live information this AI cannot look up - offer");
@@ -1856,6 +1875,7 @@ export function useChat(props: UseChatProps) {
           }
           if (foundMemory?.given) givenRecord = { ...foundMemory.given, fingerprint: await sha256Hex(wire) };
         }
+        memoryGaveSomething((((foundMemory as TurnMemory | null)?.given as { search?: { given?: number } } | undefined)?.search?.given ?? 0) > 0);
         if (!isOnlineModel && !isExternalModel) {
           const estTokens = await turnTokensFor(state.messages, userInput, fileContext, images.length, systemPrompt + "\n" + docContext);
           if ((await growContextFor(estTokens)) === "refused") return;

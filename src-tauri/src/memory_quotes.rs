@@ -278,10 +278,22 @@ fn telling_words(text: &str) -> (std::collections::BTreeSet<String>, std::collec
     (figures, names)
 }
 
+/// The whole date a passage's heading opens with ("[2026-03-02, ...").
+fn heading_date(text: &str) -> Option<&str> {
+    let d = text.strip_prefix('[')?.get(..10)?;
+    let b = d.as_bytes();
+    (b[4] == b'-' && b[7] == b'-' && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())).then_some(d)
+}
+
 /// Did the reply take its answer from what it was given, without quoting
 /// it? It did when it carries a figure, or two names, that stand in a
-/// passage's own lines and that the question did not already hold.
+/// passage's own lines and that the question did not already hold; or
+/// when it names the whole date of an exchange it was given ("From the
+/// 2026-03-02 exchange, ..."), as the rule beside the question asks it to.
 pub(crate) fn took_from(reply: &str, question: &str, texts: &[String]) -> bool {
+    if texts.iter().filter_map(|t| heading_date(t)).any(|d| reply.contains(d) && !question.contains(d)) {
+        return true;
+    }
     let (figures, names) = telling_words(reply);
     if figures.is_empty() && names.len() < 2 {
         return false;
@@ -415,6 +427,10 @@ mod tests {
         assert!(!took_from("It is 2026 now.", "what year is it?", &g), "a passage's heading (its date and title) is the app's, not the conversation's");
         assert!(!took_from("I would ask Hartwell about it.", "who should I ask?", &g), "one name by itself is not enough");
         assert!(!took_from("", "anything", &g));
+        // The whole date of an exchange it was given, in its own words.
+        assert!(took_from("From the 2026-03-02 exchange, delivery is free above a set amount from the Monday after.", "when is delivery free?", &g), "the date of a given exchange");
+        assert!(!took_from("That was on 2026-03-02.", "what did I say on 2026-03-02?", &g), "a date the question already held");
+        assert!(!took_from("Today is 2026-05-01.", "what is the date?", &g), "a date of no exchange given");
         // Recorded on the reply's record, the line is the same when the conversation is opened again.
         let none = QuoteCheck { quoted: vec![false, false], ..Default::default() };
         let mut used = record(ran(2, 2));

@@ -715,6 +715,9 @@ pub fn memory_in_replies_set(app: tauri::AppHandle, on: bool) -> Result<(), Stri
     Ok(())
 }
 
+/// How long a question waits for a turn just had here to be read.
+const JUST_SAID_WAIT: std::time::Duration = std::time::Duration::from_millis(2_000);
+
 /// What memory found for the question, as the block that goes ahead of it,
 /// with the record of what was given, the texts given, and the note that
 /// goes after the question (what memory holds to be true now). No block at
@@ -739,6 +742,12 @@ async fn found_beside(
     }
     if !stores_open {
         return not_run(WhyNot::VaultLocked);
+    }
+    // What was said a moment ago in another conversation is found too: the
+    // search waits, briefly, for a turn just recorded here to be read.
+    let waited = std::time::Instant::now();
+    if !crate::memory_reading::settle(JUST_SAID_WAIT).await {
+        log::info!("[memory] a turn just had here was not read within {} ms; searched without it", waited.elapsed().as_millis());
     }
     let reading = crate::memory_reading::memory_reading_status();
     let passages = crate::memory_reading::passages(app);
@@ -826,6 +835,8 @@ async fn found_beside(
     };
     mark("withheld");
     let (exchanges, mut hidden) = crate::memory_reading::exchanges(app, &hits, input.online).unwrap_or_default();
+    // Two messages found side by side are one exchange, not the same one twice.
+    let exchanges = mb::without_repeats(exchanges);
     // What memory holds to be true now on this matter: the note for after
     // the question, and the found exchanges it marks as replaced, which
     // are left out of what is given and recorded as left out.

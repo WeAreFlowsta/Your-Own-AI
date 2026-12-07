@@ -10,6 +10,7 @@ import { invoke } from "@tauri-apps/api/core";
 import LiquidMetalButton from "./LiquidMetalButton";
 import { dayWords } from "../utils/givenLine";
 import { setMessageUsed } from "../utils/memoryUse";
+import { renderMarkdown } from "../utils/renderMarkdown";
 
 interface Passage {
   state: "shown" | "deleted" | "not-here";
@@ -20,6 +21,8 @@ interface Passage {
   seq: number;
   startedAt: number;
   lines: [boolean, string][];
+  /** The same stretch of each line with the message's own line breaks. */
+  shaped?: string[];
   quoted: boolean;
 }
 
@@ -108,11 +111,20 @@ export default component$<Props>((props) => {
                   {x.state === "shown" ? (
                     <>
                       <blockquote class="mt-1 pl-3 border-l-2 border-[var(--border-subtle)] space-y-1">
-                        {x.lines.map(([byPerson, text], k) => (
-                          <p key={k} class="whitespace-pre-wrap">
-                            <span class="text-[var(--text-primary)]">{byPerson ? "You" : x.aiName || "The AI"}:</span> {text}
-                          </p>
-                        ))}
+                        {x.lines.map(([byPerson, text], k) =>
+                          // An AI's message is shown as it read in its conversation
+                          // (lists as lists), not as the one line the model was given.
+                          !byPerson && x.shaped?.[k] ? (
+                            <div key={k} data-testid="given-shaped">
+                              <span class="text-[var(--text-primary)]">{x.aiName || "The AI"}:</span>
+                              <div class="markdown-content thinking-markdown [&_li]:my-0 [&_li>p]:my-0 [&_ul]:my-1 [&_ol]:my-1 [&_p]:my-1" dangerouslySetInnerHTML={renderMarkdown(x.shaped[k])} />
+                            </div>
+                          ) : (
+                            <p key={k} class="whitespace-pre-wrap">
+                              <span class="text-[var(--text-primary)]">{byPerson ? "You" : x.aiName || "The AI"}:</span> {byPerson ? x.shaped?.[k] || text : text}
+                            </p>
+                          ),
+                        )}
                       </blockquote>
                       <p class="mt-1 text-xs text-[var(--text-muted)] flex flex-wrap items-center gap-x-3">
                         <span>From "{x.title || "a conversation"}"{x.aiName ? `, with ${x.aiName}` : ""}.</span>

@@ -529,23 +529,26 @@ pub async fn start_conversation(
     crate::vault_escrow::schedule_full_backup_for(&app, &agent_key);
     // Write-through: the new conversation is visible in cached lists
     // immediately, even if full reads are struggling on a loaded box.
-    crate::conversation_cache::append_to_cache(
-        &app,
-        &agent_key,
-        ConversationInfo {
-            hash: hex_hash.clone(),
-            ai_personality_id: agent_key.clone(),
-            ai_personality_name: ai_name.clone(),
-            model_used: model.clone(),
-            started_at,
-            last_active_at: Some(started_at),
-            title: title.clone(),
-            source: source.clone(),
-            project: project.clone(),
-            project_name: None,
-            agent_key: agent_key.clone(),
-        },
-    );
+    let info = ConversationInfo {
+        hash: hex_hash.clone(),
+        ai_personality_id: agent_key.clone(),
+        ai_personality_name: ai_name.clone(),
+        model_used: model.clone(),
+        started_at,
+        last_active_at: Some(started_at),
+        title: title.clone(),
+        source: source.clone(),
+        project: project.clone(),
+        project_name: None,
+        agent_key: agent_key.clone(),
+    };
+    // Known to the words kept for search from its first message, so each
+    // turn can be found as soon as it is recorded: the person may open
+    // another conversation and ask about this one straight away.
+    if source.as_deref() != Some(WORKSPACE_MEMORY_SOURCE) {
+        crate::transcript_search::note_started(&app, &info);
+    }
+    crate::conversation_cache::append_to_cache(&app, &agent_key, info);
     if source.as_deref() == Some(WORKSPACE_MEMORY_SOURCE) {
         if let Some(folder) = title.as_deref() {
             project_memory_index_add(&app, folder, &agent_key, &hex_hash);
@@ -762,7 +765,7 @@ pub async fn record_transcript_entry(
     crate::transcript_search::note_recorded(&app, &conversation_hash, seq_for_search, &role_for_search, &content_for_search, at, given_for_search, stopped_for_search, health == Some(true));
     // Memory's index reads it on its next pass, which this starts.
     if !is_memory_write {
-        crate::memory_reading::note_recorded();
+        crate::memory_reading::note_recorded_here(&app, &conversation_hash);
     }
     // A finished reply: its exchange waits to be looked at in idle time,
     // for whether it settled something worth keeping.
