@@ -43,9 +43,9 @@ export interface MapProject {
 
 /** One circle that stands for many things and opens. */
 export interface MapGroup {
-  /** `conversations:<where from>`, `conversations:project:<id>`, `project:<id>` or `earlier`. */
+  /** `conversations:<where from>`, `conversations:project:<id>`, `project:<id>`, `earlier`, or `conversation:<started at>` for one recent conversation shown by itself. */
   id: string;
-  kind: "conversations" | "project" | "earlier" | "folder" | "skill";
+  kind: "conversations" | "project" | "earlier" | "folder" | "skill" | "conversation";
   name: string;
   project: string | null;
   conversations: number;
@@ -61,6 +61,9 @@ export interface MapGroup {
   detail?: string;
   /** The AIs that have it, by name. */
   who?: string[];
+  /** One conversation: when it began (microseconds), and the group it stands beside. */
+  startedAt?: number;
+  beside?: string;
 }
 
 export interface MemoryMapData {
@@ -103,6 +106,7 @@ export function groupWords(g: MapGroup): string {
   if (g.kind === "earlier") return `${many(g.subjects, "subject", "subjects")} · ${many(g.kept, "item", "items")}`;
   if (g.kind === "folder") return many(g.documents ?? 0, "document", "documents");
   if (g.kind === "skill") return "Skill";
+  if (g.kind === "conversation") return g.startedAt ? new Date(g.startedAt / 1000).toLocaleDateString("en-US", { month: "long", day: "numeric" }) : "A conversation";
   return many(g.conversations, "conversation", "conversations");
 }
 
@@ -235,7 +239,9 @@ export function shownName(s: MapSubject): string {
 
 export async function loadMap(view: MapView): Promise<MemoryMapData> {
   const map = await invoke<MemoryMapData>("memory_map", { view: { ai: view.ai || null, project: view.project || null, earlier: !!view.earlier } });
-  return { ...map, subjects: map.subjects.map((s) => ({ ...s, name: shownName(s) })) };
+  // A recent conversation shown by itself: its title cut as a subject's is.
+  const groups = map.groups?.map((g) => (g.kind === "conversation" ? { ...g, name: shortTitle(g.name) || "A conversation" } : g));
+  return { ...map, groups, subjects: map.subjects.map((s) => ({ ...s, name: shownName(s) })) };
 }
 
 export function renameSubject(id: string, name: string): Promise<void> {

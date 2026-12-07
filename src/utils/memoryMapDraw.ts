@@ -403,6 +403,8 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
       if (data.centerProject) want.unshift({ id: center, name: data.centerProject.name, items: 0, weight: 0, words: "", group: null, audience: "project", you: false, suggested: false, color: pick(data.centerProject.id) });
       const ids = new Set(want.map((w) => w.id));
       const links: Link[] = data.links.filter((l) => ids.has(l.a) && ids.has(l.b)).map((l) => ({ source: l.a, target: l.b, w: l.times }));
+      // A recent conversation stands beside the circle of the place it came from.
+      for (const g of data.groups ?? []) if (g.kind === "conversation" && g.beside && ids.has(GROUP_ID + g.beside)) links.push({ source: GROUP_ID + g.id, target: GROUP_ID + g.beside, w: 1 });
       const now = JSON.stringify([center, want.map((w) => [w.id, w.items, w.weight]), links.map((l) => [l.source, l.target, l.w])]);
       const same = now === drawn;
       drawn = now;
