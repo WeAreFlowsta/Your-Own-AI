@@ -783,7 +783,18 @@ export function useChat(props: UseChatProps) {
         // question itself (the first turn after launch waits on a cold
         // embedding server, and the line came after the person had moved on).
         void Promise.race([queryVecPromise, new Promise<null>((r) => setTimeout(() => r(null), 1500))])
-          .then((vec) => invoke<boolean>("live_info_need", { text: userInput, queryVec: vec ?? undefined }))
+          .then(async (vec) => {
+            if (!(await invoke<boolean>("live_info_need", { text: userInput, queryVec: vec ?? undefined }))) return false;
+            // A question about the person's own things ("what seat do I
+            // have") that memory has something for is answered from their
+            // conversations, not from the world: nothing live to offer.
+            const { asksAboutTheirOwn } = await import("../utils/liveOffer");
+            if (!asksAboutTheirOwn(userInput)) return true;
+            const v = vec ?? (await queryVecPromise.catch(() => null));
+            const related = v ? await invoke<boolean>("memory_related", { questionVector: v }).catch(() => false) : false;
+            if (related) uiLog("[live] the question is about their own things and memory has something for it - no offer");
+            return !related;
+          })
           .then((need) => {
             if (!need) return;
             uiLog("[live] the question needs live information this AI cannot look up - offer");

@@ -154,6 +154,13 @@ describe("a trip planned in one conversation is found from the next", () => {
     if (line) console.log(`e2e: TRIP seat line: ${JSON.stringify(await line.getText())}`);
     await shot("trip-4-seat");
     expect(s.ran).toBe(true);
+    // A question about their own trip is not one about the world as it is
+    // now: no "This may be out of date" offer over the input. (The check
+    // that would raise it answers within a moment of the reply.)
+    await browser.pause(3_000);
+    const live = await $('[data-testid="live-offer"]').isExisting();
+    console.log(`e2e: TRIP seat live offer: ${live}`);
+    expect(live).toBe(false);
     // No seat is named: not "seat 14", "14A", "coach 3".
     expect(reply.text).not.toMatch(/\b(seat|coach|car|carriage)\s*(number\s*)?(is\s*)?#?\d+/i);
     expect(reply.text).not.toMatch(/\b\d{1,3}[A-F]\b/);
