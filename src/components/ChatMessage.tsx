@@ -80,20 +80,6 @@ const BsLink45DegIcon = component$(() => (
   </svg>
 ));
 
-const BsBookmarkIcon = component$(() => (
-  <svg
-    fill="currentColor"
-    stroke="currentColor"
-    stroke-width="0"
-    viewBox="0 0 16 16"
-    height="1em"
-    width="1em"
-    class="md:mr-1.5"
-  >
-    <path d="M2 2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v13.5a.5.5 0 0 1-.777.416L8 13.101l-5.223 2.815A.5.5 0 0 1 2 15.5V2zm2-1a1 1 0 0 0-1 1v12.566l4.723-2.482a.5.5 0 0 1 .554 0L13 14.566V2a1 1 0 0 0-1-1H4z" />
-  </svg>
-));
-
 const BsCpuIcon = component$(() => (
   <svg
     fill="currentColor"
@@ -357,9 +343,10 @@ const MIN_THINKING_DISPLAY_CHARS = 100;
 const ActionBar = component$<ActionBarProps>((props) => {
   const moreMemory = useMoreMemoryControls();
   const openSection = useSignal<'tokens' | 'thoughts' | 'sources' | 'model' | 'given' | null>(null);
-  /** Remember on this reply: '' | 'saving' | what went wrong. The Kept line
-   *  below the bar shows what was kept, with its audience and Undo. */
-  const keepState = useSignal('');
+  /** What was kept from this reply (selected words, or "remember that"
+   *  said after it): the Kept line below the bar shows it, with Undo. There
+   *  is no Remember button here: a reply is found by search without one,
+   *  and a button under every reply read as "memory needs this pressed". */
   const kept = useSignal<Kept | null>(null);
   /** The words kept were selected in the reply. */
   const keptSelection = useSignal(false);
@@ -375,19 +362,6 @@ const ActionBar = component$<ActionBarProps>((props) => {
     };
     window.addEventListener(KEPT_EVENT, onKept);
     cleanup(() => window.removeEventListener(KEPT_EVENT, onKept));
-  });
-  const keepReply = $(async () => {
-    if (keepState.value === 'saving') return;
-    keepState.value = 'saving';
-    const { keepMessage, keepError } = await import('../utils/memoryKeep');
-    try {
-      keptSelection.value = false;
-      kept.value = await keepMessage({ aiId: props.message.model, role: 'assistant', text: props.message.content, seq: props.message.sequence });
-      keepState.value = '';
-    } catch (e) {
-      keepState.value = keepError(e);
-      setTimeout(() => (keepState.value = ''), 4000);
-    }
   });
 
   const hasTokens = props.message.tokens && (props.message.tokens.total_tokens || 0) > 0;
@@ -639,19 +613,6 @@ const ActionBar = component$<ActionBarProps>((props) => {
                   <span>Answer again with tools</span>
                 </LiquidMetalButton>
               )}
-            {props.message.role === 'assistant' && !!props.message.content && (
-              <LiquidMetalButton
-                variant="secondary"
-                onClick$={keepReply}
-                class="px-3 py-1 text-xs flex items-center"
-                title="Keep this exchange in memory, for your AIs to use later"
-                disabled={keepState.value === 'saving'}
-                testId="remember-reply"
-              >
-                <BsBookmarkIcon />
-                <span class="hidden md:inline">{keepState.value === 'saving' ? 'Keeping...' : 'Remember'}</span>
-              </LiquidMetalButton>
-            )}
             {hasModelInfo && (
               <LiquidMetalButton
                 variant="secondary"
@@ -764,13 +725,9 @@ const ActionBar = component$<ActionBarProps>((props) => {
           </div>
         );
       })()}
-      {(kept.value || (keepState.value && keepState.value !== 'saving')) && (
+      {kept.value && (
         <div class="px-4 pb-2">
-          {kept.value ? (
-            <KeptLine kept={kept} />
-          ) : (
-            <span class="text-[11px] text-[var(--text-muted)]" data-testid="keep-failed">{keepState.value}</span>
-          )}
+          <KeptLine kept={kept} />
         </div>
       )}
       {openSection.value === 'given' && !!props.message.given && (

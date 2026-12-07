@@ -930,7 +930,7 @@ const SubjectItems = component$<{ subject: MapSubject; subjects: MapSubject[]; a
   if (props.subject.items === 0) {
     return (
       <p class="text-sm text-[var(--text-secondary)]" data-testid="map-panel-empty">
-        {props.subject.kind === 'about_you' ? 'Nothing is kept about you yet. Say "remember that" in any chat, or press Remember under a reply.' : 'Nothing is kept here now.'}
+        {props.subject.kind === 'about_you' ? 'Nothing is kept about you yet. Say "remember that" in any chat, or select words in a chat and press Remember.' : 'Nothing is kept here now.'}
       </p>
     );
   }

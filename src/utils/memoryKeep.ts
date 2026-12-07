@@ -1,8 +1,8 @@
 /**
- * Remember, pressed on a message: the exchange is kept as one memory item
- * that points at where it was said. The same call serves every place a
- * Remember button stands (a reply, the person's own message, selected
- * words, an entry on the Memory page).
+ * Remember: an exchange, or the words selected in it, kept as one memory
+ * item that points at where it was said. The same call serves every place
+ * a Remember stands (selected words in a reply or in the person's own
+ * message, an entry on the Memory page).
  */
 import { invoke } from "@tauri-apps/api/core";
 import { getLocalCustomAis } from "./localAiStorage";

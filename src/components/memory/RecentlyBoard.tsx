@@ -164,7 +164,7 @@ export const RecentlyBoard = component$(() => {
         <p class="text-sm text-[var(--text-muted)]">Loading…</p>
       ) : log.length === 0 ? (
         <p class="text-sm text-[var(--text-muted)]" data-testid="recently-empty">
-          Nothing has changed yet. Say "remember that" in any chat, or press Remember under a reply.
+          Nothing has changed yet. Say "remember that" in any chat, or select words in a chat and press Remember.
         </p>
       ) : (
         <>
