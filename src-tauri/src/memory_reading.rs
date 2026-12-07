@@ -31,6 +31,8 @@ const BREATH: Duration = Duration::from_millis(50);
 const SLOW_PACE: Duration = Duration::from_secs(10);
 /// Reading stops when the profile's disk has less than this free.
 const DISK_FLOOR_MB: u64 = 200;
+/// Tries at a turn just had here when reading it fails.
+const FRESH_TRIES: u8 = 3;
 
 struct Open {
     root: PathBuf,
@@ -119,6 +121,50 @@ fn with_index<R>(app: &AppHandle, f: impl FnOnce(&mut Open, &[u8; 32]) -> Result
 /// which starts now.
 pub(crate) fn note_recorded() {
     WAKE.notify_one();
+}
+
+/// Conversations with a turn the person just had on this computer, by row
+/// key. They are read at once, whatever the machine is doing: the next
+/// conversation may ask about this one seconds later, and a message or two
+/// is no more work than the question's own search.
+static FRESH: Mutex<Option<std::collections::HashMap<String, Instant>>> = Mutex::new(None);
+/// How long a question goes on waiting for one of them. Past this the turn
+/// is still read first; questions no longer wait for it (the disk is full,
+/// the memory model will not start).
+const FRESH_WAITED_FOR: Duration = Duration::from_secs(20);
+
+fn fresh<R>(f: impl FnOnce(&mut std::collections::HashMap<String, Instant>) -> R) -> R {
+    f(FRESH.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default))
+}
+
+/// A turn of a conversation held in the app was just recorded here.
+pub(crate) fn note_recorded_here(app: &AppHandle, hash: &str) {
+    if let Ok(k) = crate::transcript_search::row_key(app, hash) {
+        fresh(|f| f.insert(k, Instant::now()));
+    }
+    WAKE.notify_one();
+}
+
+/// Wait, for at most `at_most`, until every turn just had here can be
+/// found. A question waits on this before it is searched, so what was said
+/// a moment ago in another conversation is not missed. `true` when
+/// nothing is left waiting.
+pub(crate) async fn settle(at_most: Duration) -> bool {
+    let began = Instant::now();
+    loop {
+        if !fresh(|f| f.values().any(|since| since.elapsed() < FRESH_WAITED_FOR)) {
+            return true;
+        }
+        if began.elapsed() >= at_most {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// A sleep the next recorded turn cuts short.
+async fn rest(d: Duration) {
+    let _ = tokio::time::timeout(d, WAKE.notified()).await;
 }
 
 /// A conversation was deleted: its passages leave the index now.
@@ -381,18 +427,32 @@ fn publish(app: &AppHandle, s: Status) {
 pub fn start(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        // The conductor and the first machine reading come up first.
-        tokio::time::sleep(Duration::from_secs(45)).await;
+        // The conductor and the first machine reading come up first. A
+        // turn recorded before then shows both are up: it is read at once.
+        rest(Duration::from_secs(45)).await;
+        let mut tries = 0u8;
         loop {
             match pass(&app).await {
-                Ok(true) => {}
+                Ok(true) => tries = 0,
                 Ok(false) => {
                     // Held (the machine is busy, the stores are closed):
-                    // look again soon.
-                    tokio::time::sleep(Duration::from_secs(20)).await;
+                    // look again soon, or at the next recorded turn.
+                    rest(Duration::from_secs(20)).await;
                     continue;
                 }
-                Err(e) => log::warn!("[memory index] reading stopped: {e}"),
+                Err(e) => {
+                    log::warn!("[memory index] reading stopped: {e}");
+                    // A turn just had here is still waiting (the memory
+                    // model was starting again, say): a few more tries
+                    // before it is left to the next pass.
+                    if tries < FRESH_TRIES && !fresh(|f| f.is_empty()) {
+                        tries += 1;
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        continue;
+                    }
+                    tries = 0;
+                    fresh(|f| f.clear());
+                }
             }
             crate::machine::done(JOB);
             // Everything is read: wait for a recorded turn, or look again
@@ -445,8 +505,11 @@ async fn pass(app: &AppHandle) -> Result<bool, String> {
     let agents = manager.ai_agents().await;
     let began = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let mut level = true;
+    // A turn just had here is read before anything else; its words are in
+    // the text cache already. The levelling read follows on the next pass.
+    let fresh_first = !fresh(|f| f.is_empty());
     for agent in &agents {
-        if gate().is_err() {
+        if fresh_first || gate().is_err() {
             level = false;
             break;
         }
@@ -482,11 +545,21 @@ async fn pass(app: &AppHandle) -> Result<bool, String> {
         let todo = index::to_read(&listed, &known);
         let (read, total) = index::share_read(&listed, &known);
         let status = |waiting: bool, why: Option<String>, needs_mb: Option<u64>| Status { read, total, passages, waiting, why, read_now: READ_NOW.load(Ordering::SeqCst), needs_mb, rebuilding: rebuilding && read < total, secs_per_message: pace_secs, shortened, level_at: LEVEL_AT.load(Ordering::SeqCst) };
-        let Some((k, from)) = todo.into_iter().next() else {
+        // What was just had here and is now read (or is not something the
+        // index reads) waits no longer.
+        fresh(|f| f.retain(|k, _| todo.iter().any(|t| &t.0 == k)));
+        // Those first, though the list has them near the top anyway.
+        let at = todo.iter().position(|t| fresh(|f| f.contains_key(&t.0))).unwrap_or(0);
+        let Some((k, from)) = todo.into_iter().nth(at) else {
             READ_NOW.store(false, Ordering::SeqCst);
             publish(app, status(false, None, None));
+            if fresh_first {
+                // The levelling read that gave way: now.
+                WAKE.notify_one();
+            }
             return Ok(true);
         };
+        let just_had = fresh(|f| f.contains_key(&k));
         if let Some((free, _)) = crate::llm::disk_space_for(&root) {
             let free_mb = free / (1024 * 1024);
             if free_mb < DISK_FLOOR_MB {
@@ -494,11 +567,15 @@ async fn pass(app: &AppHandle) -> Result<bool, String> {
                 return Ok(false);
             }
         }
-        let pace = match gate() {
-            Ok(p) => p,
-            Err(reason) => {
-                publish(app, status(true, Some(why_in_words(reason)), None));
-                return Ok(false);
+        let pace = if just_had {
+            BREATH
+        } else {
+            match gate() {
+                Ok(p) => p,
+                Err(reason) => {
+                    publish(app, status(true, Some(why_in_words(reason)), None));
+                    return Ok(false);
+                }
             }
         };
         publish(app, status(false, None, None));
@@ -596,13 +673,47 @@ async fn pass(app: &AppHandle) -> Result<bool, String> {
             let per = t0.elapsed().as_secs_f32() / messages.len() as f32;
             pace_secs = Some(pace_secs.map_or(per, |p| p * 0.8 + per * 0.2));
         }
-        tokio::time::sleep(pace).await;
+        // The slow pace gives way to a turn recorded meanwhile.
+        if pace > BREATH {
+            rest(pace).await;
+        } else {
+            tokio::time::sleep(pace).await;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_question_waits_for_a_turn_just_had_here_and_not_for_ever() {
+        // Nothing waiting: no wait at all.
+        fresh(|f| f.clear());
+        let t = Instant::now();
+        assert!(settle(Duration::from_secs(2)).await);
+        assert!(t.elapsed() < Duration::from_millis(20));
+        // A turn just recorded: the question waits, up to its limit.
+        fresh(|f| f.insert("k1".to_string(), Instant::now()));
+        let t = Instant::now();
+        assert!(!settle(Duration::from_millis(120)).await);
+        assert!(t.elapsed() >= Duration::from_millis(120));
+        // Read meanwhile: the wait ends when it is.
+        let reader = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            fresh(|f| f.remove("k1"));
+        });
+        let t = Instant::now();
+        assert!(settle(Duration::from_secs(2)).await);
+        assert!(t.elapsed() < Duration::from_millis(500));
+        reader.await.unwrap();
+        // One that could not be read for a long time holds no question up.
+        if let Some(long_ago) = Instant::now().checked_sub(FRESH_WAITED_FOR + Duration::from_secs(1)) {
+            fresh(|f| f.insert("k2".to_string(), long_ago));
+            assert!(settle(Duration::from_secs(2)).await);
+        }
+        fresh(|f| f.clear());
+    }
 
     #[test]
     fn a_waiting_reason_is_said_in_plain_words() {

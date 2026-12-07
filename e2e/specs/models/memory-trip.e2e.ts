@@ -39,18 +39,19 @@ async function recorded(): Promise<Entry[]> {
   return invoke("get_conversation_transcript", { agentKey: turn.agentKey, conversationHash: turn.conversationHash });
 }
 
-/** The newest reply's search, once it is in the records. */
+/** The newest reply's search, once it is in the records. A reply that was
+ *  given nothing from memory is recorded without one: `ran` is false. */
 async function lastSearch(replies: number): Promise<Search> {
   let found: Entry | undefined;
-  await browser.waitUntil(
-    async () => {
-      const all = (await recorded().catch(() => [])).filter((e) => e.role === "assistant");
-      found = all.length >= replies ? all[all.length - 1] : undefined;
-      return !!found?.given?.search;
-    },
-    { timeout: 240_000, interval: 3_000, timeoutMsg: "the reply was not recorded with what it was given" },
-  );
-  return found!.given!.search!;
+  const settled = async () => {
+    const all = (await recorded().catch(() => [])).filter((e) => e.role === "assistant");
+    found = all.length >= replies ? all[all.length - 1] : undefined;
+    return found;
+  };
+  await browser.waitUntil(async () => !!(await settled()), { timeout: 240_000, interval: 3_000, timeoutMsg: "the reply was not recorded" });
+  // What it was given is written with the reply; a moment for a late read.
+  await browser.waitUntil(async () => !!(await settled())?.given?.search, { timeout: 15_000, interval: 3_000 }).catch(() => undefined);
+  return found?.given?.search ?? { ran: false, found: 0, given: 0 };
 }
 
 async function newChat() {
