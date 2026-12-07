@@ -117,7 +117,7 @@ export default component$<Props>((props) => {
                           !byPerson && x.shaped?.[k] ? (
                             <div key={k} data-testid="given-shaped">
                               <span class="text-[var(--text-primary)]">{x.aiName || "The AI"}:</span>
-                              <div class="markdown-content thinking-markdown" dangerouslySetInnerHTML={renderMarkdown(x.shaped[k])} />
+                              <div class="markdown-content thinking-markdown [&_li]:my-0 [&_li>p]:my-0 [&_ul]:my-1 [&_ol]:my-1 [&_p]:my-1" dangerouslySetInnerHTML={renderMarkdown(x.shaped[k])} />
                             </div>
                           ) : (
                             <p key={k} class="whitespace-pre-wrap">

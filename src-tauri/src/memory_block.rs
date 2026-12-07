@@ -233,6 +233,17 @@ pub(crate) fn shaped(original: &str, a: u32, b: u32) -> String {
     from.map_or_else(String::new, |f| original[f..to].to_string())
 }
 
+/// The same, with "…" where the message goes on before or after the
+/// stretch, so a reply cut in the middle of a list reads as cut.
+fn shaped_with_marks(original: &str, a: u32, b: u32) -> String {
+    let all = collapse(original).chars().count() as u32;
+    let shown = shaped(original, a, b);
+    if shown.is_empty() {
+        return shown;
+    }
+    format!("{}{shown}{}", if a > 0 { "… " } else { "" }, if b < all { " …" } else { "" })
+}
+
 /// `YYYY-MM-DD`, the UTC day of a time in microseconds.
 pub(crate) fn day(micros: i64) -> String {
     let days = micros.div_euclid(86_400_000_000);
@@ -768,7 +779,7 @@ pub(crate) fn rebuild(record: &GivenRecord, at: &dyn Fn(&Ptr) -> Now, wording: W
                 let mut add = |m: &Said, tail: bool| {
                     let (text, a, b) = line(m, tail);
                     lines.push((m.by_person, text));
-                    shapes.push(shaped(&m.text, a, b));
+                    shapes.push(shaped_with_marks(&m.text, a, b));
                 };
                 if let Some(m) = &e.before {
                     add(m, true);
@@ -815,7 +826,7 @@ pub(crate) fn rebuild(record: &GivenRecord, at: &dyn Fn(&Ptr) -> Now, wording: W
                     let said = Said { by_person, text, seq: g.hit.s, at: g.hit.t };
                     let (shown, a, b) = line(&said, false);
                     let shown = shown.trim_start_matches(if by_person { "They said: " } else { "AI: " }).to_string();
-                    PanelPassage { title, ai_name, conversation_id, lines: vec![(by_person, shown)], shaped: vec![shaped(&said.text, a, b)], ..gone }
+                    PanelPassage { title, ai_name, conversation_id, lines: vec![(by_person, shown)], shaped: vec![shaped_with_marks(&said.text, a, b)], ..gone }
                 }
                 _ => gone,
             }
@@ -1057,6 +1068,11 @@ mod tests {
         assert!(shaped(message, 0, 40).contains("\n**Day 1**\n- Take"));
         assert_eq!(shaped(message, 7, 7), "");
         assert_eq!(shaped("", 0, 10), "");
+        // Where the message goes on, it says so.
+        assert_eq!(shaped_with_marks("one two three", 0, 13), "one two three");
+        assert_eq!(shaped_with_marks("one two three", 0, 7), "one two …");
+        assert_eq!(shaped_with_marks("one two three", 4, 13), "… two three");
+        assert_eq!(shaped_with_marks("", 0, 5), "");
         // Characters wider than a byte are counted as characters.
         assert_eq!(shaped("caf\u{e9}  au\nlait", 0, 7), "caf\u{e9}  au");
     }
