@@ -27,6 +27,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "~2.5", features = [] }
 
 [dependencies]
+# The day something was said, where the person is (memory_block.rs); the
+# version Tauri already builds.
+chrono = "0.4"
 # The minor is pinned with @tauri-apps/api in package.json (~2.10): the
 # build refuses when the two differ, so a minor moves in both, on purpose.
 tauri = { version = "~2.10", features = [] }
