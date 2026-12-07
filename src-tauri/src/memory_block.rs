@@ -244,8 +244,34 @@ fn shaped_with_marks(original: &str, a: u32, b: u32) -> String {
     format!("{}{shown}{}", if a > 0 { "… " } else { "" }, if b < all { " …" } else { "" })
 }
 
-/// `YYYY-MM-DD`, the UTC day of a time in microseconds.
+/// `YYYY-MM-DD`, the day of a time in microseconds where this device is:
+/// the day the person would name for it, and the day "Today is ..." in the
+/// same turn is counted in. (It was the UTC day: something said at ten in
+/// the morning in Sydney was dated the day before, beside a "today" and a
+/// memory map that both said the local day.)
 pub(crate) fn day(micros: i64) -> String {
+    day_at(micros, local_offset_seconds(micros))
+}
+
+/// How far this device's clock is from UTC at that moment, in seconds, by
+/// the rules of its time zone then (so a summer exchange read in winter
+/// keeps its own day). Tests run as UTC, whatever the machine.
+fn local_offset_seconds(micros: i64) -> i64 {
+    if cfg!(test) {
+        return 0;
+    }
+    use chrono::{Offset, TimeZone};
+    chrono::Local.timestamp_micros(micros).single().map(|t| i64::from(t.offset().fix().local_minus_utc())).unwrap_or(0)
+}
+
+/// `YYYY-MM-DD` of a time in microseconds, on a clock that many seconds
+/// ahead of UTC.
+pub(crate) fn day_at(micros: i64, offset_seconds: i64) -> String {
+    utc_day(micros.saturating_add(offset_seconds.saturating_mul(1_000_000)))
+}
+
+/// `YYYY-MM-DD`, the UTC day of a time in microseconds.
+pub(crate) fn utc_day(micros: i64) -> String {
     let days = micros.div_euclid(86_400_000_000);
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -1239,12 +1265,26 @@ mod tests {
     }
 
     #[test]
-    fn the_day_is_the_utc_day() {
-        assert_eq!(day(T), "2026-01-20");
-        assert_eq!(day(0), "1970-01-01");
-        assert_eq!(day(T + 16 * 3_600_000_000 - 1), "2026-01-20");
-        assert_eq!(day(T + 16 * 3_600_000_000), "2026-01-21");
-        assert_eq!(day(1_709_164_800_000_000), "2024-02-29");
+    fn the_utc_day() {
+        assert_eq!(utc_day(T), "2026-01-20");
+        assert_eq!(utc_day(0), "1970-01-01");
+        assert_eq!(utc_day(T + 16 * 3_600_000_000 - 1), "2026-01-20");
+        assert_eq!(utc_day(T + 16 * 3_600_000_000), "2026-01-21");
+        assert_eq!(utc_day(1_709_164_800_000_000), "2024-02-29");
+    }
+
+    #[test]
+    fn something_said_is_dated_by_the_day_where_the_person_is() {
+        // 2026-12-07 23:20 UTC: ten twenty the next morning in Sydney
+        // (eleven hours ahead in December), still the afternoon of the
+        // 7th in Los Angeles.
+        let said = 1_796_685_600_000_000;
+        assert_eq!(utc_day(said), "2026-12-07");
+        assert_eq!(day_at(said, 11 * 3600), "2026-12-08");
+        assert_eq!(day_at(said, -8 * 3600), "2026-12-07");
+        // Just after midnight UTC, the evening before in Los Angeles.
+        assert_eq!(day_at(said + 3_600_000_000, -8 * 3600), "2026-12-07");
+        assert_eq!(day_at(said + 3_600_000_000, 0), "2026-12-08");
     }
 
     #[test]
