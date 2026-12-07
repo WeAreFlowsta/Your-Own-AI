@@ -42,7 +42,7 @@
    1,
    0
   ],
-  "block": "Their name is Marta."
+  "block": "Their name is Marta. Use their name only to greet them or when they ask what you know about them; do not open replies with it or work it into answers."
  },
  {
   "name": "facts ranked by confidence, then by the newest",
@@ -143,7 +143,7 @@
    1,
    0
   ],
-  "block": "Their name is Marta.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- runs business: Crumb & Kettle, a bakery\n- supplier is: Hartwell Mills\n- lives in: Port Albury\n- prefers short answers: yes"
+  "block": "Their name is Marta. Use their name only to greet them or when they ask what you know about them; do not open replies with it or work it into answers.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- runs business: Crumb & Kettle, a bakery\n- supplier is: Hartwell Mills\n- lives in: Port Albury\n- prefers short answers: yes"
  },
  {
   "name": "more facts than the byte budget holds",
@@ -1193,7 +1193,7 @@
   "founding_key": null,
   "conversation": null,
   "question_vector": null,
-  "block": "Their name is Marta.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- regular order 0: Customer number 0 takes two sourdough loaves and a tray of buns each week\n- regular order 1: Customer number 1 takes two sourdough loaves and a tray of buns each week\n- regular order 2: Customer number 2 takes two sourdough loaves and a tray of buns each week\n- regular order 3: Customer number 3 takes two sourdough loaves and a tray of buns each week\n- regular order 4: Customer number 4 takes two sourdough loaves and a tray of buns each week\n- regular order 5: Customer number 5 takes two sourdough loaves and a tray of buns each week\n- regular order 6: Customer number 6 takes two sourdough loaves and a tray of buns each week\n- regular order 7: Customer number 7 takes two sourdough loaves and a tray of buns each week\n- regular order 8: Customer number 8 takes two sourdough loaves and a tray of buns each week\n- regular order 9: Customer number 9 takes two sourdough loaves and a tray of buns each week\n- regular order 10: Customer number 10 takes two sourdough loaves and a tray of buns each week\n- regular order 11: Customer number 11 takes two sourdough loaves and a tray of buns each week\n- regular order 12: Customer number 12 takes two sourdough loaves and a tray of buns each week\n- regular order 13: Customer number 13 takes two sourdough loaves and a tray of buns each week\n- regular order 14: Customer number 14 takes two sourdough loaves and a tray of buns each week\n- regular order 15: Customer number 15 takes two sourdough loaves and a tray of buns each week\n- regular order 16: Customer number 16 takes two sourdough loaves and a tray of buns each week\n- regular order 17: Customer number 17 takes two sourdough loaves and a tray of buns each week\n- regular order 18: Customer number 18 takes two sourdough loaves and a tray of buns each week\n- regular order 19: Customer number 19 takes two sourdough loaves and a tray of buns each week\n- regular order 20: Customer number 20 takes two sourdough loaves and a tray of buns each week"
+  "block": "Their name is Marta. Use their name only to greet them or when they ask what you know about them; do not open replies with it or work it into answers.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- regular order 0: Customer number 0 takes two sourdough loaves and a tray of buns each week\n- regular order 1: Customer number 1 takes two sourdough loaves and a tray of buns each week\n- regular order 2: Customer number 2 takes two sourdough loaves and a tray of buns each week\n- regular order 3: Customer number 3 takes two sourdough loaves and a tray of buns each week\n- regular order 4: Customer number 4 takes two sourdough loaves and a tray of buns each week\n- regular order 5: Customer number 5 takes two sourdough loaves and a tray of buns each week\n- regular order 6: Customer number 6 takes two sourdough loaves and a tray of buns each week\n- regular order 7: Customer number 7 takes two sourdough loaves and a tray of buns each week\n- regular order 8: Customer number 8 takes two sourdough loaves and a tray of buns each week\n- regular order 9: Customer number 9 takes two sourdough loaves and a tray of buns each week\n- regular order 10: Customer number 10 takes two sourdough loaves and a tray of buns each week\n- regular order 11: Customer number 11 takes two sourdough loaves and a tray of buns each week\n- regular order 12: Customer number 12 takes two sourdough loaves and a tray of buns each week\n- regular order 13: Customer number 13 takes two sourdough loaves and a tray of buns each week\n- regular order 14: Customer number 14 takes two sourdough loaves and a tray of buns each week\n- regular order 15: Customer number 15 takes two sourdough loaves and a tray of buns each week\n- regular order 16: Customer number 16 takes two sourdough loaves and a tray of buns each week\n- regular order 17: Customer number 17 takes two sourdough loaves and a tray of buns each week\n- regular order 18: Customer number 18 takes two sourdough loaves and a tray of buns each week\n- regular order 19: Customer number 19 takes two sourdough loaves and a tray of buns each week\n- regular order 20: Customer number 20 takes two sourdough loaves and a tray of buns each week"
  },
  {
   "name": "rules, commands and locations for the person and the AI",
@@ -1398,7 +1398,7 @@
   "founding_key": "uhCAkJunoFounding",
   "conversation": null,
   "question_vector": null,
-  "block": "Rules from them, in their words - follow them in every answer:\n- Prices are always in dollars, never rounded.\n- Never suggest nuts: the kitchen is nut free.\n- Answer in two sentences unless asked for more.\nCommands they use here:\n- Print the day sheet: day-sheet --today\nWhere things are:\n- The order book is in the green folder.\nTheir name is Marta.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- runs business: Crumb & Kettle, a bakery\n- supplier is: Hartwell Mills\n- lives in: Port Albury\n- prefers short answers: yes"
+  "block": "Rules from them, in their words - follow them in every answer:\n- Prices are always in dollars, never rounded.\n- Never suggest nuts: the kitchen is nut free.\n- Answer in two sentences unless asked for more.\nCommands they use here:\n- Print the day sheet: day-sheet --today\nWhere things are:\n- The order book is in the green folder.\nTheir name is Marta. Use their name only to greet them or when they ask what you know about them; do not open replies with it or work it into answers.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- runs business: Crumb & Kettle, a bakery\n- supplier is: Hartwell Mills\n- lives in: Port Albury\n- prefers short answers: yes"
  },
  {
   "name": "a portrait and a library summary ahead of the facts",
@@ -1530,7 +1530,7 @@
   "founding_key": null,
   "conversation": null,
   "question_vector": null,
-  "block": "Their name is Marta.\nAbout them, from what they've shared over time (use naturally; never recite): Marta runs a small bakery and plans a second oven.\nFrom the documents they write and keep in their library (use naturally; never recite): Recipes, supplier letters and the 2026 price list.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- runs business: Crumb & Kettle, a bakery\n- supplier is: Hartwell Mills\n- lives in: Port Albury\n- prefers short answers: yes"
+  "block": "Their name is Marta. Use their name only to greet them or when they ask what you know about them; do not open replies with it or work it into answers.\nAbout them, from what they've shared over time (use naturally; never recite): Marta runs a small bakery and plans a second oven.\nFrom the documents they write and keep in their library (use naturally; never recite): Recipes, supplier letters and the 2026 price list.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- runs business: Crumb & Kettle, a bakery\n- supplier is: Hartwell Mills\n- lives in: Port Albury\n- prefers short answers: yes"
  },
  {
   "name": "saved notes: the three closest above the floor, a closed one left out",
@@ -1706,7 +1706,7 @@
    1,
    0
   ],
-  "block": "Their name is Marta.\nRelevant notes they've saved (use naturally if helpful):\n- Rye needs an overnight starter.\n- The oven runs 10 degrees hot.\n- Flour is ordered on Mondays."
+  "block": "Their name is Marta. Use their name only to greet them or when they ask what you know about them; do not open replies with it or work it into answers.\nRelevant notes they've saved (use naturally if helpful):\n- Rye needs an overnight starter.\n- The oven runs 10 degrees hot.\n- Flour is ordered on Mondays."
  },
  {
   "name": "earlier turns: a margin under the best, the open conversation left out, knowledge apart",
@@ -1824,7 +1824,7 @@
    1,
    0
   ],
-  "block": "Their name is Marta.\nKnowledge this AI has been given (use if relevant):\n- Deck ovens hold heat better than convection ovens.\nFrom earlier conversations with this person (use naturally if relevant):\n- The oven was replaced with a deck oven in February.\n- I asked the fitter about a second deck."
+  "block": "Their name is Marta. Use their name only to greet them or when they ask what you know about them; do not open replies with it or work it into answers.\nKnowledge this AI has been given (use if relevant):\n- Deck ovens hold heat better than convection ovens.\nFrom earlier conversations with this person (use naturally if relevant):\n- The oven was replaced with a deck oven in February.\n- I asked the fitter about a second deck."
  },
  {
   "name": "everything at once",
@@ -2027,7 +2027,7 @@
    1,
    0
   ],
-  "block": "Rules from them, in their words - follow them in every answer:\n- Prices are always in dollars, never rounded.\nWhere things are:\n- Invoices are under Paperwork/2026.\nTheir name is Marta.\nAbout them, from what they've shared over time (use naturally; never recite): Marta runs a small bakery and plans a second oven.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- runs business: Crumb & Kettle, a bakery\n- supplier is: Hartwell Mills\n- lives in: Port Albury\n- prefers short answers: yes\nRelevant notes they've saved (use naturally if helpful):\n- Rye needs an overnight starter.\nKnowledge this AI has been given (use if relevant):\n- Loaves are priced per 800 grams.\nFrom earlier conversations with this person (use naturally if relevant):\n- The free delivery threshold went up to $60."
+  "block": "Rules from them, in their words - follow them in every answer:\n- Prices are always in dollars, never rounded.\nWhere things are:\n- Invoices are under Paperwork/2026.\nTheir name is Marta. Use their name only to greet them or when they ask what you know about them; do not open replies with it or work it into answers.\nAbout them, from what they've shared over time (use naturally; never recite): Marta runs a small bakery and plans a second oven.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- runs business: Crumb & Kettle, a bakery\n- supplier is: Hartwell Mills\n- lives in: Port Albury\n- prefers short answers: yes\nRelevant notes they've saved (use naturally if helpful):\n- Rye needs an overnight starter.\nKnowledge this AI has been given (use if relevant):\n- Loaves are priced per 800 grams.\nFrom earlier conversations with this person (use naturally if relevant):\n- The free delivery threshold went up to $60."
  },
  {
   "name": "accented text is counted by its characters, and equal facts keep their order",
@@ -2737,7 +2737,7 @@
   "founding_key": null,
   "conversation": null,
   "question_vector": null,
-  "block": "Their name is Zoë.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- café order 0: Crème brûlée for the café on Rue de l'Église, tray 0 🥐\n- café order 1: Crème brûlée for the café on Rue de l'Église, tray 1 🥐\n- café order 2: Crème brûlée for the café on Rue de l'Église, tray 2 🥐\n- café order 3: Crème brûlée for the café on Rue de l'Église, tray 3 🥐\n- café order 4: Crème brûlée for the café on Rue de l'Église, tray 4 🥐\n- café order 5: Crème brûlée for the café on Rue de l'Église, tray 5 🥐\n- café order 6: Crème brûlée for the café on Rue de l'Église, tray 6 🥐\n- café order 7: Crème brûlée for the café on Rue de l'Église, tray 7 🥐\n- café order 8: Crème brûlée for the café on Rue de l'Église, tray 8 🥐\n- café order 9: Crème brûlée for the café on Rue de l'Église, tray 9 🥐\n- café order 10: Crème brûlée for the café on Rue de l'Église, tray 10 🥐\n- café order 11: Crème brûlée for the café on Rue de l'Église, tray 11 🥐\n- café order 12: Crème brûlée for the café on Rue de l'Église, tray 12 🥐\n- café order 13: Crème brûlée for the café on Rue de l'Église, tray 13 🥐\n- café order 14: Crème brûlée for the café on Rue de l'Église, tray 14 🥐\n- café order 15: Crème brûlée for the café on Rue de l'Église, tray 15 🥐\n- café order 16: Crème brûlée for the café on Rue de l'Église, tray 16 🥐\n- café order 17: Crème brûlée for the café on Rue de l'Église, tray 17 🥐\n- café order 18: Crème brûlée for the café on Rue de l'Église, tray 18 🥐\n- café order 19: Crème brûlée for the café on Rue de l'Église, tray 19 🥐\n- café order 20: Crème brûlée for the café on Rue de l'Église, tray 20 🥐\n- café order 21: Crème brûlée for the café on Rue de l'Église, tray 21 🥐\n- café order 22: Crème brûlée for the café on Rue de l'Église, tray 22 🥐\n- café order 23: Crème brûlée for the café on Rue de l'Église, tray 23 🥐\n- café order 24: Crème brûlée for the café on Rue de l'Église, tray 24 🥐\n- café order 25: Crème brûlée for the café on Rue de l'Église, tray 25 🥐\n- café order 26: Crème brûlée for the café on Rue de l'Église, tray 26 🥐"
+  "block": "Their name is Zoë. Use their name only to greet them or when they ask what you know about them; do not open replies with it or work it into answers.\nThings you've learned about them from past conversations (use naturally where relevant; do not recite this list or claim certainty):\n- café order 0: Crème brûlée for the café on Rue de l'Église, tray 0 🥐\n- café order 1: Crème brûlée for the café on Rue de l'Église, tray 1 🥐\n- café order 2: Crème brûlée for the café on Rue de l'Église, tray 2 🥐\n- café order 3: Crème brûlée for the café on Rue de l'Église, tray 3 🥐\n- café order 4: Crème brûlée for the café on Rue de l'Église, tray 4 🥐\n- café order 5: Crème brûlée for the café on Rue de l'Église, tray 5 🥐\n- café order 6: Crème brûlée for the café on Rue de l'Église, tray 6 🥐\n- café order 7: Crème brûlée for the café on Rue de l'Église, tray 7 🥐\n- café order 8: Crème brûlée for the café on Rue de l'Église, tray 8 🥐\n- café order 9: Crème brûlée for the café on Rue de l'Église, tray 9 🥐\n- café order 10: Crème brûlée for the café on Rue de l'Église, tray 10 🥐\n- café order 11: Crème brûlée for the café on Rue de l'Église, tray 11 🥐\n- café order 12: Crème brûlée for the café on Rue de l'Église, tray 12 🥐\n- café order 13: Crème brûlée for the café on Rue de l'Église, tray 13 🥐\n- café order 14: Crème brûlée for the café on Rue de l'Église, tray 14 🥐\n- café order 15: Crème brûlée for the café on Rue de l'Église, tray 15 🥐\n- café order 16: Crème brûlée for the café on Rue de l'Église, tray 16 🥐\n- café order 17: Crème brûlée for the café on Rue de l'Église, tray 17 🥐\n- café order 18: Crème brûlée for the café on Rue de l'Église, tray 18 🥐\n- café order 19: Crème brûlée for the café on Rue de l'Église, tray 19 🥐\n- café order 20: Crème brûlée for the café on Rue de l'Église, tray 20 🥐\n- café order 21: Crème brûlée for the café on Rue de l'Église, tray 21 🥐\n- café order 22: Crème brûlée for the café on Rue de l'Église, tray 22 🥐\n- café order 23: Crème brûlée for the café on Rue de l'Église, tray 23 🥐\n- café order 24: Crème brûlée for the café on Rue de l'Église, tray 24 🥐\n- café order 25: Crème brûlée for the café on Rue de l'Église, tray 25 🥐\n- café order 26: Crème brûlée for the café on Rue de l'Église, tray 26 🥐"
  },
  {
   "name": "nothing close enough: no notes, no earlier turns",
@@ -2816,6 +2816,6 @@
    1,
    0
   ],
-  "block": "Their name is Marta."
+  "block": "Their name is Marta. Use their name only to greet them or when they ask what you know about them; do not open replies with it or work it into answers."
  }
 ]
