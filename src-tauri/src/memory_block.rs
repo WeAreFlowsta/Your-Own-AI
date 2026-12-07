@@ -204,6 +204,35 @@ fn line(m: &Said, tail: bool) -> (String, u32, u32) {
     (format!("{}{shown}", if m.by_person { "They said: " } else { "AI: " }), a, b)
 }
 
+/// The stretch of a message that a line shows (characters `a..b` of its
+/// collapsed text), as the message itself has it: with its line breaks
+/// and spacing, so a list reads as a list where the person is shown it.
+pub(crate) fn shaped(original: &str, a: u32, b: u32) -> String {
+    let (mut at, mut seen_one, mut gap) = (0u32, false, false);
+    let (mut from, mut to): (Option<usize>, usize) = (None, 0);
+    for (i, c) in original.char_indices() {
+        if c.is_whitespace() {
+            gap = seen_one;
+            continue;
+        }
+        if gap {
+            // The one space the collapsed text has here.
+            at += 1;
+            gap = false;
+        }
+        seen_one = true;
+        if at >= b {
+            break;
+        }
+        if at >= a {
+            from.get_or_insert(i);
+            to = i + c.len_utf8();
+        }
+        at += 1;
+    }
+    from.map_or_else(String::new, |f| original[f..to].to_string())
+}
+
 /// `YYYY-MM-DD`, the UTC day of a time in microseconds.
 pub(crate) fn day(micros: i64) -> String {
     let days = micros.div_euclid(86_400_000_000);
@@ -645,6 +674,9 @@ pub struct PanelPassage {
     pub started_at: i64,
     /// The lines as the AI saw them, each `[by the person, text]`.
     pub lines: Vec<(bool, String)>,
+    /// The same stretch of each line as the message has it, line breaks
+    /// and all, for showing. Empty when the passage cannot be shown.
+    pub shaped: Vec<String>,
     pub quoted: bool,
     pub score: f32,
 }
@@ -709,7 +741,7 @@ pub(crate) fn rebuild(record: &GivenRecord, at: &dyn Fn(&Ptr) -> Now, wording: W
     let mut exchanges: Vec<Exchange> = Vec::new();
     let (mut deleted, mut not_here) = (0u32, 0u32);
     for g in &record.exchanges {
-        let gone = |state: &'static str| PanelPassage { state, day: day(g.hit.t), title: String::new(), ai_name: None, conversation_id: String::new(), seq: g.hit.s, started_at: g.hit.c, lines: Vec::new(), quoted: g.quoted, score: g.score };
+        let gone = |state: &'static str| PanelPassage { state, day: day(g.hit.t), title: String::new(), ai_name: None, conversation_id: String::new(), seq: g.hit.s, started_at: g.hit.c, lines: Vec::new(), shaped: Vec::new(), quoted: g.quoted, score: g.score };
         match at(&g.hit) {
             Now::Deleted => {
                 deleted += 1;
@@ -732,19 +764,25 @@ pub(crate) fn rebuild(record: &GivenRecord, at: &dyn Fn(&Ptr) -> Now, wording: W
                     score: g.score,
                 };
                 let mut lines = Vec::new();
+                let mut shapes = Vec::new();
+                let mut add = |m: &Said, tail: bool| {
+                    let (text, a, b) = line(m, tail);
+                    lines.push((m.by_person, text));
+                    shapes.push(shaped(&m.text, a, b));
+                };
                 if let Some(m) = &e.before {
-                    lines.push((m.by_person, line(m, true).0));
+                    add(m, true);
                 }
-                lines.push((e.hit.by_person, line(&e.hit, false).0));
+                add(&e.hit, false);
                 if let Some(m) = &e.after {
-                    lines.push((m.by_person, line(m, false).0));
+                    add(m, false);
                 }
                 // A neighbor that was given and cannot be read now.
                 if before == Some(None) || after == Some(None) {
                     not_here += 1;
                 }
                 let lines = lines.into_iter().map(|(p, t)| (p, t.trim_start_matches(if p { "They said: " } else { "AI: " }).to_string())).collect();
-                passages.push(PanelPassage { state: "shown", day: day(g.hit.t), title, ai_name, conversation_id, seq: g.hit.s, started_at: g.hit.c, lines, quoted: g.quoted, score: g.score });
+                passages.push(PanelPassage { state: "shown", day: day(g.hit.t), title, ai_name, conversation_id, seq: g.hit.s, started_at: g.hit.c, lines, shaped: shapes, quoted: g.quoted, score: g.score });
                 exchanges.push(e);
             }
         }
@@ -771,12 +809,13 @@ pub(crate) fn rebuild(record: &GivenRecord, at: &dyn Fn(&Ptr) -> Now, wording: W
         .left_out
         .iter()
         .map(|g| {
-            let gone = PanelPassage { state: "left-out", day: day(g.hit.t), title: String::new(), ai_name: None, conversation_id: String::new(), seq: g.hit.s, started_at: g.hit.c, lines: Vec::new(), quoted: false, score: g.score };
+            let gone = PanelPassage { state: "left-out", day: day(g.hit.t), title: String::new(), ai_name: None, conversation_id: String::new(), seq: g.hit.s, started_at: g.hit.c, lines: Vec::new(), shaped: Vec::new(), quoted: false, score: g.score };
             match at(&g.hit) {
                 Now::Here { by_person, text, title, ai_name, conversation_id, .. } => {
-                    let shown = line(&Said { by_person, text, seq: g.hit.s, at: g.hit.t }, false).0;
+                    let said = Said { by_person, text, seq: g.hit.s, at: g.hit.t };
+                    let (shown, a, b) = line(&said, false);
                     let shown = shown.trim_start_matches(if by_person { "They said: " } else { "AI: " }).to_string();
-                    PanelPassage { title, ai_name, conversation_id, lines: vec![(by_person, shown)], ..gone }
+                    PanelPassage { title, ai_name, conversation_id, lines: vec![(by_person, shown)], shaped: vec![shaped(&said.text, a, b)], ..gone }
                 }
                 _ => gone,
             }
@@ -1001,6 +1040,26 @@ pub(crate) fn absent_names(question: &str, mentioned: &dyn Fn(&str) -> bool, clo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_shown_keeps_the_messages_own_line_breaks() {
+        let message = "  Here is the plan:\n\n**Day 1**\n- Take the morning train\n- Check in\n\n**Day 2**\n- A   slow walk\n";
+        let whole = collapse(message);
+        let n = whole.chars().count() as u32;
+        // All of it: the message as written, less the space around it.
+        assert_eq!(shaped(message, 0, n), message.trim());
+        // Any stretch, collapsed again, is that stretch of the collapsed text.
+        let chars: Vec<char> = whole.chars().collect();
+        for (a, b) in [(0, 10), (5, 30), (17, 18), (20, n), (n - 1, n), (0, n + 50)] {
+            let want: String = chars[a as usize..(b.min(n)) as usize].iter().collect();
+            assert_eq!(collapse(&shaped(message, a, b)), want.trim(), "{a}..{b}");
+        }
+        assert!(shaped(message, 0, 40).contains("\n**Day 1**\n- Take"));
+        assert_eq!(shaped(message, 7, 7), "");
+        assert_eq!(shaped("", 0, 10), "");
+        // Characters wider than a byte are counted as characters.
+        assert_eq!(shaped("caf\u{e9}  au\nlait", 0, 7), "caf\u{e9}  au");
+    }
 
     #[test]
     fn two_messages_found_side_by_side_are_not_given_twice() {

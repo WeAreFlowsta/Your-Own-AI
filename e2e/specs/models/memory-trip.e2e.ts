@@ -134,6 +134,11 @@ describe("a trip planned in one conversation is found from the next", () => {
     await shot("trip-3-panel");
     expect(await checked.getAttribute("data-checked")).toBe("exact");
     expect(text).toContain("morning train");
+    // The earlier reply reads as it did in its conversation: no bare marks.
+    expect(text).not.toContain("**");
+    const shapedBlocks = (await $$('[data-testid="given-shaped"]')).length;
+    const drawn = await browser.execute(() => document.querySelectorAll('[data-testid="given-panel"] li, [data-testid="given-panel"] strong').length);
+    console.log(`e2e: TRIP panel shaped: ${shapedBlocks} reply block(s), ${drawn} list item(s) and bold run(s)`);
     // The line itself is what a viewer sees first.
     expect(hasLine).toBe(true);
   });
