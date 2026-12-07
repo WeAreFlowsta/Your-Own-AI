@@ -835,6 +835,8 @@ async fn found_beside(
     };
     mark("withheld");
     let (exchanges, mut hidden) = crate::memory_reading::exchanges(app, &hits, input.online).unwrap_or_default();
+    // Two messages found side by side are one exchange, not the same one twice.
+    let exchanges = mb::without_repeats(exchanges);
     // What memory holds to be true now on this matter: the note for after
     // the question, and the found exchanges it marks as replaced, which
     // are left out of what is given and recorded as left out.

@@ -101,6 +101,27 @@ pub(crate) struct Exchange {
     pub score: f32,
 }
 
+/// The found exchanges without the ones that only say again what a closer
+/// one already holds. Two messages found side by side in a short
+/// conversation are each "the message, the one before, the one after":
+/// the same messages twice. An exchange stays unless every message of it
+/// is in one kept before it; the order (closest first) is kept.
+pub(crate) fn without_repeats(exchanges: Vec<Exchange>) -> Vec<Exchange> {
+    let seqs = |e: &Exchange| -> Vec<u32> { e.before.iter().chain(std::iter::once(&e.hit)).chain(e.after.iter()).map(|s| s.seq).collect() };
+    let mut kept: Vec<Exchange> = Vec::with_capacity(exchanges.len());
+    for e in exchanges {
+        let mine = seqs(&e);
+        let said_already = kept.iter().any(|k| k.conversation == e.conversation && {
+            let theirs = seqs(k);
+            mine.iter().all(|s| theirs.contains(s))
+        });
+        if !said_already {
+            kept.push(e);
+        }
+    }
+    kept
+}
+
 /// A place in a conversation, the same on every device and after a
 /// restore: the conversation's start, the message's sequence and time, and
 /// the characters used.
@@ -980,6 +1001,25 @@ pub(crate) fn absent_names(question: &str, mentioned: &dyn Fn(&str) -> bool, clo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_messages_found_side_by_side_are_not_given_twice() {
+        let said = |seq: u32| Said { by_person: seq % 2 == 0, text: format!("message {seq}"), seq, at: i64::from(seq) };
+        let ex = |conversation: i64, before: Option<u32>, hit: u32, after: Option<u32>, score: f32| Exchange { conversation, title: String::new(), ai_name: None, project: None, before: before.map(said), hit: said(hit), after: after.map(said), score };
+        // A conversation of two messages, both found: one exchange, the closer.
+        let kept = without_repeats(vec![ex(1, None, 0, Some(1), 0.8), ex(1, Some(0), 1, None, 0.7)]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].score, 0.8);
+        // Neighbours in a longer conversation each bring a message the other lacks: both stay.
+        let kept = without_repeats(vec![ex(1, Some(1), 2, Some(3), 0.8), ex(1, Some(2), 3, Some(4), 0.7)]);
+        assert_eq!(kept.len(), 2);
+        // The same places in another conversation are other messages.
+        let kept = without_repeats(vec![ex(1, None, 0, Some(1), 0.8), ex(2, Some(0), 1, None, 0.7)]);
+        assert_eq!(kept.len(), 2);
+        // A found message whose neighbours were left out is inside the one that has them.
+        let kept = without_repeats(vec![ex(1, Some(0), 1, Some(2), 0.8), ex(1, None, 1, None, 0.6), ex(1, None, 5, None, 0.5)]);
+        assert_eq!(kept.iter().map(|e| e.hit.seq).collect::<Vec<_>>(), vec![1, 5]);
+    }
 
     #[test]
     fn a_message_that_tells_gets_what_was_found_as_context_and_no_rule_about_quoting() {
