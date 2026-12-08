@@ -1360,6 +1360,7 @@ export default component$(() => {
                   ].map((opt) => (
                     <button
                       key={opt.id}
+                      data-testid={`dial-${opt.id}`}
                       onClick$={() => setShare(opt.id as "frontier" | "balanced" | "hard" | "local")}
                       class={`text-left rounded-xl p-3 border transition-colors ${
                         routingShare.value === opt.id

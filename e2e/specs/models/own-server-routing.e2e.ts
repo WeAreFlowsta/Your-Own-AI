@@ -5,18 +5,10 @@
 //
 //   YOAI_E2E_MODELS_DIR=<a folder holding Qwen3.8-2B-Q4_K_M.gguf>
 //   YOAI_E2E_LONG=1 node e2e/run.mjs models --spec <this file>
-import { spawn, type ChildProcess } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { waitForChat, invoke, invokeLong, scrollTo, shot } from "./_helpers";
+import { SERVED_AS, SERVER_URL, startStandInServer, stopStandInServer } from "./_standInServer";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ENGINE = path.resolve(HERE, "../../../src-tauri/bin/llama-server-x86_64-unknown-linux-gnu");
-const LOCAL = "Qwen3.8-2B-Q4_K_M.gguf";
-const SERVED_AS = "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf";
-const PORT = 18555;
-const URL_BASE = `http://127.0.0.1:${PORT}`;
+const URL_BASE = SERVER_URL;
 
 type Route = { model: string; reason: string };
 const route = (extra: Record<string, unknown> = {}) =>
@@ -37,32 +29,13 @@ async function choose(row: string, id: string) {
 }
 
 describe("your own server in chat routing", () => {
-  let server: ChildProcess | undefined;
-
   before(async function () {
     if (!process.env.YOAI_E2E_LONG || process.platform !== "linux") return;
-    const dir = process.env.YOAI_E2E_MODELS_DIR ?? "";
-    const file = path.join(dir, LOCAL);
-    if (!fs.existsSync(file)) throw new Error(`the stand-in server needs ${LOCAL} in YOAI_E2E_MODELS_DIR`);
-    process.once("exit", stop);
-    server = spawn(ENGINE, ["-m", file, "--alias", SERVED_AS, "--port", String(PORT), "--host", "127.0.0.1", "-c", "8192", "-ngl", "0"], { stdio: "ignore" });
-    const until = Date.now() + 180_000;
-    for (;;) {
-      const ok = await fetch(`${URL_BASE}/health`).then((r) => r.ok).catch(() => false);
-      if (ok) break;
-      if (Date.now() > until) throw new Error("the stand-in server did not come up within 3 minutes");
-      await new Promise((r) => setTimeout(r, 1_000));
-    }
+    await startStandInServer();
   });
 
-  // The stand-in goes first and by its own id: a call into an app that has
-  // already closed can wait forever, and left the engine running once.
-  const stop = () => {
-    if (server?.pid && server.exitCode === null) process.kill(server.pid, "SIGKILL");
-    server = undefined;
-  };
   after(async () => {
-    stop();
+    stopStandInServer();
     await Promise.race([invoke("remove_external_engine").catch(() => undefined), new Promise((r) => setTimeout(r, 5_000))]);
   });
 
