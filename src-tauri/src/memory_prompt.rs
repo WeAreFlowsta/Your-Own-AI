@@ -253,10 +253,7 @@ fn block_as_held(held: &Held) -> (String, Counts) {
 
     let (rules, mut counts) = rules_layer(held.rows, held.project_rows);
     counts.facts = others.len();
-    let name_line = match name {
-        Some(f) => format!("Their name is {}. {NAME_USE}", f.value),
-        None => "Their name is unknown. Do not assume or allude to it.".to_string(),
-    };
+    let name_line = name_line(name.map(|f| f.value.as_str()));
     let mut block = if rules.is_empty() { name_line } else { format!("{rules}\n{name_line}") };
     if let Some(f) = live.iter().find(|f| kind(f, "synthesis")) {
         block.push_str(&format!("\nAbout them, from what they've shared over time (use naturally; never recite): {}", f.value));
@@ -710,6 +707,26 @@ pub(crate) fn speaks_of_their_own(question: &str) -> bool {
 /// The floor a question's lines are held to.
 pub(crate) fn about_them_floor(question: &str) -> f32 {
     if speaks_of_their_own(question) { ABOUT_THEM_OWN_FLOOR } else { ABOUT_THEM_FLOOR }
+}
+
+/// The line every turn carries about the person's name.
+pub(crate) fn name_line(name: Option<&str>) -> String {
+    match name {
+        Some(name) => format!("Their name is {name}. {NAME_USE}"),
+        None => "Their name is unknown. Do not assume or allude to it.".to_string(),
+    }
+}
+
+/// The name line and the kept lines as a turn words them, for lines that
+/// are not the person's: the made-up person of the memory-reply set
+/// (memory_reply_check). A real turn's lines come through `for_turn`
+/// alone, which decides what an AI may be given.
+pub(crate) fn worded_for_made_up(name: &str, lines: &[String]) -> String {
+    if lines.is_empty() {
+        name_line(Some(name))
+    } else {
+        format!("{}\n{}", name_line(Some(name)), about_them_text(lines))
+    }
 }
 
 fn about_them_text(lines: &[String]) -> String {

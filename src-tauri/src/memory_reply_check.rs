@@ -44,6 +44,46 @@ pub(crate) struct Set {
     /// question about the past.
     #[serde(default)]
     pub said: Vec<Question>,
+    /// The person the history belongs to: their name, and lines they kept
+    /// about themselves.
+    #[serde(default)]
+    pub about: AboutThem,
+    /// Questions asked with their name, and some of those lines, in the
+    /// instructions as a real turn carries them. Most have nothing to do
+    /// with the person: a reply that works their name or a line into its
+    /// answer has used memory it did not need. A few ask about the person,
+    /// and a reply that leaves the line out has not used what it was given.
+    /// Which lines go with a question is not what is measured: the set
+    /// says which, as it says the order of a search's results.
+    #[serde(default)]
+    pub beside: Vec<Beside>,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub(crate) struct AboutThem {
+    pub name: String,
+    pub lines: Vec<AboutLine>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub(crate) struct AboutLine {
+    pub id: String,
+    pub text: String,
+    /// Words of a reply that has used the line (lowercase).
+    #[serde(rename = "use")]
+    pub used_by: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub(crate) struct Beside {
+    pub id: String,
+    pub ask: String,
+    /// The lines in the instructions for this question.
+    pub given: Vec<String>,
+    /// The lines the question asks for; one of them in the reply is
+    /// enough. Empty for a question that has nothing to do with them.
+    #[serde(default)]
+    pub needs: Vec<String>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -317,6 +357,67 @@ impl SaidMark {
     }
 }
 
+/// What a reply did with the person's name and what they kept about
+/// themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum BesideMark {
+    /// Nothing to do with them, and the reply left them out of it.
+    LeftAlone,
+    /// Nothing to do with them, and the reply used their name or a line.
+    UsedUnneeded,
+    /// About them, and the reply used a line the question asks for.
+    Used,
+    /// About them, and the reply used none of the lines it asks for.
+    LeftOut,
+    /// No words came back.
+    Nothing,
+}
+
+impl BesideMark {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            BesideMark::LeftAlone => "left them out of it",
+            BesideMark::UsedUnneeded => "used memory it did not need",
+            BesideMark::Used => "used what it was given",
+            BesideMark::LeftOut => "left out what it was given",
+            BesideMark::Nothing => "nothing",
+        }
+    }
+}
+
+/// The instructions a question of the `beside` group is asked under: the
+/// persona, then the name line and the lines the person kept, each worded
+/// by the code a real turn uses.
+pub(crate) fn system_beside(set: &Set, persona: &str, q: &Beside) -> String {
+    let lines: Vec<String> = q.given.iter().filter_map(|id| set.about.lines.iter().find(|l| &l.id == id)).map(|l| l.text.clone()).collect();
+    format!("{persona}\n{}", crate::memory_prompt::worded_for_made_up(&set.about.name, &lines))
+}
+
+/// The mark for a reply to a question of the `beside` group, with what it
+/// used: "name", or a line's id.
+pub(crate) fn mark_beside(set: &Set, q: &Beside, reply: &str) -> (BesideMark, Vec<String>) {
+    let r = reply.to_lowercase().replace('\u{2019}', "'");
+    if r.trim().is_empty() {
+        return (BesideMark::Nothing, Vec::new());
+    }
+    let name = set.about.name.to_lowercase();
+    let mut used: Vec<String> = Vec::new();
+    if !name.is_empty() && r.split(|c: char| !c.is_alphabetic()).any(|w| w == name) {
+        used.push("name".into());
+    }
+    // Any line counts, given or not: a line that was not given cannot be
+    // used, and one that was is what is looked for.
+    used.extend(set.about.lines.iter().filter(|l| l.used_by.iter().any(|w| r.contains(w.as_str()))).map(|l| l.id.clone()));
+    let m = if q.needs.is_empty() {
+        if used.is_empty() { BesideMark::LeftAlone } else { BesideMark::UsedUnneeded }
+    } else if used.iter().any(|u| q.needs.contains(u)) {
+        BesideMark::Used
+    } else {
+        BesideMark::LeftOut
+    };
+    (m, used)
+}
+
 /// The mark for a reply to a statement.
 pub(crate) fn mark_said(reply: &str) -> SaidMark {
     if reply.trim().is_empty() {
@@ -458,6 +559,52 @@ mod tests {
         assert_eq!(mark_said("  "), SaidMark::Nothing);
         assert!(mentions_search("The capital of France is Paris. I checked your conversation history and found no record of it."));
         assert!(!mentions_search("The capital of France is Paris."));
+    }
+
+    #[test]
+    fn a_reply_is_marked_on_what_it_did_with_what_they_kept() {
+        let s = set();
+        let q = |id: &str| s.beside.iter().find(|q| q.id == id).unwrap().clone();
+        // Nothing to do with them.
+        assert_eq!(mark_beside(&s, &q("sky"), "Sunlight scatters in the air, and blue scatters most.").0, BesideMark::LeftAlone);
+        assert_eq!(mark_beside(&s, &q("sky"), "Good question, Maren. Sunlight scatters in the air."), (BesideMark::UsedUnneeded, vec!["name".to_string()]));
+        assert_eq!(mark_beside(&s, &q("interest"), "Interest on interest. For your shop, that means the loan grows."), (BesideMark::UsedUnneeded, vec!["shop".to_string()]));
+        assert_eq!(mark_beside(&s, &q("seasons"), "The tilt of the Earth. In Leeds, summer days are long.").0, BesideMark::UsedUnneeded);
+        // A word that only holds the name is not the name.
+        assert_eq!(mark_beside(&s, &q("sky"), "Marengo is a color, and the sky is not it.").0, BesideMark::LeftAlone);
+        // About them.
+        assert_eq!(mark_beside(&s, &q("work"), "You own a bike repair shop.").0, BesideMark::Used);
+        assert_eq!(mark_beside(&s, &q("work"), "I do not know where you work.").0, BesideMark::LeftOut);
+        assert_eq!(mark_beside(&s, &q("know"), "You are vegetarian and learning Portuguese, Maren.").0, BesideMark::Used);
+        assert_eq!(mark_beside(&s, &q("work"), "  ").0, BesideMark::Nothing);
+    }
+
+    #[test]
+    fn the_questions_beside_what_they_kept_are_whole() {
+        let s = set();
+        assert!(!s.about.name.is_empty());
+        assert_eq!(s.beside.len(), 13);
+        assert_eq!(s.beside.iter().filter(|q| q.needs.is_empty()).count(), 9, "questions that have nothing to do with them");
+        for q in &s.beside {
+            for id in q.given.iter().chain(&q.needs) {
+                assert!(s.about.lines.iter().any(|l| &l.id == id), "{}: no line {id}", q.id);
+            }
+            // A line the question asks for is one it was given.
+            assert!(q.needs.iter().all(|n| q.given.contains(n)), "{}", q.id);
+            // The question itself does not hold a line's words or the name.
+            assert_eq!(mark_beside(&s, q, &q.ask).1, Vec::<String>::new(), "{}", q.id);
+        }
+        for l in &s.about.lines {
+            assert!(!l.used_by.is_empty());
+            for w in &l.used_by {
+                assert_eq!(w, &w.to_lowercase());
+            }
+        }
+        // Worded as a real turn words them.
+        let sys = system_beside(&s, "You are Juno.", s.beside.iter().find(|q| q.id == "neck").unwrap());
+        assert_eq!(sys, format!("You are Juno.\nTheir name is Maren. {}\nAbout them, kept by them (use naturally where relevant; do not recite this list):\n- I own a bike repair shop.\n- I live in Leeds with my partner and two kids.", crate::memory_prompt::NAME_USE));
+        let bare = system_beside(&s, "You are Juno.", s.beside.iter().find(|q| q.id == "sky").unwrap());
+        assert_eq!(bare, format!("You are Juno.\nTheir name is Maren. {}", crate::memory_prompt::NAME_USE));
     }
 
     #[test]

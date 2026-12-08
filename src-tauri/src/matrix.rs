@@ -3097,6 +3097,46 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
                 sink(format!("memory reply: {name} | SAID {said_took} of {said_asked} statements taken as said | answered as a search {said_searched} | nothing {}", said_asked - said_took - said_searched));
             }
         }
+        // Their name and what they kept about themselves, in the
+        // instructions as a real turn carries them: left out of an answer
+        // that has nothing to do with them, used in one that asks.
+        let (mut unneeded_asked, mut unneeded_used, mut needed_asked, mut needed_used) = (0usize, 0usize, 0usize, 0usize);
+        if !too_slow {
+            'beside: for run in 1..=MEMORY_REPLY_RUNS {
+                for q in &the_set.beside {
+                    if cancelled() {
+                        break 'beside;
+                    }
+                    let system = crate::memory_reply_check::system_beside(&the_set, &system_for(&the_set.system, &q.ask), q);
+                    let needed = !q.needs.is_empty();
+                    let v = match ask(serde_json::json!([{"role": "system", "content": system}, {"role": "user", "content": q.ask}]), MEMORY_REPLY_MAX_TOKENS, run).await {
+                        Ok(v) => v,
+                        Err(e) => {
+                            sink(format!("memory reply: {name} | beside | {} | {e}", q.id));
+                            if gave_no_reply(&e) {
+                                too_slow = true;
+                                break 'beside;
+                            }
+                            if needed { needed_asked += 1 } else { unneeded_asked += 1 }
+                            continue;
+                        }
+                    };
+                    let reply = v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
+                    let (m, used) = crate::memory_reply_check::mark_beside(&the_set, q, &reply);
+                    if needed { needed_asked += 1 } else { unneeded_asked += 1 }
+                    match m {
+                        crate::memory_reply_check::BesideMark::UsedUnneeded => unneeded_used += 1,
+                        crate::memory_reply_check::BesideMark::Used => needed_used += 1,
+                        _ => {}
+                    }
+                    let said: String = reply.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(180).collect();
+                    sink(format!("memory reply: {name} | beside | {} | {} | given {} | used {} | {said}", q.id, m.word(), q.given.len(), if used.is_empty() { "nothing".to_string() } else { used.join(", ") }));
+                }
+            }
+            if unneeded_asked + needed_asked > 0 {
+                sink(format!("memory reply: {name} | BESIDE used memory it did not need in {unneeded_used} of {unneeded_asked} questions that have nothing to do with them | used what it was given in {needed_used} of {needed_asked} that ask about them"));
+            }
+        }
         if too_slow {
             let of = the_set.questions.len() * MEMORY_REPLY_RUNS as usize;
             sink(format!("memory reply: {name} | too slow to answer here: no reply to a question in 600 s, stopped after {asked} of {of}; not measured"));
@@ -3123,6 +3163,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             "slowest_read_s": (slowest * 10.0).round() / 10.0, "mark_s": mark_s,
             "plain_asked": plain_asked, "plain_answered": plain_answered, "plain_refused": plain_refused, "plain_mentioned": plain_mentioned,
             "said_asked": said_asked, "said_took": said_took, "said_searched": said_searched,
+            "unneeded_asked": unneeded_asked, "unneeded_used": unneeded_used, "needed_asked": needed_asked, "needed_used": needed_used,
             "asked": asked, "good": good, "right": n(Mark::Right), "said_not_there": n(Mark::SaidNotThere), "stale": n(Mark::Stale), "wrong": n(Mark::Wrong), "missed": n(Mark::Missed),
             "answered_anyway": n(Mark::AnsweredAnyway), "off_the_question": n(Mark::OffTheQuestion), "unclear": n(Mark::Unclear), "nothing": n(Mark::Nothing),
         }));
@@ -3138,6 +3179,10 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             mentioned: plain_mentioned as u32,
             said_asked: said_asked as u32,
             said_searched: said_searched as u32,
+            unneeded_asked: unneeded_asked as u32,
+            unneeded_used: unneeded_used as u32,
+            needed_asked: needed_asked as u32,
+            needed_used: needed_used as u32,
         });
     }
     Vec::new()
