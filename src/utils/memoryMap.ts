@@ -237,10 +237,14 @@ export function shownName(s: MapSubject): string {
   return `${shortTitle(s.title ?? "") || "A conversation"}, ${stretchDates(s.first, s.last)}`;
 }
 
+/** The most characters of a conversation's title under its own circle. */
+export const CONVERSATION_NAME_MOST = 26;
+
 export async function loadMap(view: MapView): Promise<MemoryMapData> {
   const map = await invoke<MemoryMapData>("memory_map", { view: { ai: view.ai || null, project: view.project || null, earlier: !!view.earlier } });
   // A recent conversation shown by itself: its title cut as a subject's is.
-  const groups = map.groups?.map((g) => (g.kind === "conversation" ? { ...g, name: shortTitle(g.name) || "A conversation" } : g));
+  // Shorter than a subject's: these circles are small and stand close to their place's.
+  const groups = map.groups?.map((g) => (g.kind === "conversation" ? { ...g, name: shortTitle(g.name, CONVERSATION_NAME_MOST) || "A conversation" } : g));
   return { ...map, groups, subjects: map.subjects.map((s) => ({ ...s, name: shownName(s) })) };
 }
 
