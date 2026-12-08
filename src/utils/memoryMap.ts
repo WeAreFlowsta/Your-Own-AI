@@ -45,7 +45,7 @@ export interface MapProject {
 export interface MapGroup {
   /** `conversations:<where from>`, `conversations:project:<id>`, `project:<id>`, `earlier`, or `conversation:<started at>` for one recent conversation shown by itself. */
   id: string;
-  kind: "conversations" | "project" | "earlier" | "folder" | "skill" | "conversation";
+  kind: "conversations" | "project" | "earlier" | "folder" | "skill" | "conversation" | "month";
   name: string;
   project: string | null;
   conversations: number;
@@ -81,7 +81,12 @@ export interface MapView {
   project?: string | null;
   /** The subjects gathered under "Earlier". */
   earlier?: boolean;
+  /** One place conversations came from (`app`, `import:claude-code`), opened into its own map. */
+  place?: string | null;
 }
+
+/** A place opens into its own map once it holds more conversations than the top of the Map shows beside it. */
+export const PLACE_OPENS_PAST = 4;
 
 /** One conversation of a group. */
 export interface MapConversation {
@@ -241,7 +246,7 @@ export function shownName(s: MapSubject): string {
 export const CONVERSATION_NAME_MOST = 26;
 
 export async function loadMap(view: MapView): Promise<MemoryMapData> {
-  const map = await invoke<MemoryMapData>("memory_map", { view: { ai: view.ai || null, project: view.project || null, earlier: !!view.earlier } });
+  const map = await invoke<MemoryMapData>("memory_map", { view: { ai: view.ai || null, project: view.project || null, earlier: !!view.earlier, place: view.place || null } });
   // A recent conversation shown by itself: its title cut as a subject's is.
   // Shorter than a subject's: these circles are small and stand close to their place's.
   const groups = map.groups?.map((g) => (g.kind === "conversation" ? { ...g, name: shortTitle(g.name, CONVERSATION_NAME_MOST) || "A conversation" } : g));

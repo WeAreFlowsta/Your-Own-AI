@@ -405,6 +405,11 @@ pub struct MapView {
     /// recent that the top of the Map shows one by one.
     #[serde(default)]
     pub earlier: bool,
+    /// One place conversations came from (`app`, `import:claude-code`),
+    /// opened into its own map: its most recent conversations one by one
+    /// and the older ones by the month they began.
+    #[serde(default)]
+    pub place: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -483,7 +488,9 @@ pub struct MapGroup {
     /// `project:<id>`, `earlier`, or `conversation:<started at>` for one
     /// recent conversation shown by itself.
     pub id: String,
-    /// `conversations` | `project` | `earlier` | `conversation`.
+    /// `conversations` | `project` | `earlier` | `conversation` | `month`
+    /// (`month:<place>:<YYYY-MM>`, the conversations of a place that
+    /// began in that month, in the place's own map).
     pub kind: &'static str,
     pub name: String,
     pub project: Option<String>,
@@ -517,6 +524,41 @@ pub(crate) struct MapConv {
 /// The person sees what was just said arrive on the Map with nothing
 /// pressed; everything older is in the place's circle, which lists it.
 pub(crate) const RECENT_CONVERSATIONS_SHOWN: usize = 4;
+
+/// How many of a place's most recent conversations its own map shows one
+/// by one; the older ones are a circle for each month.
+pub(crate) const PLACE_CONVERSATIONS_SHOWN: usize = 12;
+
+/// `YYYY-MM` of when a conversation began, on this device's clock.
+fn month_of(started_at: i64) -> String {
+    crate::memory_block::day(started_at).chars().take(7).collect()
+}
+
+/// "November", or "November 2025" when it is not this year.
+pub(crate) fn month_name(month: &str, this_year: i32) -> String {
+    let (y, m) = month.split_once('-').map(|(y, m)| (y.parse::<i32>().unwrap_or(0), m.parse::<usize>().unwrap_or(1).clamp(1, 12))).unwrap_or((0, 1));
+    if y == this_year { MONTHS[m - 1].to_string() } else { format!("{} {y}", MONTHS[m - 1]) }
+}
+
+/// A place's own map: its conversations with no project, the most recent
+/// one by one and the older ones by month, newest first.
+pub(crate) fn place_groups(place: &str, counted: &[&MapConv], this_year: i32) -> Vec<MapGroup> {
+    let mut here: Vec<&&MapConv> = counted.iter().filter(|c| c.project.is_none() && came_from(c.source.as_deref()).0 == place).collect();
+    here.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    let mut out: Vec<MapGroup> = Vec::new();
+    for c in here.iter().take(PLACE_CONVERSATIONS_SHOWN) {
+        let name = c.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("A conversation").to_string();
+        out.push(MapGroup { id: format!("conversation:{}", c.started_at), kind: "conversation", name, project: None, conversations: 1, subjects: 0, kept: 0, color: None, started_at: Some(c.started_at), beside: None });
+    }
+    let mut months: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for c in here.iter().skip(PLACE_CONVERSATIONS_SHOWN) {
+        *months.entry(month_of(c.started_at)).or_insert(0) += 1;
+    }
+    for (month, n) in months.into_iter().rev() {
+        out.push(MapGroup { id: format!("month:{place}:{month}"), kind: "month", name: month_name(&month, this_year), project: None, conversations: n, subjects: 0, kept: 0, color: None, started_at: None, beside: None });
+    }
+    out
+}
 
 /// How many loose subjects (a stretch of a conversation, or made by hand)
 /// the top of the Map shows one by one; the rest are under "Earlier".
@@ -566,6 +608,12 @@ pub(crate) fn convs_of<'a>(group: &str, convs: &'a [MapConv], uses: &[crate::mem
     if let Some(project) = group.strip_prefix("conversations:project:").or_else(|| group.strip_prefix("project:")) {
         return counted.filter(|c| c.project.as_deref() == Some(project)).collect();
     }
+    if let Some((place, month)) = group.strip_prefix("month:").and_then(|g| g.rsplit_once(':')) {
+        // The months of a place's map hold what its most recent do not.
+        let mut here: Vec<&MapConv> = counted.filter(|c| c.project.is_none() && came_from(c.source.as_deref()).0 == place).collect();
+        here.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        return here.into_iter().skip(PLACE_CONVERSATIONS_SHOWN).filter(|c| month_of(c.started_at) == month).collect();
+    }
     if let Some(one) = group.strip_prefix("conversation:") {
         let at = one.parse::<i64>().ok();
         return counted.filter(|c| Some(c.started_at) == at).collect();
@@ -592,6 +640,14 @@ pub(crate) fn grouped(mut map: MemoryMap, convs: &[MapConv], uses: &[crate::memo
         if n > 0 {
             map.groups.push(MapGroup { id: format!("conversations:project:{project}"), kind: "conversations", name: "Conversations".into(), project: Some(project.clone()), conversations: n, subjects: 0, kept: 0, color: colors.get(project).copied(), started_at: None, beside: None });
         }
+        return map;
+    }
+
+    // A place opened into its own map: only its conversations.
+    if let Some(place) = &view.place {
+        map.subjects.clear();
+        map.links.clear();
+        map.groups = place_groups(place, &counted, crate::memory_prompt::local_date().0);
         return map;
     }
 
@@ -1085,10 +1141,10 @@ mod tests {
             item("t", Some("s-trip"), Audience::Ai { ai: "atlas".into() }, 3),
         ];
         let ids = |v: &MapView| map_of(&all, &items, v, &CameUp::default(), &Default::default(), &Default::default()).subjects.into_iter().map(|s| s.id).collect::<Vec<_>>();
-        assert_eq!(ids(&MapView { ai: Some("juno".into()), project: None, earlier: false }), vec![ABOUT_YOU.to_string()], "Juno may use neither Atlas's item nor the project's outside the project");
-        assert_eq!(ids(&MapView { ai: Some("atlas".into()), project: None, earlier: false }), vec![ABOUT_YOU.to_string(), "s-trip".to_string()]);
-        assert_eq!(ids(&MapView { ai: None, project: Some("p1".into()), earlier: false }), vec![ABOUT_YOU.to_string(), "s-bakery".to_string()]);
-        let projects = map_of(&all, &items, &MapView { ai: Some("juno".into()), project: None, earlier: false }, &CameUp::default(), &Default::default(), &Default::default()).projects;
+        assert_eq!(ids(&MapView { ai: Some("juno".into()), project: None, earlier: false, place: None }), vec![ABOUT_YOU.to_string()], "Juno may use neither Atlas's item nor the project's outside the project");
+        assert_eq!(ids(&MapView { ai: Some("atlas".into()), project: None, earlier: false, place: None }), vec![ABOUT_YOU.to_string(), "s-trip".to_string()]);
+        assert_eq!(ids(&MapView { ai: None, project: Some("p1".into()), earlier: false, place: None }), vec![ABOUT_YOU.to_string(), "s-bakery".to_string()]);
+        let projects = map_of(&all, &items, &MapView { ai: Some("juno".into()), project: None, earlier: false, place: None }, &CameUp::default(), &Default::default(), &Default::default()).projects;
         assert_eq!(projects.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.items)).collect::<Vec<_>>(), vec![("p1", "Bakery site", 1)], "the list of projects does not change with the view");
     }
 
@@ -1139,6 +1195,28 @@ mod tests {
     }
 
     #[test]
+    fn a_place_with_many_conversations_shows_the_older_ones_by_month() {
+        // Thirty conversations, one a day from 2025-12-20 (microseconds).
+        let day0 = 1_766_188_800_000_000i64;
+        let convs: Vec<MapConv> = (0..30).map(|i| MapConv { title: Some(format!("Talk {i}")), ..conv(day0 + i * 86_400_000_000, None, None) }).collect();
+        let counted: Vec<&MapConv> = convs.iter().collect();
+        let groups = place_groups("app", &counted, 2026);
+        let alone: Vec<&str> = groups.iter().filter(|g| g.kind == "conversation").map(|g| g.name.as_str()).collect();
+        assert_eq!(alone.len(), PLACE_CONVERSATIONS_SHOWN);
+        assert_eq!((alone[0], alone[11]), ("Talk 29", "Talk 18"));
+        // The eighteen older: six in January 2026 (the 1st to the 6th), twelve in December 2025.
+        let months: Vec<(&str, &str, usize)> = groups.iter().filter(|g| g.kind == "month").map(|g| (g.id.as_str(), g.name.as_str(), g.conversations)).collect();
+        assert_eq!(months, vec![("month:app:2026-01", "January", 6), ("month:app:2025-12", "December 2025", 12)]);
+        // Every conversation is counted once.
+        assert_eq!(groups.iter().map(|g| g.conversations).sum::<usize>(), 30);
+        // A month lists its own, and not the recent ones shown by themselves.
+        assert_eq!(convs_of("month:app:2026-01", &convs, &[], None).len(), 6);
+        assert_eq!(convs_of("month:app:2025-12", &convs, &[], None).len(), 12);
+        assert_eq!(convs_of("month:import:claude-code:2026-01", &convs, &[], None).len(), 0);
+        assert_eq!(month_name("2026-03", 2026), "March");
+    }
+
+    #[test]
     fn the_most_recent_conversations_stand_on_the_map_by_themselves() {
         let titled = |at: i64, title: &str, source: Option<&str>, project: Option<&str>| MapConv { title: Some(title.into()), ..conv(at, source, project) };
         let mut kept_from = subject("sub-conv-1", "conversation", None, 1, 50);
@@ -1165,6 +1243,11 @@ mod tests {
         // They add nothing to the totals, and each opens as itself.
         assert!(out.groups.iter().filter(|g| g.kind == "conversation").all(|g| g.conversations == 0));
         assert_eq!(convs_of("conversation:30", &convs, &[], None).iter().map(|c| c.started_at).collect::<Vec<_>>(), vec![30]);
+        // The place opened into its own map: every one of its conversations
+        // (the untitled too), newest first, each counted once; no subjects.
+        let place = grouped(map(vec![subject(ABOUT_YOU, "about_you", None, 0, 0)], Vec::new()), &convs, &[], &MapView { place: Some("app".into()), ..Default::default() }, &Default::default(), &|_| "A project".into());
+        assert!(place.subjects.is_empty());
+        assert_eq!(place.groups.iter().map(|g| (g.id.as_str(), g.name.as_str(), g.conversations)).collect::<Vec<_>>(), vec![("conversation:90", "A conversation", 1), ("conversation:80", "A conversation", 1), ("conversation:70", "Menu", 1), ("conversation:60", "Rota", 1), ("conversation:30", "Trip to Porto", 1), ("conversation:20", "Oven service", 1), ("conversation:10", "Flour order", 1)]);
         // In a project's map, and under Earlier, there are none.
         let in_project = grouped(map(Vec::new(), Vec::new()), &convs, &[], &MapView { project: Some("p-bakery".into()), ..Default::default() }, &Default::default(), &|_| "A project".into());
         assert!(in_project.groups.iter().all(|g| g.kind != "conversation"));
