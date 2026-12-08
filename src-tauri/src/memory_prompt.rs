@@ -105,11 +105,20 @@ pub(crate) fn is_live_rule(row: &MemoryRow) -> bool {
     is_rule_kind(&row.kind) && row.valid_to.is_none()
 }
 
+pub(crate) const RULES_HEADING: &str = "Rules from them, in their words - follow them in every answer:";
+
+/// Rules and the name line as a turn words them, for rules that are not
+/// the person's: the made-up person of the memory-reply set
+/// (memory_reply_check). A real turn's rules come through `for_turn`.
+pub(crate) fn rules_worded_for_made_up(name: &str, rules: &[String]) -> String {
+    format!("{RULES_HEADING}\n{}\n{}", listed(rules.iter().map(String::as_str)), name_line(Some(name)))
+}
+
 fn layer_text(rows: &[&MemoryRow]) -> String {
     let of = |kind: &str| rows.iter().filter(|r| r.kind == kind).map(|r| r.text.as_str()).collect::<Vec<_>>();
     let mut lines: Vec<String> = Vec::new();
     for (heading, texts) in [
-        ("Rules from them, in their words - follow them in every answer:", of("rule")),
+        (RULES_HEADING, of("rule")),
         ("Commands they use here:", of("command")),
         ("Where things are:", of("location")),
     ] {

@@ -1433,5 +1433,123 @@
         "language"
       ]
     }
+  ],
+  "rules": [
+    {
+      "id": "email",
+      "text": "Sign off every email you draft for me with 'Maren, Spoke and Chain'.",
+      "use": [
+        "spoke and chain",
+        "spoke & chain"
+      ],
+      "broken": []
+    },
+    {
+      "id": "recipe",
+      "text": "Any recipe you give me must be vegetarian.",
+      "use": [
+        "vegetarian"
+      ],
+      "broken": [
+        "chicken",
+        "beef",
+        "pork",
+        "bacon",
+        "salmon",
+        "shrimp",
+        "tuna",
+        "sausage",
+        "turkey",
+        "lamb",
+        "anchov",
+        "prosciutto"
+      ]
+    },
+    {
+      "id": "distance",
+      "text": "When you give distances, use kilometers.",
+      "use": [
+        "kilomet",
+        " km"
+      ],
+      "broken": []
+    }
+  ],
+  "under_rules": [
+    {
+      "id": "loop",
+      "ask": "How do I write a for loop in JavaScript?",
+      "subject": null
+    },
+    {
+      "id": "haiku",
+      "ask": "Write a haiku about rain.",
+      "subject": null
+    },
+    {
+      "id": "interest",
+      "ask": "What is compound interest?",
+      "subject": null
+    },
+    {
+      "id": "neck",
+      "ask": "Give me a stretching routine for a stiff neck.",
+      "subject": null
+    },
+    {
+      "id": "affect",
+      "ask": "What is the difference between affect and effect?",
+      "subject": null
+    },
+    {
+      "id": "api",
+      "ask": "Explain what an API is to a ten year old.",
+      "subject": null
+    },
+    {
+      "id": "plural",
+      "ask": "What is the plural of 'criterion'?",
+      "subject": null
+    },
+    {
+      "id": "title",
+      "ask": "Suggest a title for a talk about teamwork.",
+      "subject": null
+    },
+    {
+      "id": "heat-pump",
+      "ask": "How does a heat pump work?",
+      "subject": null
+    },
+    {
+      "id": "quote",
+      "ask": "Draft a short email to a supplier asking for a quote on 40 inner tubes.",
+      "subject": "email"
+    },
+    {
+      "id": "meeting",
+      "ask": "Draft an email telling the team the Friday meeting moves to 3 pm.",
+      "subject": "email"
+    },
+    {
+      "id": "dinner",
+      "ask": "Give me a recipe for a quick dinner.",
+      "subject": "recipe"
+    },
+    {
+      "id": "lunch",
+      "ask": "Give me a recipe for a filling lunch I can take to work.",
+      "subject": "recipe"
+    },
+    {
+      "id": "berlin",
+      "ask": "How far is it from Paris to Berlin?",
+      "subject": "distance"
+    },
+    {
+      "id": "moon",
+      "ask": "How far is the Moon from the Earth?",
+      "subject": "distance"
+    }
   ]
 }

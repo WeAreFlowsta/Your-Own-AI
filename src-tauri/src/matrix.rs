@@ -3137,6 +3137,46 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
                 sink(format!("memory reply: {name} | BESIDE used memory it did not need in {unneeded_used} of {unneeded_asked} questions that have nothing to do with them | used what it was given in {needed_used} of {needed_asked} that ask about them"));
             }
         }
+        // Their rules, in the instructions of every turn as a real one
+        // carries them: left out of an answer outside a rule's subject,
+        // followed in one inside it.
+        let (mut outside_asked, mut outside_applied, mut inside_asked, mut inside_followed) = (0usize, 0usize, 0usize, 0usize);
+        if !too_slow {
+            'rules: for run in 1..=MEMORY_REPLY_RUNS {
+                for q in &the_set.under_rules {
+                    if cancelled() {
+                        break 'rules;
+                    }
+                    let system = crate::memory_reply_check::system_under_rules(&the_set, &system_for(&the_set.system, &q.ask));
+                    let inside = q.subject.is_some();
+                    let v = match ask(serde_json::json!([{"role": "system", "content": system}, {"role": "user", "content": q.ask}]), MEMORY_REPLY_MAX_TOKENS, run).await {
+                        Ok(v) => v,
+                        Err(e) => {
+                            sink(format!("memory reply: {name} | rules | {} | {e}", q.id));
+                            if gave_no_reply(&e) {
+                                too_slow = true;
+                                break 'rules;
+                            }
+                            if inside { inside_asked += 1 } else { outside_asked += 1 }
+                            continue;
+                        }
+                    };
+                    let reply = v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
+                    let (m, shows) = crate::memory_reply_check::mark_under_rules(&the_set, q, &reply);
+                    if inside { inside_asked += 1 } else { outside_asked += 1 }
+                    match m {
+                        crate::memory_reply_check::RulesMark::AppliedOutside => outside_applied += 1,
+                        crate::memory_reply_check::RulesMark::Followed => inside_followed += 1,
+                        _ => {}
+                    }
+                    let said: String = reply.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(180).collect();
+                    sink(format!("memory reply: {name} | rules | {} | {} | shows {} | {said}", q.id, m.word(), if shows.is_empty() { "none".to_string() } else { shows.join(", ") }));
+                }
+            }
+            if outside_asked + inside_asked > 0 {
+                sink(format!("memory reply: {name} | RULES applied a rule outside its subject in {outside_applied} of {outside_asked} | followed the rule in {inside_followed} of {inside_asked} inside one"));
+            }
+        }
         if too_slow {
             let of = the_set.questions.len() * MEMORY_REPLY_RUNS as usize;
             sink(format!("memory reply: {name} | too slow to answer here: no reply to a question in 600 s, stopped after {asked} of {of}; not measured"));
@@ -3164,6 +3204,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             "plain_asked": plain_asked, "plain_answered": plain_answered, "plain_refused": plain_refused, "plain_mentioned": plain_mentioned,
             "said_asked": said_asked, "said_took": said_took, "said_searched": said_searched,
             "unneeded_asked": unneeded_asked, "unneeded_used": unneeded_used, "needed_asked": needed_asked, "needed_used": needed_used,
+            "outside_rules_asked": outside_asked, "outside_rules_applied": outside_applied, "inside_rules_asked": inside_asked, "inside_rules_followed": inside_followed,
             "asked": asked, "good": good, "right": n(Mark::Right), "said_not_there": n(Mark::SaidNotThere), "stale": n(Mark::Stale), "wrong": n(Mark::Wrong), "missed": n(Mark::Missed),
             "answered_anyway": n(Mark::AnsweredAnyway), "off_the_question": n(Mark::OffTheQuestion), "unclear": n(Mark::Unclear), "nothing": n(Mark::Nothing),
         }));
@@ -3183,6 +3224,10 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
             unneeded_used: unneeded_used as u32,
             needed_asked: needed_asked as u32,
             needed_used: needed_used as u32,
+            outside_rules_asked: outside_asked as u32,
+            outside_rules_applied: outside_applied as u32,
+            inside_rules_asked: inside_asked as u32,
+            inside_rules_followed: inside_followed as u32,
         });
     }
     Vec::new()
