@@ -17,7 +17,7 @@
  */
 
 import { llamaServerApi } from './llamaServerApi';
-import { CODE_KW, hasKeyword } from './routingKeywords';
+import { CODE_KW, hasKeyword, isNewPlainQuestion } from './routingKeywords';
 import type { ChatMessage, TurnMode } from '../types';
 
 const GRAMMAR = 'root ::= "REPORT" | "CODE" | "NEITHER"';
@@ -111,6 +111,10 @@ export async function classifyTurnMode(
   // Pre-gate: plainly-casual message that isn't continuing a report/code session
   // → skip the model call entirely (instant, the common case).
   if (!isFollowUp && !looksRelevant(message)) return null;
+
+  // After a report or code turn, a short question that leans on nothing
+  // said before is a new, plain question: not the judge's to decide.
+  if (isFollowUp && !looksRelevant(message) && isNewPlainQuestion(message)) return null;
 
   // An unambiguous ask-the-assistant phrasing ("write me a report on",
   // "implement a", "fix this code") decides on its own: the strong lists are

@@ -2,7 +2,7 @@
 // task: a word counts at the start of a word, never inside another one.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CODE_KW, MATH_KW, REASONING_KW, hasKeyword } from "../src/utils/routingKeywords.ts";
+import { CODE_KW, MATH_KW, REASONING_KW, hasKeyword, isNewPlainQuestion } from "../src/utils/routingKeywords.ts";
 
 const ANY = [...CODE_KW, ...MATH_KW, ...REASONING_KW];
 
@@ -38,4 +38,31 @@ test("the math and reasoning lists keep their words", () => {
   assert.equal(hasKeyword("what is the probability of two sixes", MATH_KW), true);
   assert.equal(hasKeyword("compare the two plans step by step", REASONING_KW), true);
   assert.equal(hasKeyword("What colour is the sky on a clear day?", ANY), false);
+});
+
+test("after a report, a short question that leans on nothing is a new plain question", () => {
+  for (const q of [
+    "How many days are there in a leap year?",
+    "What is the boiling point of water at sea level in Celsius?",
+    "Who wrote Pride and Prejudice?",
+    "What is 12 times 12?",
+    "Which planet is known as the red planet?",
+  ]) {
+    assert.equal(isNewPlainQuestion(q), true, q);
+  }
+});
+
+test("anything that could lean on the report still goes to the judge", () => {
+  for (const q of [
+    "Can you go deeper on the second section?",
+    "What about the costs?",
+    "Why is that?",
+    "Could you make it shorter?",
+    "expand that",
+    "And for Germany?",
+    "Is this still true in 2026?",
+    "What does the third part mean for a small company with fewer than ten people and no office of its own, in plain words please?",
+  ]) {
+    assert.equal(isNewPlainQuestion(q), false, q);
+  }
 });
