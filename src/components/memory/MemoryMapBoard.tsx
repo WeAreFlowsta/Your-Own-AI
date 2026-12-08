@@ -9,7 +9,7 @@ import { useMoreMemoryControls } from '../../utils/memoryMore';
 import { component$, useSignal, useVisibleTask$, $, noSerialize, type NoSerialize, type QRL } from '@builder.io/qwik';
 import { useNavigate } from '@builder.io/qwik-city';
 import LiquidMetalButton from '../LiquidMetalButton';
-import { ago, audienceWords, countWords, findFolderNotes, givenGroups, groupWords, linkWords, loadFolderMap, loadGroupConversations, loadMap, noteSubjects, NOTE, renameSubject, subjectWords, type FolderMapData, type FolderNote, type MapConversation, type MapGroup, type MapSubject, type MemoryMapData } from '../../utils/memoryMap';
+import { PLACE_OPENS_PAST, ago, audienceWords, countWords, findFolderNotes, givenGroups, groupWords, linkWords, loadFolderMap, loadGroupConversations, loadMap, noteSubjects, NOTE, renameSubject, subjectWords, type FolderMapData, type FolderNote, type MapConversation, type MapGroup, type MapSubject, type MemoryMapData } from '../../utils/memoryMap';
 import type { MapHandle } from '../../utils/memoryMapDraw';
 import type { KeptItem } from '../../utils/memoryKeep';
 import { dayOf } from '../../utils/memoryKeep';
@@ -113,6 +113,8 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
   const viewProject = useSignal('');
   /** The subjects gathered under "Earlier" are the ones shown. */
   const viewEarlier = useSignal(false);
+  /** A place conversations came from, opened into its own map. */
+  const viewPlace = useSignal<{ id: string; name: string } | null>(null);
   /** A project opened from its circle, with the name its circle had: a
    *  project known only by its conversations has no other name here. */
   const entered = useSignal<{ id: string; name: string } | null>(null);
@@ -205,7 +207,7 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
     const mine = ++asked.value;
     for (let attempt = 0; attempt < 20; attempt++) {
       try {
-        const map = await loadMap({ ai: viewAi.value, project: viewProject.value, earlier: viewEarlier.value && !viewProject.value });
+        const map = await loadMap({ ai: viewAi.value, project: viewProject.value, earlier: viewEarlier.value && !viewProject.value, place: viewProject.value ? null : (viewPlace.value?.id ?? null) });
         if (mine !== asked.value) return;
         data.value = map;
         failed.value = '';
@@ -287,10 +289,10 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
     }
     // About you is on the map from the first moment, before anything is read.
     const d = read ?? { subjects: [ABOUT_YOU_FIRST], links: [], projects: [], unplaced: 0 };
-    const center = d.projects.find((p) => p.id === viewProject.value) ?? (props.project && props.project.id === viewProject.value ? props.project : undefined) ?? (entered.value && entered.value.id === viewProject.value ? entered.value : undefined);
+    const center = d.projects.find((p) => p.id === viewProject.value) ?? (props.project && props.project.id === viewProject.value ? props.project : undefined) ?? (entered.value && entered.value.id === viewProject.value ? entered.value : undefined) ?? (!viewProject.value && viewPlace.value ? { id: `place:${viewPlace.value.id}`, name: viewPlace.value.name } : undefined);
     // What the AIs were given is on the top of the map, not inside a project or "Earlier".
     const extra = track(() => given.value);
-    const groups = [...(d.groups ?? []), ...(viewProject.value || viewEarlier.value ? [] : extra)];
+    const groups = [...(d.groups ?? []), ...(viewProject.value || viewEarlier.value || viewPlace.value ? [] : extra)];
     h.setData({ subjects: d.subjects, links: d.links, projects: d.projects, groups, centerProject: center ? { id: center.id, name: center.name } : null });
     if (selected.value && !d.subjects.some((s) => s.id === selected.value) && !groups.some((g) => GROUP + g.id === selected.value)) selected.value = null;
   });
@@ -317,6 +319,7 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
       selected.value = null;
       viewProject.value = project;
       viewEarlier.value = false;
+      viewPlace.value = null;
       props.onProject$?.(project);
       return void load();
     }
@@ -333,7 +336,14 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
       viewEarlier.value = true;
       return void load();
     }
-    if (group?.kind !== 'conversations' && group?.kind !== 'conversation') return void (groupConvs.value = null);
+    // A place with more conversations than stand beside it opens into its
+    // own map: the most recent one by one, the older by month.
+    if (group?.kind === 'conversations' && !group.project && !viewProject.value && !viewPlace.value && group.conversations > PLACE_OPENS_PAST) {
+      selected.value = null;
+      viewPlace.value = { id: group.id.slice('conversations:'.length), name: group.name };
+      return void load();
+    }
+    if (group?.kind !== 'conversations' && group?.kind !== 'conversation' && group?.kind !== 'month') return void (groupConvs.value = null);
     groupConvs.value = null;
     const list = await loadGroupConversations({ ai: viewAi.value, project: viewProject.value }, group.id).catch(() => [] as MapConversation[]);
     if (selected.value === id) groupConvs.value = list;
@@ -382,7 +392,7 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
   const d = data.value;
   const inFolder = viewFolder.value && folderMap.value ? { folder: viewFolder.value, map: folderMap.value } : null;
   const subjects = inFolder ? noteSubjects(inFolder.map).subjects : (d?.subjects ?? []);
-  const groups = inFolder ? [] : [...(d?.groups ?? []), ...(viewProject.value || viewEarlier.value ? [] : given.value)];
+  const groups = inFolder ? [] : [...(d?.groups ?? []), ...(viewProject.value || viewEarlier.value || viewPlace.value ? [] : given.value)];
   const centerNote = inFolder?.map.notes.find((n) => n.center) ?? null;
   const subject = subjects.find((s) => s.id === selected.value) ?? null;
   const pressedGroup = groups.find((g) => GROUP + g.id === selected.value) ?? null;
@@ -409,13 +419,13 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
   return (
     <section data-testid="memory-map" data-subjects={subjects.length}>
       {/* Whose view is chosen with the faces above. The row of projects stays hidden until there is one. */}
-      {(projects.length > 0 || viewEarlier.value || viewFolder.value) && (
+      {(projects.length > 0 || viewEarlier.value || viewFolder.value || viewPlace.value) && (
         <div class="flex flex-col gap-2 mb-3">
           {(
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-xs text-[var(--text-secondary)]">Show</span>
               <div class={group}>
-                <button type="button" class={pill(!viewProject.value && !viewEarlier.value && !viewFolder.value)} data-testid="map-view-project" data-project="" onClick$={() => ((viewProject.value = ''), (viewEarlier.value = false), (viewFolder.value = null), (folderCenter.value = null), props.onProject$?.(''), load())}>
+                <button type="button" class={pill(!viewProject.value && !viewEarlier.value && !viewFolder.value && !viewPlace.value)} data-testid="map-view-project" data-project="" onClick$={() => ((viewProject.value = ''), (viewEarlier.value = false), (viewPlace.value = null), (viewFolder.value = null), (folderCenter.value = null), props.onProject$?.(''), load())}>
                   Everywhere
                 </button>
                 {viewFolder.value && (
@@ -428,8 +438,13 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
                     Earlier
                   </button>
                 )}
+                {viewPlace.value && !viewProject.value && !viewFolder.value && (
+                  <button type="button" class={pill(true)} data-testid="map-view-place" data-place={viewPlace.value.id}>
+                    {viewPlace.value.name}
+                  </button>
+                )}
                 {projects.map((p) => (
-                  <button key={p.id} type="button" class={pill(viewProject.value === p.id)} data-testid="map-view-project" data-project={p.id} onClick$={() => ((viewProject.value = p.id), (viewEarlier.value = false), (viewFolder.value = null), props.onProject$?.(p.id), load())}>
+                  <button key={p.id} type="button" class={pill(viewProject.value === p.id)} data-testid="map-view-project" data-project={p.id} onClick$={() => ((viewProject.value = p.id), (viewEarlier.value = false), (viewPlace.value = null), (viewFolder.value = null), props.onProject$?.(p.id), load())}>
                     {p.name}
                   </button>
                 ))}
