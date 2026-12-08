@@ -1237,6 +1237,12 @@ export const modelFamilies: ModelFamily[] = [
     // context. NVIDIA's own Q4_K_M and its DFlash drafter. The `gemma4`
     // architecture: pre-flighted and load-checked on b11669 2026-11-15 (the
     // model, and the model with its draft). OpenMDW-1.1.
+    // NVIDIA put a new file up under the same name on 2026-12-04 (the
+    // repository's history replaced by one upload, 416 bytes longer; the
+    // earlier revision's link answers 403 since). Pinned to that upload
+    // 2026-12-08, load-checked on v1.1.0 and v1.1.1: alone and with its
+    // draft. The upload also added a vision projector; NVIDIA's card still
+    // lists text input only, so none is offered here.
     id: 'nemotron-3-5-bolt-e4b',
     maker: 'NVIDIA',
     quantizedBy: 'NVIDIA',
@@ -1253,9 +1259,9 @@ export const modelFamilies: ModelFamily[] = [
         parameterCount: 'E4B',
         size: 5.8,
         minRAM: 16,
-        downloadUrl: 'https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/1db54d5b12533ff1bcaa8e42cf4c667988a1f1be/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf',
+        downloadUrl: 'https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/f42033d1f1cbbb6c01610ee05d33644e7a611f49/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf',
         filename: 'Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf',
-        sha256: 'c8af2b8aea10a690a1d9491db744a9446660173cb38fc489612b556615a69612',
+        sha256: '813360d24b7a366bd376f6ad479d4064d33c00568a9ca69eee514832f31f6514',
         quantization: 'Q4_K_M',
         // NVIDIA's DFlash drafter for this model: several drafted tokens
         // verified per pass.
