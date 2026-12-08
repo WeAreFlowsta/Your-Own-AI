@@ -349,6 +349,15 @@ pub(crate) fn fold_and_carry(app: &tauri::AppHandle, list: &mut [serde_json::Val
     if new_folds > 0 {
         crate::vault_escrow::set_reembed_pending(app);
     }
+    // Which conversations are an AI's just changed (a twin's are now the
+    // leader's, or no longer): the next list read of each must be live. A
+    // list read a moment before the fold was otherwise given again, without
+    // the twin's conversations (the twins test, 2026-12-09: 2 runs of 4).
+    for ai in list.iter() {
+        if let Some(key) = ai["agentPubKey"].as_str().filter(|k| !k.is_empty()) {
+            crate::conversation_cache::mark_stale(app, key);
+        }
+    }
     let names: Vec<String> = list.iter().filter(|ai| ai["foldedInto"].is_string()).filter_map(|ai| ai["name"].as_str().map(String::from)).collect();
     log::info!("[config-sync] {} mark(s) changed: {} AI(s) stand as one with their twin ({})", changed, names.len(), names.join(", "));
     changed
