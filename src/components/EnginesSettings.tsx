@@ -623,10 +623,21 @@ export default component$(() => {
                   </span>
                 </p>
                 <p class="mt-1 text-xs text-[var(--text-muted)]">
-                  Its models count as offline models: on either Auto mode the server takes a job when it holds the
-                  stronger model, and project work can run there too (Settings › Routing). Its window and threads
-                  are set on that computer; Fine-tune here does not reach it. If it stops answering, work carries on here.
+                  Its models count as your own offline models. On either Auto mode, a question that stays on your own
+                  hardware goes to the server when its model is stronger for the task, or as strong and faster. To
+                  send chat or project work there every time, or never, choose under Settings › Routing › Your server.
+                  Its window and threads are set on that computer; Fine-tune here does not reach it. If it stops
+                  answering, work carries on here.
                 </p>
+                {external.value.healthy &&
+                  external.value.models.length > 0 &&
+                  external.value.models_info.every((m) => m.overall === null) && (
+                    <p class="mt-1 text-xs text-[var(--text-secondary)]" data-testid="server-unrecognized">
+                      Auto has no grades for {external.value.models.length === 1 ? "this model" : "these models"}, so
+                      it picks the server only when nothing here can answer. To use it anyway, set Chat to "Your
+                      server" under Settings › Routing.
+                    </p>
+                  )}
               </div>
             ) : (
               <div class="mt-2 flex gap-2">

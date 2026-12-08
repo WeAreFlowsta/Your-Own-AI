@@ -3511,7 +3511,7 @@ async fn leg_routing_inner(app: &AppHandle, dir: &Path, sink: Sink<'_>) -> Vec<S
     const ROUTING_LEG_CAP: std::time::Duration = std::time::Duration::from_secs(25 * 60);
     let mut capped = false;
     'sweep: for mode in ["offline", "online-offline"] {
-        for dial in ["frontier", "balanced", "local"] {
+        for dial in ["frontier", "balanced", "hard", "local"] {
             for q in &queries {
                 if cancelled() {
                     capped = true;
@@ -3576,6 +3576,8 @@ async fn leg_routing_inner(app: &AppHandle, dir: &Path, sink: Sink<'_>) -> Vec<S
                     None // cannot be exercised here; the environment line says so
                 } else if expected_side == "online" && !embeddings && bucket != "fresh_keyword" && bucket != "long_turn" {
                     None // the semantic gates are off on this machine; the environment line says so
+                } else if expected_side == "device" && side == "server" {
+                    None // their own server is their own hardware: the promise is "not online"
                 } else if expected_side != side {
                     // A device answer that says why (health check could not run,
                     // catalog unavailable) is the router being honest, not wrong.

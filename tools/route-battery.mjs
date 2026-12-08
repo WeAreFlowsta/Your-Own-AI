@@ -23,7 +23,7 @@
  * turn_tokens. Requests run sequentially: the server runs real embedding
  * gates (freshness + medical) per call.
  *
- * DIAL -> EAGERNESS NOTE. The dial (frontier | balanced | local) is the NEW
+ * DIAL -> EAGERNESS NOTE. The dial (frontier | balanced | hard | local) is the NEW
  * design. Today's server only knows `eagerness`, so each dial is mapped:
  *   frontier -> freshness, balanced -> balanced, local -> privacy
  * and the request ALSO carries `online_share=<dial>` so a newer server can
@@ -39,8 +39,9 @@ const HUGE_TURN = "200000";
 const REQUEST_TIMEOUT_MS = 60_000;
 
 const MODES = ["offline", "online-offline"];
-const DIALS = ["frontier", "balanced", "local"];
-const DIAL_TO_EAGERNESS = { frontier: "freshness", balanced: "balanced", local: "privacy" };
+const DIALS = ["frontier", "balanced", "hard", "local"];
+// "hard" has no old name: an older server reads it as balanced.
+const DIAL_TO_EAGERNESS = { frontier: "freshness", balanced: "balanced", hard: "balanced", local: "privacy" };
 
 // ---------------------------------------------------------------------------
 // Queries. One per line; `hard: true` on a code query bumps its difficulty.
@@ -321,10 +322,12 @@ function expectSide(bucket, mode, dial) {
     case "fresh_paraphrase": return dial === "local" ? "either" : "online";
     case "evergreen_hard": return dial === "local" ? "device" : "online";
     case "evergreen_easy":
+      // "Hard questions only": an easy question stays on their own hardware.
+      return dial === "frontier" ? "online" : dial === "balanced" ? "either" : "device";
     case "code":
     case "math":
     case "reasoning":
-      return dial === "frontier" ? "online" : dial === "balanced" ? "either" : "device";
+      return dial === "frontier" ? "online" : dial === "local" ? "device" : "either";
     case "long_turn": return ENTITLED ? "online" : "either";
     case "followup": return "inherit";
     default: throw new Error(`unknown bucket ${bucket}`);
