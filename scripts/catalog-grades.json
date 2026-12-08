@@ -659,6 +659,30 @@
     "everyday": 66,
     "keeps": false
   },
+  "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf": {
+    "overall": 8,
+    "coding": 8,
+    "reasoning": 8,
+    "math": 8,
+    "vision": 7,
+    "medical": 3,
+    "agent": 3,
+    "known": true,
+    "everyday": 66,
+    "keeps": false
+  },
+  "Qwen4-35B-A3B-mmproj-Q8_0.gguf": {
+    "overall": 6,
+    "coding": 6,
+    "reasoning": 6,
+    "math": 6,
+    "vision": 6,
+    "medical": 3,
+    "agent": 3,
+    "known": true,
+    "everyday": 50,
+    "keeps": false
+  },
   "Qwythos-9B-v2-Q4_K_M.gguf": {
     "overall": 7,
     "coding": 5,
