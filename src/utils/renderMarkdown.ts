@@ -38,8 +38,50 @@ export function stripTurnMarkers(text: string): string {
   return out;
 }
 
+/** A small model now and then indents its whole answer, or a part of it,
+ *  by four spaces; markdown reads that as a code block and shows the bare
+ *  "**" (the trip test, 2026-12-09). Code a model means as code comes in a
+ *  fence. An indented block outside a fence and outside a list is set back
+ *  to the margin when it is the whole text or holds bold text. */
+export function unindentProse(text: string): string {
+  const lines = text.split("\n");
+  const indent = (l: string) => (l.startsWith("\t") ? 4 : l.length - l.trimStart().length);
+  const blank = (l: string) => l.trim() === "";
+  const listItem = (l: string) => /^\s*([-*+]|\d+[.)])\s/.test(l);
+  const everyLine = lines.filter((l) => !blank(l));
+  let fenced = false;
+  let lastText = "";
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*(```|~~~)/.test(l)) {
+      fenced = !fenced;
+      lastText = l;
+      continue;
+    }
+    if (fenced || blank(l)) continue;
+    const opens = indent(l) >= 4 && (i === 0 || blank(lines[i - 1])) && !listItem(lastText) && indent(lastText) < 4;
+    if (!opens) {
+      lastText = l;
+      continue;
+    }
+    let end = i;
+    for (let j = i; j < lines.length && (blank(lines[j]) || (indent(lines[j]) >= 4 && !/^\s*(```|~~~)/.test(lines[j]))); j++) {
+      if (!blank(lines[j])) end = j;
+    }
+    const block = lines.slice(i, end + 1);
+    const whole = block.filter((x) => !blank(x)).length === everyLine.length;
+    if (whole || block.some((x) => /\*\*[^*\s][^*]*\*\*/.test(x))) {
+      const cut = Math.min(...block.filter((x) => !blank(x)).map((x) => (x.startsWith("\t") ? 1 : indent(x))));
+      for (let j = i; j <= end; j++) lines[j] = blank(lines[j]) ? lines[j] : lines[j].slice(cut);
+    }
+    lastText = lines[end];
+    i = end;
+  }
+  return lines.join("\n");
+}
+
 export function renderMarkdown(text: string): string {
-  let html = marked.parse(stripTurnMarkers(text)) as string;
+  let html = marked.parse(unindentProse(stripTurnMarkers(text))) as string;
   // Add styled classes to elements
   html = html
     .replace(/<p>/g, '<p class="mb-3 last:mb-0">')

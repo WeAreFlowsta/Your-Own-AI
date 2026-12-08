@@ -295,14 +295,35 @@ pub(crate) fn took_from(reply: &str, question: &str, texts: &[String]) -> bool {
         return true;
     }
     let (figures, names) = telling_words(reply);
-    if figures.is_empty() && names.len() < 2 {
-        return false;
-    }
     let asked = question.to_lowercase();
     // The passage's own lines: its heading (date, title) is the app's, not the conversation's.
     let said: Vec<String> = texts.iter().map(|t| t.split_once('\n').map_or(t.as_str(), |(_, lines)| lines).to_lowercase()).collect();
     let stands = |w: &String| !asked.contains(w.as_str()) && said.iter().any(|s| s.split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '\'' || c == '-')).any(|x| x.trim_matches('.') == w));
-    figures.iter().any(stands) || names.iter().filter(|n| stands(n)).count() >= 2
+    figures.iter().any(stands) || names.iter().filter(|n| stands(n)).count() >= 2 || repeats_a_pair(reply, &asked, &said)
+}
+
+/// Words of five letters or more that say nothing by themselves.
+const PLAIN_WORDS: [&str; 42] = [
+    "about", "above", "after", "again", "against", "along", "already", "always", "among", "around", "because", "before", "being", "below", "between", "could", "doing", "during", "every", "first", "going", "might", "never", "often", "other", "others", "really", "should", "since", "still", "their", "there", "these", "thing", "things", "those", "through", "under", "where", "which", "while", "would",
+];
+
+/// The words of a text that can tell something: five letters or more, not a
+/// plain one; a word that cannot is an empty place, so two telling words
+/// with one between them are not a pair.
+fn telling_run(text: &str) -> Vec<&str> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).map(|w| if w.chars().count() >= 5 && !PLAIN_WORDS.contains(&w) { w } else { "" }).collect()
+}
+
+/// Does the reply repeat two telling words in a row that stand, in a row,
+/// in a passage's own lines, neither of them in the question? ("You wanted
+/// a morning train." after "I want a morning train", asked "what were my
+/// preferences for the trip?": the answer came from memory though it
+/// quotes nothing, 2026-12-09.) `asked` and `said` are lowercase.
+fn repeats_a_pair(reply: &str, asked: &str, said: &[String]) -> bool {
+    let reply = reply.to_lowercase();
+    let asked: std::collections::BTreeSet<&str> = telling_run(asked).into_iter().collect();
+    let given: std::collections::BTreeSet<(&str, &str)> = said.iter().flat_map(|s| telling_run(s).windows(2).map(|p| (p[0], p[1])).collect::<Vec<_>>()).filter(|(a, b)| !a.is_empty() && !b.is_empty()).collect();
+    telling_run(&reply).windows(2).any(|p| !asked.contains(p[0]) && !asked.contains(p[1]) && given.contains(&(p[0], p[1])))
 }
 
 /// The line a recorded reply gets when its conversation is opened again:
@@ -440,6 +461,18 @@ mod tests {
         assert_eq!(line_from_record(Some(&used), "x"), Some(ReplyLine::Given { passages: 2 }));
         let checked = memory_reply_checked("The threshold is $60.".into(), Some(record(ran(2, 2))), g, Some("What is the free delivery threshold?".into()));
         assert_eq!(checked.line, Some(ReplyLine::Given { passages: 2 }));
+    }
+
+    #[test]
+    fn an_answer_that_repeats_two_telling_words_in_a_row_is_from_memory() {
+        let g = vec!["[2026-05-02, Porto trip]\nUser: I'm planning a trip from Lisbon to Porto in May. Two things matter to me: I want a morning train, and I want a quiet hotel.\nAssistant: Here is a simple plan around those two things.".to_string()];
+        let q = "What were my two preferences for the Porto trip? Just those two.";
+        assert!(took_from("You wanted a morning train.", q, &g));
+        assert!(took_from("A quiet hotel, and a train in the morning.", q, &g));
+        assert!(!took_from("You wanted a train in the morning.", q, &g), "the two words are not in a row");
+        assert!(!took_from("A trip to Porto needs two things planned.", q, &g), "words the question already held");
+        assert!(!took_from("There are other things about which I could say more.", q, &g), "plain words tell nothing");
+        assert!(!took_from("Trains leave Lisbon every hour.", "when do trains leave?", &g), "an ordinary answer");
     }
 
     #[test]

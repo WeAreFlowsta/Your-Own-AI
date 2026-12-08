@@ -32,15 +32,12 @@ export interface RoutingSignals {
 const GRAMMAR =
   'root ::= ("CODE" | "MATH" | "REASONING" | "GENERAL") " " ("EASY" | "HARD")';
 
-import { CODE_KW, MATH_KW, REASONING_KW } from "./routingKeywords";
+import { CODE_KW, MATH_KW, REASONING_KW, hasKeyword } from "./routingKeywords";
 
 /** Coarse, free pre-gate: does the message look code/math/reasoning-ish at all? */
 function looksRoutable(message: string): boolean {
-  const m = ` ${message.toLowerCase()} `;
   return (
-    CODE_KW.some((k) => m.includes(k)) ||
-    MATH_KW.some((k) => m.includes(k)) ||
-    REASONING_KW.some((k) => m.includes(k))
+    hasKeyword(message, CODE_KW) || hasKeyword(message, MATH_KW) || hasKeyword(message, REASONING_KW)
   );
 }
 

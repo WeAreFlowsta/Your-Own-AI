@@ -17,7 +17,7 @@
  */
 
 import { llamaServerApi } from './llamaServerApi';
-import { CODE_KW } from './routingKeywords';
+import { CODE_KW, hasKeyword, isNewPlainQuestion } from './routingKeywords';
 import type { ChatMessage, TurnMode } from '../types';
 
 const GRAMMAR = 'root ::= "REPORT" | "CODE" | "NEITHER"';
@@ -30,16 +30,14 @@ const REPORT_KW = [
 
 /** Coarse, free pre-gate: does the message look report/code-ish at all? */
 function looksRelevant(message: string): boolean {
-  const m = ` ${message.toLowerCase()} `;
-  return REPORT_KW.some((k) => m.includes(k)) || CODE_KW.some((k) => m.includes(k));
+  return hasKeyword(message, REPORT_KW) || hasKeyword(message, CODE_KW);
 }
 
 /** Free code-ish hint for the ROUTER's base task - lets routing run in
  *  parallel with the model classification instead of waiting for it. The
  *  routing-task classifier can still upgrade/correct it. */
 export function codeKeywordHint(message: string): boolean {
-  const m = ` ${message.toLowerCase()} `;
-  return CODE_KW.some((k) => m.includes(k));
+  return hasKeyword(message, CODE_KW);
 }
 
 // High-precision keyword verdicts for when the local server CANNOT classify
@@ -113,6 +111,10 @@ export async function classifyTurnMode(
   // Pre-gate: plainly-casual message that isn't continuing a report/code session
   // → skip the model call entirely (instant, the common case).
   if (!isFollowUp && !looksRelevant(message)) return null;
+
+  // After a report or code turn, a short question that leans on nothing
+  // said before is a new, plain question: not the judge's to decide.
+  if (isFollowUp && !looksRelevant(message) && isNewPlainQuestion(message)) return null;
 
   // An unambiguous ask-the-assistant phrasing ("write me a report on",
   // "implement a", "fix this code") decides on its own: the strong lists are
