@@ -1533,6 +1533,13 @@ export function useChat(props: UseChatProps) {
       let turnConv: string | null = state.conversationHash;
       let turnSeq = state.messageSequence;
       const pageOwns = () => abortControllerRef.value === controller && state.cacheKey === pageKey;
+      // A short reply can finish before its conversation is created; the
+      // turn is then no longer the page's running one, but the page still
+      // shows it and must learn its conversation, or the next message
+      // would start a second conversation. Still this page (not left with
+      // New), and this turn's reply is still on it (no other conversation
+      // was opened).
+      const pageHolds = () => pageOwns() || (state.cacheKey === pageKey && state.messages.some((m) => m.id === assistantId));
       // With no conversation yet: an earlier turn of this page may be
       // creating it (joined below, in preRecord), and this turn is the one
       // the next will join.
@@ -1550,6 +1557,7 @@ export function useChat(props: UseChatProps) {
       const takeSeq = (): number => {
         const n = turnSeq++;
         if (pageOwns()) state.messageSequence = turnSeq;
+        else if (pageHolds()) state.messageSequence = Math.max(state.messageSequence, turnSeq);
         if (thread) thread.seq = turnSeq;
         return n;
       };
@@ -1928,6 +1936,7 @@ export function useChat(props: UseChatProps) {
                 if (thread) { thread.conv = turnConv; thread.seq = turnSeq; }
                 uiLog(`[turns] ${assistantId.slice(0, 8)} joins conversation ${turnConv.slice(0, 12)}, which an earlier message was still creating`);
                 if (pageOwns()) { state.conversationHash = turnConv; state.messageSequence = turnSeq; }
+                else if (pageHolds() && !state.conversationHash) { state.conversationHash = turnConv; state.messageSequence = Math.max(state.messageSequence, turnSeq); }
                 updateTurn(assistantId, { conversationHash: turnConv });
               }
             }
@@ -1949,8 +1958,11 @@ export function useChat(props: UseChatProps) {
               }
               turnConv = hash;
               if (thread) thread.conv = hash;
-              uiLog(`[turns] conversation ${hash.slice(0, 12)} started for ${assistantId.slice(0, 8)}; page owns the turn: ${pageOwns()}`);
-              if (pageOwns()) state.conversationHash = hash;
+              uiLog(`[turns] conversation ${hash.slice(0, 12)} started for ${assistantId.slice(0, 8)}; page owns the turn: ${pageOwns()}, still shows it: ${pageHolds()}`);
+              if (pageOwns() || (pageHolds() && !state.conversationHash)) {
+                state.conversationHash = hash;
+                state.messageSequence = Math.max(state.messageSequence, turnSeq);
+              }
               updateTurn(assistantId, { conversationHash: hash });
             }
             const appVersion = await import("@tauri-apps/api/app")
