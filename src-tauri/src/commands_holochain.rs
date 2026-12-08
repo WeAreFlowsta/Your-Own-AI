@@ -465,6 +465,22 @@ pub async fn provision_all_agents(
     Ok(results)
 }
 
+/// The conversation started last, and when it was done: (the AI, title,
+/// source and project it was asked with; when; its id).
+static LAST_START: std::sync::LazyLock<tokio::sync::Mutex<Option<(String, std::time::Instant, String)>>> = std::sync::LazyLock::new(|| tokio::sync::Mutex::new(None));
+
+/// The same start asked again within this long of the first being done is
+/// the first, sent twice: the page's call is sent again by the webview
+/// when the page is left while the call is in flight (seen 2026-12-08: one
+/// message, two conversations a second apart). Nobody starts two
+/// conversations with the same AI and the same first words this fast.
+const REPEATED_START: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// The id to answer with when this start repeats the last one.
+fn repeated_start<'a>(last: Option<&'a (String, std::time::Instant, String)>, asked: &str, now: std::time::Instant) -> Option<&'a str> {
+    last.filter(|(same, done, _)| same == asked && now.saturating_duration_since(*done) < REPEATED_START).map(|(_, _, id)| id.as_str())
+}
+
 /// Start a new conversation for an AI agent.
 /// `agent_key` is the hex-encoded agent pub key.
 #[tauri::command]
@@ -483,6 +499,13 @@ pub async fn start_conversation(
     let _person = crate::move_07::person_call();
     let manager = hc_state.get()?;
     let project = project.filter(|p| !p.trim().is_empty());
+    // One start at a time, so a start sent twice meets the first one done.
+    let asked = format!("{agent_key}\n{}\n{}\n{}", title.as_deref().unwrap_or(""), source.as_deref().unwrap_or(""), project.as_deref().unwrap_or(""));
+    let mut last_start = LAST_START.lock().await;
+    if let Some(id) = repeated_start(last_start.as_ref(), &asked, std::time::Instant::now()) {
+        log::info!("[records] a conversation start came twice: answered with {}…, nothing written", &id[..id.len().min(16)]);
+        return Ok(id.to_string());
+    }
 
     // Phase A: conversation metadata is encrypted with the user data key
     // before it ever reaches the zome. `source` names the external app for
@@ -526,6 +549,7 @@ pub async fn start_conversation(
         crate::hc07::write_start_conversation(&agent_key, &founding, key, &id, plain.clone()).await?;
         id
     };
+    log::info!("[records] conversation {}… started for {}… (source {})", &hex_hash[..hex_hash.len().min(16)], &agent_key[..agent_key.len().min(12)], source.as_deref().unwrap_or("the app"));
     crate::vault_escrow::schedule_full_backup_for(&app, &agent_key);
     // Write-through: the new conversation is visible in cached lists
     // immediately, even if full reads are struggling on a loaded box.
@@ -554,7 +578,26 @@ pub async fn start_conversation(
             project_memory_index_add(&app, folder, &agent_key, &hex_hash);
         }
     }
+    *last_start = Some((asked, std::time::Instant::now(), hex_hash.clone()));
     Ok(hex_hash)
+}
+
+#[cfg(test)]
+mod repeated_start_tests {
+    use super::*;
+
+    #[test]
+    fn a_start_sent_twice_is_answered_with_the_first() {
+        let done = std::time::Instant::now();
+        let last = ("ai\nTrip to Porto\n\n".to_string(), done, "conv-1".to_string());
+        let soon = done + std::time::Duration::from_millis(40);
+        assert_eq!(repeated_start(Some(&last), "ai\nTrip to Porto\n\n", soon), Some("conv-1"));
+        // Other first words, another AI, or later: a conversation of its own.
+        assert_eq!(repeated_start(Some(&last), "ai\nFlour order\n\n", soon), None);
+        assert_eq!(repeated_start(Some(&last), "other\nTrip to Porto\n\n", soon), None);
+        assert_eq!(repeated_start(Some(&last), "ai\nTrip to Porto\n\n", done + REPEATED_START), None);
+        assert_eq!(repeated_start(None, "ai\nTrip to Porto\n\n", soon), None);
+    }
 }
 
 /// Serialized-plaintext budget: the zome caps CIPHERTEXT at 1 MiB

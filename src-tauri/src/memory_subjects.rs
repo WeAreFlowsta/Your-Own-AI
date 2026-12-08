@@ -480,9 +480,10 @@ pub struct MemoryMap {
 #[serde(rename_all = "camelCase")]
 pub struct MapGroup {
     /// `conversations:<where from>`, `conversations:project:<id>`,
-    /// `project:<id>` or `earlier`.
+    /// `project:<id>`, `earlier`, or `conversation:<started at>` for one
+    /// recent conversation shown by itself.
     pub id: String,
-    /// `conversations` | `project` | `earlier`.
+    /// `conversations` | `project` | `earlier` | `conversation`.
     pub kind: &'static str,
     pub name: String,
     pub project: Option<String>,
@@ -491,6 +492,12 @@ pub struct MapGroup {
     /// Kept items in the subjects it gathers.
     pub kept: usize,
     pub color: Option<u8>,
+    /// One conversation: when it began (microseconds), and the circle of
+    /// the place it came from, which it stands beside.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beside: Option<String>,
 }
 
 /// A conversation as the Map counts it.
@@ -502,7 +509,14 @@ pub(crate) struct MapConv {
     pub project_name: Option<String>,
     /// The founding key of the AI whose record holds it.
     pub ai: String,
+    pub title: Option<String>,
 }
+
+/// How many of the most recent conversations the top of the Map shows as
+/// circles of their own, beside the circle of the place they came from.
+/// The person sees what was just said arrive on the Map with nothing
+/// pressed; everything older is in the place's circle, which lists it.
+pub(crate) const RECENT_CONVERSATIONS_SHOWN: usize = 4;
 
 /// How many loose subjects (a stretch of a conversation, or made by hand)
 /// the top of the Map shows one by one; the rest are under "Earlier".
@@ -552,6 +566,10 @@ pub(crate) fn convs_of<'a>(group: &str, convs: &'a [MapConv], uses: &[crate::mem
     if let Some(project) = group.strip_prefix("conversations:project:").or_else(|| group.strip_prefix("project:")) {
         return counted.filter(|c| c.project.as_deref() == Some(project)).collect();
     }
+    if let Some(one) = group.strip_prefix("conversation:") {
+        let at = one.parse::<i64>().ok();
+        return counted.filter(|c| Some(c.started_at) == at).collect();
+    }
     let Some(from) = group.strip_prefix("conversations:") else { return Vec::new() };
     counted.filter(|c| c.project.is_none() && came_from(c.source.as_deref()).0 == from).collect()
 }
@@ -572,7 +590,7 @@ pub(crate) fn grouped(mut map: MemoryMap, convs: &[MapConv], uses: &[crate::memo
     if let Some(project) = &view.project {
         let n = counted.iter().filter(|c| c.project.as_deref() == Some(project.as_str())).count();
         if n > 0 {
-            map.groups.push(MapGroup { id: format!("conversations:project:{project}"), kind: "conversations", name: "Conversations".into(), project: Some(project.clone()), conversations: n, subjects: 0, kept: 0, color: colors.get(project).copied() });
+            map.groups.push(MapGroup { id: format!("conversations:project:{project}"), kind: "conversations", name: "Conversations".into(), project: Some(project.clone()), conversations: n, subjects: 0, kept: 0, color: colors.get(project).copied(), started_at: None, beside: None });
         }
         return map;
     }
@@ -591,7 +609,7 @@ pub(crate) fn grouped(mut map: MemoryMap, convs: &[MapConv], uses: &[crate::memo
         let kept = map.subjects.iter().filter(|s| earlier.contains(&s.id)).map(|s| s.items).sum();
         map.subjects.retain(|s| !earlier.contains(&s.id));
         map.links.retain(|l| !earlier.contains(&l.a) && !earlier.contains(&l.b));
-        map.groups.push(MapGroup { id: "earlier".into(), kind: "earlier", name: "Earlier".into(), project: None, conversations: 0, subjects: earlier.len(), kept, color: None });
+        map.groups.push(MapGroup { id: "earlier".into(), kind: "earlier", name: "Earlier".into(), project: None, conversations: 0, subjects: earlier.len(), kept, color: None, started_at: None, beside: None });
     }
 
     // Conversations held in a project: on the project's subject where it
@@ -616,11 +634,22 @@ pub(crate) fn grouped(mut map: MemoryMap, convs: &[MapConv], uses: &[crate::memo
     for (project, (n, name)) in by_project {
         match map.subjects.iter_mut().find(|s| s.kind == "project" && s.project.as_deref() == Some(project.as_str())) {
             Some(subject) => subject.conversations = n,
-            None => map.groups.push(MapGroup { id: format!("project:{project}"), kind: "project", name: name.unwrap_or_else(|| named(&project)), color: colors.get(&project).copied(), project: Some(project), conversations: n, subjects: 0, kept: 0 }),
+            None => map.groups.push(MapGroup { id: format!("project:{project}"), kind: "project", name: name.unwrap_or_else(|| named(&project)), color: colors.get(&project).copied(), project: Some(project), conversations: n, subjects: 0, kept: 0, started_at: None, beside: None }),
         }
     }
     for (from, (n, name)) in by_source {
-        map.groups.push(MapGroup { id: format!("conversations:{from}"), kind: "conversations", name, project: None, conversations: n, subjects: 0, kept: 0, color: None });
+        map.groups.push(MapGroup { id: format!("conversations:{from}"), kind: "conversations", name, project: None, conversations: n, subjects: 0, kept: 0, color: None, started_at: None, beside: None });
+    }
+
+    // The most recent conversations with no project, each a small circle
+    // of its own beside its place's. One that already has a subject (the
+    // person or an AI kept something from it) is on the Map as that.
+    let has_subject: std::collections::HashSet<&str> = map.subjects.iter().filter(|s| s.kind == "conversation").filter_map(|s| s.title.as_deref()).collect();
+    let mut recent: Vec<&&MapConv> = counted.iter().filter(|c| c.project.is_none()).filter(|c| c.title.as_deref().is_some_and(|t| !t.trim().is_empty() && !has_subject.contains(t))).collect();
+    recent.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    for c in recent.into_iter().take(RECENT_CONVERSATIONS_SHOWN) {
+        let from = came_from(c.source.as_deref()).0;
+        map.groups.push(MapGroup { id: format!("conversation:{}", c.started_at), kind: "conversation", name: c.title.clone().unwrap_or_default().trim().to_string(), project: None, conversations: 0, subjects: 0, kept: 0, color: None, started_at: Some(c.started_at), beside: Some(format!("conversations:{from}")) });
     }
     map
 }
@@ -808,7 +837,7 @@ fn map_convs(app: &tauri::AppHandle) -> Vec<MapConv> {
     crate::transcript_search::cached_conversations(app)
         .unwrap_or_default()
         .into_iter()
-        .map(|c| MapConv { started_at: c.started_at, source: c.source, project: c.project, project_name: c.project_name, ai: crate::commands_holochain::founding_key_for(app, &c.agent_key) })
+        .map(|c| MapConv { started_at: c.started_at, source: c.source, project: c.project, project_name: c.project_name, ai: crate::commands_holochain::founding_key_for(app, &c.agent_key), title: c.title })
         .collect()
 }
 
@@ -831,7 +860,7 @@ pub fn memory_map_conversations(app: tauri::AppHandle, view: Option<MapView>, gr
     let uses = crate::memory_use::conv_uses(&rows);
     let view = view.unwrap_or_default();
     let cached = crate::transcript_search::cached_conversations(&app)?;
-    let convs: Vec<MapConv> = cached.iter().map(|c| MapConv { started_at: c.started_at, source: c.source.clone(), project: c.project.clone(), project_name: c.project_name.clone(), ai: crate::commands_holochain::founding_key_for(&app, &c.agent_key) }).collect();
+    let convs: Vec<MapConv> = cached.iter().map(|c| MapConv { started_at: c.started_at, source: c.source.clone(), project: c.project.clone(), project_name: c.project_name.clone(), ai: crate::commands_holochain::founding_key_for(&app, &c.agent_key), title: c.title.clone() }).collect();
     let wanted: std::collections::HashSet<i64> = convs_of(&group, &convs, &uses, view.ai.as_deref()).into_iter().map(|c| c.started_at).collect();
     let mut out: Vec<MapConversation> = cached
         .into_iter()
@@ -1106,7 +1135,39 @@ mod tests {
     }
 
     fn conv(started_at: i64, source: Option<&str>, project: Option<&str>) -> MapConv {
-        MapConv { started_at, source: source.map(String::from), project: project.map(String::from), project_name: project.map(|p| format!("{p}-folder")), ai: "juno".into() }
+        MapConv { started_at, source: source.map(String::from), project: project.map(String::from), project_name: project.map(|p| format!("{p}-folder")), ai: "juno".into(), title: None }
+    }
+
+    #[test]
+    fn the_most_recent_conversations_stand_on_the_map_by_themselves() {
+        let titled = |at: i64, title: &str, source: Option<&str>, project: Option<&str>| MapConv { title: Some(title.into()), ..conv(at, source, project) };
+        let mut kept_from = subject("sub-conv-1", "conversation", None, 1, 50);
+        kept_from.title = Some("Oven service".into());
+        let drawn = map(vec![subject(ABOUT_YOU, "about_you", None, 0, 0), kept_from], Vec::new());
+        let convs = vec![
+            titled(10, "Flour order", None, None),
+            titled(20, "Oven service", None, None),
+            titled(30, "Trip to Porto", None, None),
+            titled(40, "A refactor", Some("import:claude-code"), None),
+            titled(50, "Shop hours", None, Some("p-bakery")),
+            titled(60, "Rota", None, None),
+            titled(70, "Menu", None, None),
+            titled(80, " ", None, None),
+            conv(90, None, None),
+        ];
+        let out = grouped(drawn, &convs, &[], &MapView::default(), &Default::default(), &|_| "A project".into());
+        let alone: Vec<(&str, &str, Option<&str>)> = out.groups.iter().filter(|g| g.kind == "conversation").map(|g| (g.id.as_str(), g.name.as_str(), g.beside.as_deref())).collect();
+        // Newest first, four at most; not the one held in a project, not
+        // the one with no title, not the one that is already a subject.
+        assert_eq!(alone, vec![("conversation:70", "Menu", Some("conversations:app")), ("conversation:60", "Rota", Some("conversations:app")), ("conversation:40", "A refactor", Some("conversations:import:claude-code")), ("conversation:30", "Trip to Porto", Some("conversations:app"))]);
+        // The place's circle still counts every one of its conversations.
+        assert_eq!(out.groups.iter().find(|g| g.id == "conversations:app").map(|g| g.conversations), Some(7));
+        // They add nothing to the totals, and each opens as itself.
+        assert!(out.groups.iter().filter(|g| g.kind == "conversation").all(|g| g.conversations == 0));
+        assert_eq!(convs_of("conversation:30", &convs, &[], None).iter().map(|c| c.started_at).collect::<Vec<_>>(), vec![30]);
+        // In a project's map, and under Earlier, there are none.
+        let in_project = grouped(map(Vec::new(), Vec::new()), &convs, &[], &MapView { project: Some("p-bakery".into()), ..Default::default() }, &Default::default(), &|_| "A project".into());
+        assert!(in_project.groups.iter().all(|g| g.kind != "conversation"));
     }
 
     fn map(subjects: Vec<MapSubject>, links: Vec<MapLink>) -> MemoryMap {
@@ -1173,7 +1234,7 @@ mod tests {
         // The three kept longest ago are gathered; a project's subject never is.
         assert_eq!(top.subjects.len(), 2 + LOOSE_SHOWN);
         assert!(top.subjects.iter().any(|s| s.id == "s-project") && !top.subjects.iter().any(|s| s.id == "loose-00"));
-        assert_eq!(top.groups, vec![MapGroup { id: "earlier".into(), kind: "earlier", name: "Earlier".into(), project: None, conversations: 0, subjects: 3, kept: 6, color: None }]);
+        assert_eq!(top.groups, vec![MapGroup { id: "earlier".into(), kind: "earlier", name: "Earlier".into(), project: None, conversations: 0, subjects: 3, kept: 6, color: None, started_at: None, beside: None }]);
         assert_eq!(top.links, vec![MapLink { a: "loose-21".into(), b: "loose-22".into(), times: 2 }]);
         // Opened, "Earlier" shows those three with About you.
         let opened = grouped(map(subjects, links), &[], &[], &MapView { earlier: true, ..Default::default() }, &Default::default(), &|_| String::new());

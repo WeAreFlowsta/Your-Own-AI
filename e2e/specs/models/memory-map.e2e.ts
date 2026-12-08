@@ -63,7 +63,9 @@ describe("the Map", () => {
     await waitForChat();
     await ask("Our flour supplier is Mill and Sons and they deliver on Tuesdays. Reply with one short sentence.");
     await waitForReplyDone();
-    await press(await $('(//*[@data-testid="chat-message"][@data-role="assistant"])[last()]//*[@data-testid="remember-reply"]'));
+    // Said in the chat: there is no Remember button under a reply.
+    await ask("remember that");
+    await waitForReplyDone();
     await browser.waitUntil(async () => (await invoke<Item[]>("memory_items")).some((i) => i.item.state === "current"), { timeout: 60_000, timeoutMsg: "nothing was kept" });
     const kept = (await invoke<Item[]>("memory_items")).find((i) => i.item.state === "current")!;
     console.log(`e2e: kept in subject ${kept.item.subject}`);

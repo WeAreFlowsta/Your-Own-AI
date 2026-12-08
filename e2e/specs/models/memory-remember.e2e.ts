@@ -1,9 +1,8 @@
-// The one Remember action, on the built app: pressed under a reply, or on
-// selected words in a reply or in the person's own message, it keeps the
-// exchange as a
-// memory item that points at where it was said, and the Kept line shows
-// what was kept, whom it is for, the other audience and Undo. A second
-// press says it is already kept.
+// Remember, on the built app: said in the chat ("remember that"), or pressed
+// on selected words in a reply or in the person's own message, it keeps the
+// exchange as a memory item that points at where it was said, and the Kept
+// line shows what was kept, with Undo. There is no Remember button under a
+// reply: conversations are found by search without one.
 import { waitForChat, ask, waitForReplyDone, invoke, shot } from "./_helpers";
 
 type Item = { id: string; text: string; item: { state: string; subject?: string | null; audience?: { kind: string; ai?: string }; source?: { kind: string; ptr?: { c: number; s: number } | null } | null } };
@@ -18,15 +17,21 @@ const press = async (el: WebdriverIO.Element) => {
 };
 const textOf = async (el: WebdriverIO.Element) => (await browser.execute((e) => (e as HTMLElement).innerText, el)) as string;
 
+const lastButOne = (testid: string) => $(`(//*[@data-testid="chat-message"][@data-role="assistant"])[last()-1]//*[@data-testid="${testid}"]`);
+
 describe("Remember keeps the exchange", () => {
-  it("under a reply: the Kept line, for all the person's AIs", async () => {
+  it("there is no Remember button under a reply; 'remember that' keeps the exchange, for all the person's AIs", async function () {
+    this.timeout(600_000);
     await waitForChat();
     await ask("Our flour supplier is Mill and Sons and they deliver on Tuesdays. Reply with one short sentence.");
     await waitForReplyDone();
     expect((await current()).length).toBe(0);
-    await press(await within("assistant", "remember-reply"));
-    const line = await within("assistant", "kept-line");
-    await line.waitForExist({ timeout: 60_000 });
+    expect(await (await $('[data-testid="remember-reply"]')).isExisting()).toBe(false);
+    await ask("remember that");
+    await waitForReplyDone();
+    // The line stands under the reply that was kept, now the last but one.
+    const line = await lastButOne("kept-line");
+    await line.waitForExist({ timeout: 90_000 });
     const words = await textOf(line);
     console.log(`e2e: kept line: ${JSON.stringify(words)}`);
     // The line is "Kept" and Undo, nothing more.
@@ -39,29 +44,19 @@ describe("Remember keeps the exchange", () => {
     await shot("remember-kept-line");
   });
 
-  it("a second press says it is already kept, and writes nothing", async () => {
-    await press(await within("assistant", "remember-reply"));
-    const already = await within("assistant", "kept-already");
-    await already.waitForExist({ timeout: 60_000 });
-    expect(await textOf(already)).toMatch(/^Already kept on \w+ \d+\.$/);
-    expect((await current()).length).toBe(1);
-    await shot("remember-already-kept");
-  });
-
-  it("Remember on a later reply keeps that exchange, and Undo takes it back", async () => {
+  it("a later exchange is kept the same way, and Undo takes it back", async function () {
+    this.timeout(600_000);
     await ask("The oven service is booked for the first Monday of each month. Reply with one short sentence.");
     await waitForReplyDone();
-    // The person's own message carries no Remember of its own: the one under
-    // the reply keeps the exchange, their words and the answer together.
     expect(await (await $('[data-testid="remember-own"]')).isExisting()).toBe(false);
-    await press(await within("assistant", "remember-reply"));
-    const line = await within("assistant", "kept-line");
-    await line.waitForExist({ timeout: 60_000 });
+    await ask("remember that");
+    await waitForReplyDone();
+    const line = await lastButOne("kept-line");
+    await line.waitForExist({ timeout: 90_000 });
     expect(await textOf(line)).toContain("Kept");
-    const kept = await current();
-    expect(kept.length).toBe(2);
+    expect((await current()).length).toBe(2);
     await shot("remember-later-reply");
-    await press(await within("assistant", "kept-undo"));
+    await press(await lastButOne("kept-undo"));
     await browser.waitUntil(async () => (await current()).length === 1, { timeout: 60_000, timeoutMsg: "Undo did not take the item back" });
   });
 
@@ -162,8 +157,9 @@ describe("Remember keeps the exchange", () => {
     await browser.waitUntil(async () => (await $$('[data-testid="recently-row"]').length) >= 4, { timeout: 60_000, timeoutMsg: "Recently did not list the changes" });
     const rows = (await browser.execute(() => Array.from(document.querySelectorAll('[data-testid="recently-row"]')).map((r) => `${r.getAttribute("data-what")}: ${(r as HTMLElement).innerText.split(/\s+/).join(" ")}`))) as string[];
     console.log(`e2e: recently: ${JSON.stringify(rows)}`);
-    // Kept: the reply, the later reply (undone), the selection in a reply, the
-    // selection in the person's own message, and the two said in the chat.
+    // Kept: the first exchange, the later one (undone), the selection in a
+    // reply, the selection in the person's own message, and the two said
+    // in the chat.
     expect(rows.filter((r) => r.startsWith("kept:")).length).toBe(6);
     expect(rows.some((r) => r.startsWith("undone:"))).toBe(true);
     expect(rows.some((r) => r.includes("Kept by you"))).toBe(true);

@@ -29,8 +29,10 @@ const press = async (sel: string) => {
 };
 const RULE = `Always answer in plain words (delete ${Date.now().toString(36)})`;
 
+/** Said in the chat: there is no Remember button under a reply. */
 async function keepTheLastReply() {
-  await press('(//*[@data-testid="chat-message"][@data-role="assistant"])[last()]//*[@data-testid="remember-reply"]');
+  await ask("remember that");
+  await waitForReplyDone();
 }
 
 describe("deleting memory", () => {

@@ -54,7 +54,7 @@ const GivenAbout = component$<{ group: MapGroup }>((props) => {
 });
 
 /** The conversations a pressed group stands for: each opens in the record. */
-const GroupConversations = component$<{ name: string; words: string; list: MapConversation[] | null; all: boolean; onAll$: QRL<() => void> }>((props) => {
+const GroupConversations = component$<{ name: string; words: string; one?: boolean; list: MapConversation[] | null; all: boolean; onAll$: QRL<() => void> }>((props) => {
   const nav = useNavigate();
   const trouble = useSignal('');
   const open = $(async (c: MapConversation) => {
@@ -76,7 +76,7 @@ const GroupConversations = component$<{ name: string; words: string; list: MapCo
   return (
     <>
       <h3 class="text-lg font-varela text-[var(--text-primary)]" data-testid="map-group-name">{props.name}</h3>
-      <p class="text-sm text-[var(--text-secondary)]" data-testid="map-group-words">{props.words}. Your AIs can find what was said in them.</p>
+      <p class="text-sm text-[var(--text-secondary)]" data-testid="map-group-words">{props.one ? 'A conversation. Your AIs can find what was said in it.' : `${props.words}. Your AIs can find what was said in them.`}</p>
       <div class="flex flex-col" data-testid="map-group-conversations">
         {props.list === null && <p class="text-sm text-[var(--text-secondary)]">Reading...</p>}
         {shown.map((c) => (
@@ -333,7 +333,7 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
       viewEarlier.value = true;
       return void load();
     }
-    if (group?.kind !== 'conversations') return void (groupConvs.value = null);
+    if (group?.kind !== 'conversations' && group?.kind !== 'conversation') return void (groupConvs.value = null);
     groupConvs.value = null;
     const list = await loadGroupConversations({ ai: viewAi.value, project: viewProject.value }, group.id).catch(() => [] as MapConversation[]);
     if (selected.value === id) groupConvs.value = list;
@@ -631,7 +631,7 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
           ) : pressedGroup && (pressedGroup.kind === 'folder' || pressedGroup.kind === 'skill') ? (
             <GivenAbout group={pressedGroup} />
           ) : pressedGroup ? (
-            <GroupConversations name={pressedGroup.name} words={groupWords(pressedGroup)} list={groupConvs.value} all={groupAll.value} onAll$={() => (groupAll.value = true)} />
+            <GroupConversations name={pressedGroup.name} words={groupWords(pressedGroup)} one={pressedGroup.kind === 'conversation'} list={groupConvs.value} all={groupAll.value} onAll$={() => (groupAll.value = true)} />
           ) : !subject ? (
             <>
               <h3 class="text-lg font-varela text-[var(--text-primary)]">Your map</h3>
@@ -930,7 +930,7 @@ const SubjectItems = component$<{ subject: MapSubject; subjects: MapSubject[]; a
   if (props.subject.items === 0) {
     return (
       <p class="text-sm text-[var(--text-secondary)]" data-testid="map-panel-empty">
-        {props.subject.kind === 'about_you' ? 'Nothing is kept about you yet. Say "remember that" in any chat, or press Remember under a reply.' : 'Nothing is kept here now.'}
+        {props.subject.kind === 'about_you' ? 'Nothing is kept about you yet. Say "remember that" in any chat, or select words in a chat and press Remember.' : 'Nothing is kept here now.'}
       </p>
     );
   }

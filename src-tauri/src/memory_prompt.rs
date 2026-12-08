@@ -323,6 +323,11 @@ pub(crate) struct TurnInput {
     /// The open conversation, when there is one.
     #[serde(default)]
     pub conversation: Option<String>,
+    /// The page shows an exchange before this message, though its
+    /// conversation may still be being saved (a message sent straight
+    /// after the first reply): "remember that" has something to mean.
+    #[serde(default)]
+    pub has_earlier: bool,
     #[serde(default)]
     pub question: String,
     /// The question already embedded by the sender. Absent with
@@ -546,7 +551,7 @@ pub(crate) async fn for_turn(app: &tauri::AppHandle, input: TurnInput) -> TurnMe
     let today = date_line(y, m, d);
     // "Remember that", said in fixed words (no model reads it). With no
     // exchange before, there is nothing "that" could mean.
-    let remember = crate::memory_items::said_remember(&input.question).filter(|r| *r == crate::memory_items::SaidRemember::This || input.conversation.as_deref().is_some_and(|c| !c.is_empty()));
+    let remember = crate::memory_items::said_remember(&input.question).filter(|r| *r == crate::memory_items::SaidRemember::This || input.has_earlier || input.conversation.as_deref().is_some_and(|c| !c.is_empty()));
     // A message that states something to keep is not a question about
     // the past: nothing is searched for it.
     let stated = remember == Some(crate::memory_items::SaidRemember::This);

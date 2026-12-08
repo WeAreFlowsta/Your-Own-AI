@@ -92,6 +92,13 @@ function radius(n: Node): number {
   return n.you && !n.center ? r * 0.7 : r;
 }
 
+/** How far a circle keeps others away. A conversation's circle is small
+ *  under a title much wider than it: it keeps room for the title, so the
+ *  words do not run across the circle beside it. */
+function reach(n: Node): number {
+  return n.group === "conversation" ? Math.max(radius(n), 44) : radius(n);
+}
+
 export async function mountMap(el: HTMLElement, on: { select: (id: string | null) => void }): Promise<MapHandle> {
   const { default: ForceGraph } = await import("force-graph");
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -231,7 +238,7 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
     const push = (a: Node, b: Node) => {
       let [dx, dy] = [b.x - a.x, b.y - a.y];
       const d = Math.sqrt(dx * dx + dy * dy) || 0.01;
-      const min = radius(a) + radius(b) + pad;
+      const min = reach(a) + reach(b) + pad;
       if (d >= min) return;
       const p = ((min - d) / d) * 0.5;
       dx *= p;
@@ -241,7 +248,7 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
     };
     const f = () => {
       let widest = 0;
-      for (const n of ns) widest = Math.max(widest, radius(n));
+      for (const n of ns) widest = Math.max(widest, reach(n));
       // No two circles further apart than one square's side can touch.
       const side = widest * 2 + pad || 1;
       const squares = new Map<string, Node[]>();
@@ -403,6 +410,8 @@ export async function mountMap(el: HTMLElement, on: { select: (id: string | null
       if (data.centerProject) want.unshift({ id: center, name: data.centerProject.name, items: 0, weight: 0, words: "", group: null, audience: "project", you: false, suggested: false, color: pick(data.centerProject.id) });
       const ids = new Set(want.map((w) => w.id));
       const links: Link[] = data.links.filter((l) => ids.has(l.a) && ids.has(l.b)).map((l) => ({ source: l.a, target: l.b, w: l.times }));
+      // A recent conversation stands beside the circle of the place it came from.
+      for (const g of data.groups ?? []) if (g.kind === "conversation" && g.beside && ids.has(GROUP_ID + g.beside)) links.push({ source: GROUP_ID + g.id, target: GROUP_ID + g.beside, w: 1 });
       const now = JSON.stringify([center, want.map((w) => [w.id, w.items, w.weight]), links.map((l) => [l.source, l.target, l.w])]);
       const same = now === drawn;
       drawn = now;
