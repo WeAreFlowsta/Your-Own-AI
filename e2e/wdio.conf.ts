@@ -3,7 +3,7 @@
 // WebDriver server, never in a release build), wipes the scratch profile,
 // and runs every spec in e2e/specs. Screenshots land in e2e/shots.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { SevereServiceError } from "webdriverio";
 
@@ -120,7 +120,15 @@ function seedWindowsProfile() {
   }
   if (process.env.YOAI_E2E_WITH_CUDA) {
     const engines = process.env.YOAI_E2E_ENGINES_DIR ?? resolve(realData, "engines");
-    if (existsSync(engines)) symlinkSync(engines, resolve(testData, "engines"), "junction");
+    // The person's own folder is linked only when it holds no other
+    // version of the engine than the one this build pins: installing the
+    // pinned engine removes every other version, and through the junction
+    // that would be their installed one. A folder named by
+    // YOAI_E2E_ENGINES_DIR is the test's own and is linked as it is.
+    const pin = /LLAMA_ENGINE_TAG: &str = "llama-([^"]+)"/.exec(readFileSync(resolve(here, "..", "src-tauri", "src", "engine.rs"), "utf8"))?.[1];
+    const other = process.env.YOAI_E2E_ENGINES_DIR || !existsSync(engines) ? undefined : readdirSync(engines).find((n) => n.startsWith("cuda-") && n !== `cuda-${pin}`);
+    if (other) console.warn(`e2e: the installed engine is ${other}, this build pins cuda-${pin} - not linked, the bundled engine runs (set YOAI_E2E_ENGINES_DIR to a folder of the test's own)`);
+    else if (existsSync(engines)) symlinkSync(engines, resolve(testData, "engines"), "junction");
     else console.warn(`e2e: no engines folder at ${engines} - the bundled engine runs (install CUDA in the app first)`);
   }
 }

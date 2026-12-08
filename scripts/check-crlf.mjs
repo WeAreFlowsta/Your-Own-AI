@@ -55,7 +55,7 @@ try {
   cpSync("src-tauri/src/router.rs", join(root, "src-tauri/src/router.rs"));
   toCrlf(join(root, "src"));
   toCrlf(join(root, "src-tauri"));
-  if (existsSync("node_modules")) symlinkSync(join(process.cwd(), "node_modules"), join(root, "node_modules"), "dir");
+  if (existsSync("node_modules")) symlinkSync(join(process.cwd(), "node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir"); // a directory link needs admin rights on Windows, a junction does not
   for (const c of CHECKS) {
     const r = spawnSync(process.execPath, [join("scripts", c)], { cwd: root, encoding: "utf8" });
     if (r.status !== 0) {
