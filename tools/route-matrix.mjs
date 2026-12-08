@@ -20,7 +20,7 @@ const BASE = process.env.YOAI_URL || "http://127.0.0.1:11435";
 const MODES = ["offline", "online-offline", "my-hardware"];
 const TASKS = ["general", "code", "reasoning", "math"];
 const DIFFS = ["unknown", "easy", "hard"];
-const SHARES = ["frontier", "balanced", "local"];
+const SHARES = ["frontier", "balanced", "hard", "local"];
 const LEANS = ["balanced", "speed", "quality"];
 const ROLES = [
   { agent: "0", plan: "0", name: "chat" },

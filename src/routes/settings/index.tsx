@@ -45,6 +45,7 @@ import {
 import { LuChevronDown, LuChevronLeft } from "@qwikest/icons/lucide";
 import { AutoRoutingModels } from "../../components/AutoRoutingModels";
 import { RoutingBreakdown } from "../../components/RoutingBreakdown";
+import { ServerPrefRow } from "../../components/ServerPrefRow";
 import { AUTO_ROUTING_CHANGED } from "../../utils/autoRouting";
 
 /** One "which online model answers" row: label + recommended-or-override
@@ -302,7 +303,7 @@ export default component$(() => {
   // Replies on this computer look in memory (this computer only).
   const memoryInReplies = useSignal(true);
   // The one online dial ("How much goes online"); frontier-first by default.
-  const routingShare = useSignal<"frontier" | "balanced" | "local">("frontier");
+  const routingShare = useSignal<"frontier" | "balanced" | "hard" | "local">("frontier");
   const shareRecent = useSignal<{ online: number; total: number } | null>(null);
   const routingLean = useSignal<"speed" | "balanced" | "quality">("balanced");
   // Per-slot online model overrides ("" = the router's recommended default).
@@ -311,7 +312,8 @@ export default component$(() => {
   // Project cost levers (router reads the store mirror at session start).
   const projectDeviceSubagents = useSignal(true);
   const projectThrifty = useSignal(false);
-  const projectServerPref = useSignal("auto");
+  // A server of their own is connected (Engines): the "Your server" rows show.
+  const serverConnected = useSignal(false);
   const routingExplainerOpen = useSignal(false);
   const routingDecisions = useSignal<{ at_ms: number; model: string; reason: string; think?: boolean | null; adjusted?: boolean }[]>([]);
   const feedbackReset = useSignal(false);
@@ -449,7 +451,7 @@ export default component$(() => {
       .catch(() => { /* still starting: the switch shows on */ });
     loadedModelNow().then((m) => { currentModel.value = m; });
     const savedShare = localStorage.getItem("routingOnlineShare");
-    if (savedShare === "balanced" || savedShare === "local") {
+    if (savedShare === "balanced" || savedShare === "hard" || savedShare === "local") {
       routingShare.value = savedShare;
     }
     import("@tauri-apps/api/core")
@@ -465,7 +467,10 @@ export default component$(() => {
     projectDeviceSubagents.value =
       localStorage.getItem("routingProjectDeviceSubagents") !== "0";
     projectThrifty.value = localStorage.getItem("routingProjectThrifty") === "1";
-    projectServerPref.value = localStorage.getItem("projectServerPref") || "auto";
+    import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke<{ url: string | null }>("external_engine_info"))
+      .then((info) => (serverConnected.value = !!info.url))
+      .catch(() => {});
     onlinePlanning.value = localStorage.getItem("routingOnlinePlanning") || "";
     import("@tauri-apps/api/core")
       .then(({ invoke }) =>
@@ -701,7 +706,7 @@ export default component$(() => {
     setHelpTipsEnabled(true);
   });
 
-  const setShare = $((value: "frontier" | "balanced" | "local") => {
+  const setShare = $((value: "frontier" | "balanced" | "hard" | "local") => {
     routingShare.value = value;
     localStorage.setItem("routingOnlineShare", value);
     // Mirror to the tauri store: the inference server and agent bridge
@@ -1302,49 +1307,16 @@ export default component$(() => {
                   </>
                 )}
 
-                {buildInstalled.value && (
-                  <>
-                    <div class="mt-5">
-                      <h4 class="text-base font-semibold text-[var(--text-primary)]">Project work and your server</h4>
-                      <p class="text-xs text-[var(--text-secondary)] mt-1 mb-2">
-                        With a server connected (Engines): let the stronger model win, keep project work
-                        here, or send it to your server whenever it answers. Chat keeps the Auto rule.
-                      </p>
-                      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        {[
-                          { id: "auto", label: "Auto", hint: "The stronger model for the job wins" },
-                          { id: "device", label: "This computer", hint: "Never the server" },
-                          { id: "server", label: "Your server", hint: "Whenever it answers and its window fits the session" },
-                        ].map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick$={async () => {
-                              projectServerPref.value = opt.id;
-                              localStorage.setItem("projectServerPref", opt.id);
-                              try {
-                                const { Store } = await import("@tauri-apps/plugin-store");
-                                const store = await Store.load("settings.json");
-                                await store.set("projectServerPref", opt.id);
-                                await store.save();
-                              } catch { /* store mirror is best-effort */ }
-                            }}
-                            class={`text-left rounded-xl p-3 border transition-colors ${
-                              projectServerPref.value === opt.id
-                                ? "bg-[var(--bg-button-primary)] text-[var(--text-button-primary)] border-[var(--border-subtle)]"
-                                : "bg-[var(--bg-main)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:opacity-90"
-                            }`}
-                            aria-pressed={projectServerPref.value === opt.id}
-                          >
-                            <div class="font-semibold text-sm">{opt.label}</div>
-                            <div class={`text-xs mt-1 ${projectServerPref.value === opt.id ? "" : "text-[var(--text-secondary)]"}`}>
-                              {opt.hint}
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </>
+                {serverConnected.value && (
+                  <div class="mt-5" data-testid="routing-your-server">
+                    <h4 class="text-base font-semibold text-[var(--text-primary)]">Your server</h4>
+                    <p class="text-xs text-[var(--text-secondary)] mt-1">
+                      Who answers when a question stays on your own hardware. Auto compares the models
+                      here with the ones on your server. If the server stops answering, work carries on here.
+                    </p>
+                    <ServerPrefRow storageKey="chatServerPref" title="Chat" />
+                    {buildInstalled.value && <ServerPrefRow storageKey="projectServerPref" title="Project work" />}
+                  </div>
                 )}
 
                 <div class="border-t border-[var(--border-subtle)] my-5" />
@@ -1379,15 +1351,16 @@ export default component$(() => {
                     ? `About ${Math.round((10 * shareRecent.value.online) / shareRecent.value.total)} in 10 of your recent questions went online.`
                     : "Where an ordinary question is answered. Questions that need the live web always go online; health questions never do."}
                 </p>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-5">
                   {[
-                    { id: "frontier", label: "Online-first", hint: "Online unless a model here is better for the question" },
-                    { id: "balanced", label: "Balanced", hint: "Your device answers when it is nearly as good" },
+                    { id: "frontier", label: "Online-first", hint: "Online unless a model of yours is better for the question" },
+                    { id: "balanced", label: "Balanced", hint: "Your own hardware answers when it is as good" },
+                    { id: "hard", label: "Hard questions only", hint: "Online for hard questions and the live web. The rest stays on your own hardware" },
                     { id: "local", label: "Local-first", hint: "Online only for the live web; hard questions stay home" },
                   ].map((opt) => (
                     <button
                       key={opt.id}
-                      onClick$={() => setShare(opt.id as "frontier" | "balanced" | "local")}
+                      onClick$={() => setShare(opt.id as "frontier" | "balanced" | "hard" | "local")}
                       class={`text-left rounded-xl p-3 border transition-colors ${
                         routingShare.value === opt.id
                           ? "bg-[var(--bg-button-primary)] text-[var(--text-button-primary)] border-[var(--border-subtle)]"
