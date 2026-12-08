@@ -10,13 +10,13 @@ on:
   workflow_dispatch:
     inputs:
       llama_cpp_version:
-        description: 'llama.cpp git tag (must match the release, e.g. v1.1.0)'
+        description: 'llama.cpp git tag (must match the release, e.g. v1.1.1)'
         required: true
-        default: 'v1.1.0'
+        default: 'v1.1.1'
       release_tag:
-        description: 'Release to replace the asset on (e.g. llama-v1.1.0)'
+        description: 'Release to replace the asset on (e.g. llama-v1.1.1)'
         required: true
-        default: 'llama-v1.1.0'
+        default: 'llama-v1.1.1'
       upload:
         description: 'Replace the release asset (no = build and check only)'
         required: true
