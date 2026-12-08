@@ -62,8 +62,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 
 ### Models
 - **Qwen4-35B-A3B** (Alibaba's Qwen team) is in the catalog with its
-  vision file. It is a large model in three parts and needs 32 GB of
-  memory.
+  vision file. It is a large model in three parts, offered on computers
+  with 48 GB of memory or more. On 32 GB it runs, with almost no memory
+  to spare.
 - **Nemotron 3.5 Bolt E4B downloads again.** NVIDIA replaced the file
   on 2026-12-04 and the earlier link stopped answering. The catalog
   points at the new file, which we measured again: the same results as

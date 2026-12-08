@@ -1117,13 +1117,16 @@ export const modelFamilies: ModelFamily[] = [
     // memory. Pre-flighted and load-checked on v1.1.1 2026-12-08, with the
     // projector. Run on a machine of ours the same day (RTX 4060 Ti 8 GB,
     // 32 GB): it loads and answers with the experts in main memory.
+    // Offered from 48 GB (Eric 2026-12-09: only where it is comfortable):
+    // on that 32 GB machine the engine held 19.9 GB and free memory fell to
+    // 555 MB during replies from memory, at 30 tokens a second throughout.
     id: 'qwen4-35b',
     maker: "Alibaba's Qwen team",
     quantizedBy: 'ggml-org',
     contextWindow: 1048576,
     released: '2026-12-03',
     name: 'Qwen4 35B',
-    description: 'Alibaba\'s Qwen4 open model - a 35B mixture-of-experts with about 3B active per token and a 1M-token context, and it reads images with its vision add-on. Runs on a 32 GB machine with an 8 GB graphics card, the experts in main memory.',
+    description: 'Alibaba\'s Qwen4 open model - a 35B mixture-of-experts with about 3B active per token and a 1M-token context, and it reads images with its vision add-on. Comfortable on a 48 GB machine with an 8 GB graphics card, the experts in main memory.',
     category: 'quality',
     recommended: false,
     capabilities: ['chat', 'reasoning', 'analysis', 'multilingual', 'long-context'],
@@ -1133,7 +1136,7 @@ export const modelFamilies: ModelFamily[] = [
       {
         parameterCount: '35B-A3B (MoE)',
         size: 32.9,
-        minRAM: 32,
+        minRAM: 48,
         shards: 3,
         downloadUrl: 'https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/a13293c9b6e09d4a3d767b3f5cad8e0b8491eb11/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf',
         filename: 'Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf',
