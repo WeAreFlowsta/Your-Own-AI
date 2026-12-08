@@ -36,7 +36,24 @@ fi
 if [ -n "${YOAI_E2E_CPU_ONLY:-}" ]; then export FLOWSTA_CPU_ONLY=1; fi
 if [ -n "${YOAI_E2E_WITH_CUDA:-}" ]; then
   ENGINES="${YOAI_E2E_ENGINES_DIR:-$REAL_HOME/.local/share/com.solar.yourowai/engines}"
-  if [ -d "$ENGINES" ]; then mkdir -p "$XDG_DATA_HOME/com.solar.yourowai"; ln -sfn "$ENGINES" "$XDG_DATA_HOME/com.solar.yourowai/engines"; fi
+  LINK="$XDG_DATA_HOME/com.solar.yourowai/engines"
+  if [ -L "$LINK" ]; then rm -f "$LINK"; fi
+  # The person's own folder is linked only when it holds no other version
+  # of the engine than the one this build pins: installing the pinned
+  # engine removes every other version, and through the link that would be
+  # their installed one. A folder named by YOAI_E2E_ENGINES_DIR is the
+  # test's own and is linked as it is.
+  if [ -z "${YOAI_E2E_ENGINES_DIR:-}" ] && [ -d "$ENGINES" ]; then
+    PIN="$(sed -n 's/^pub const LLAMA_ENGINE_TAG: &str = "llama-\(.*\)";.*/\1/p' "$HERE/../src-tauri/src/engine.rs")"
+    for d in "$ENGINES"/cuda-*; do
+      if [ -e "$d" ] && [ "$(basename "$d")" != "cuda-$PIN" ]; then
+        echo "e2e: the installed engine is $(basename "$d"), this build pins cuda-$PIN - not linked, the bundled engine runs (set YOAI_E2E_ENGINES_DIR to a folder of the test's own)" >&2
+        ENGINES=""
+        break
+      fi
+    done
+  fi
+  if [ -n "$ENGINES" ] && [ -d "$ENGINES" ]; then mkdir -p "$XDG_DATA_HOME/com.solar.yourowai"; ln -sfn "$ENGINES" "$LINK"; fi
 fi
 # YOAI_E2E_ONLINE=1 - online models through the STAGING proxy (test plans
 # only, never a person's), signed in as the e2e test identity the online
