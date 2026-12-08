@@ -6,7 +6,7 @@
 //   node e2e/run.mjs online       online models through the staging proxy (e2e/specs/online)
 // Anything after the mode goes to wdio (e.g. --spec e2e/specs/models/chat.e2e.ts).
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const [mode = "fresh", ...rest] = process.argv.slice(2);
@@ -40,6 +40,19 @@ if (mode === "capture") {
   env.YOAI_CAPTURE = "1";
   // Videos run on the machine's real engine: the installed CUDA build when there is one.
   env.YOAI_E2E_WITH_CUDA ??= "1";
+}
+// The graphics driver keeps the programs it has compiled for the card in the
+// person's cache folder, so it compiles them once per engine or driver. The
+// scratch profile is emptied for every run, and an engine that starts on an
+// empty cache spends its first reads compiling (15 s and more on a small
+// card), which the app then takes for the model's reading speed. So the
+// tests keep that one cache beside the profile, as a person's machine does.
+// Anything already set in the environment wins.
+if (process.platform === "linux") {
+  const shaders = fileURLToPath(new URL("./shader-cache", import.meta.url));
+  mkdirSync(shaders, { recursive: true });
+  env.__GL_SHADER_DISK_CACHE_PATH ??= shaders;
+  env.MESA_SHADER_CACHE_DIR ??= shaders;
 }
 const r = spawnSync("npx", ["wdio", "run", "e2e/wdio.conf.ts", ...rest], { stdio: "inherit", env, shell: process.platform === "win32" });
 process.exit(r.status ?? 1);
