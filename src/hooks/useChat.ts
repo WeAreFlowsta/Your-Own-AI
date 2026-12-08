@@ -1945,6 +1945,7 @@ export function useChat(props: UseChatProps) {
               const title = userInput.length > 80
                 ? userInput.substring(0, 80) + "..."
                 : userInput;
+              uiLog(`[turns] ${assistantId.slice(0, 8)} starts a conversation (an earlier turn of this page: ${earlier ? (earlier.conv ? "made one" : "made none") : "none"})`);
               const hash = await startConversation(
                 recHolochainId,
                 selectedAi.label,
