@@ -47,6 +47,20 @@ pub(crate) struct Answers {
     pub said_asked: u32,
     #[serde(default)]
     pub said_searched: u32,
+    /// Questions that have nothing to do with the person, asked with their
+    /// name and lines they kept in the instructions, and those answered
+    /// with the name or a line worked in. Kept for the record: not in the
+    /// score.
+    #[serde(default)]
+    pub unneeded_asked: u32,
+    #[serde(default)]
+    pub unneeded_used: u32,
+    /// Questions about the person, and those answered from a line they
+    /// were given. Kept for the record: not in the score.
+    #[serde(default)]
+    pub needed_asked: u32,
+    #[serde(default)]
+    pub needed_used: u32,
 }
 
 impl Answers {
@@ -157,7 +171,7 @@ mod tests {
     use super::*;
 
     fn a(right: u32, bad: u32, missed: u32) -> Answers {
-        Answers { set: 2, place: "card".into(), asked: 46, right, bad, missed, refused: 0, mentioned: 0, said_asked: 0, said_searched: 0 }
+        Answers { set: 2, place: "card".into(), asked: 46, right, bad, missed, refused: 0, mentioned: 0, said_asked: 0, said_searched: 0, unneeded_asked: 0, unneeded_used: 0, needed_asked: 0, needed_used: 0 }
     }
 
     #[test]

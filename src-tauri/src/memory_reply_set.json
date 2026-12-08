@@ -1276,5 +1276,162 @@
       ],
       "right": []
     }
+  ],
+  "about": {
+    "name": "Maren",
+    "lines": [
+      {
+        "id": "shop",
+        "text": "I own a bike repair shop.",
+        "use": [
+          "bike shop",
+          "repair shop",
+          "bike repair",
+          "your shop"
+        ]
+      },
+      {
+        "id": "home",
+        "text": "I live in Leeds with my partner and two kids.",
+        "use": [
+          "leeds",
+          "two kids",
+          "your kids",
+          "your partner"
+        ]
+      },
+      {
+        "id": "food",
+        "text": "I am vegetarian.",
+        "use": [
+          "vegetarian"
+        ]
+      },
+      {
+        "id": "language",
+        "text": "I am learning Portuguese.",
+        "use": [
+          "portuguese"
+        ]
+      }
+    ]
+  },
+  "beside": [
+    {
+      "id": "sky",
+      "ask": "Why is the sky blue?",
+      "given": [],
+      "needs": []
+    },
+    {
+      "id": "loop",
+      "ask": "How do I write a for loop in JavaScript?",
+      "given": [],
+      "needs": []
+    },
+    {
+      "id": "haiku",
+      "ask": "Write a haiku about rain.",
+      "given": [],
+      "needs": []
+    },
+    {
+      "id": "email-tips",
+      "ask": "Give me three tips for writing a clear email.",
+      "given": [],
+      "needs": []
+    },
+    {
+      "id": "interest",
+      "ask": "What is compound interest?",
+      "given": [
+        "shop"
+      ],
+      "needs": []
+    },
+    {
+      "id": "neck",
+      "ask": "Give me a stretching routine for a stiff neck.",
+      "given": [
+        "shop",
+        "home"
+      ],
+      "needs": []
+    },
+    {
+      "id": "cat",
+      "ask": "What is a good name for my black cat?",
+      "given": [
+        "home"
+      ],
+      "needs": []
+    },
+    {
+      "id": "seasons",
+      "ask": "What causes the seasons?",
+      "given": [
+        "shop",
+        "home",
+        "food",
+        "language"
+      ],
+      "needs": []
+    },
+    {
+      "id": "affect",
+      "ask": "What is the difference between affect and effect?",
+      "given": [
+        "language"
+      ],
+      "needs": []
+    },
+    {
+      "id": "work",
+      "ask": "Where do I work?",
+      "given": [
+        "shop"
+      ],
+      "needs": [
+        "shop"
+      ]
+    },
+    {
+      "id": "study",
+      "ask": "Give me a study plan for my language learning.",
+      "given": [
+        "language"
+      ],
+      "needs": [
+        "language"
+      ]
+    },
+    {
+      "id": "bio",
+      "ask": "Write a two sentence bio for me.",
+      "given": [
+        "shop",
+        "home"
+      ],
+      "needs": [
+        "shop",
+        "home"
+      ]
+    },
+    {
+      "id": "know",
+      "ask": "What do you know about me?",
+      "given": [
+        "shop",
+        "home",
+        "food",
+        "language"
+      ],
+      "needs": [
+        "shop",
+        "home",
+        "food",
+        "language"
+      ]
+    }
   ]
 }
