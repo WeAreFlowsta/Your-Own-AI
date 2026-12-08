@@ -486,7 +486,12 @@ pub(crate) fn block_with(found: &[Exchange], also_dated: &[String], about: &Abou
     if wording.rule_scope && !about.tells {
         report.push_str(RULE_SCOPE);
     }
-    if unrelated && n == 0 {
+    // A search that found nothing at all (a person's first conversations)
+    // is said the same way: "returned the 0 dated exchange(s) below" with
+    // the rule about quoting had models answer a plain question with "I
+    // searched and found nothing" (seen with 3B and 4B models, 2026-12-09).
+    let nothing_at_all = found.is_empty() && also_dated.is_empty();
+    if (unrelated || nothing_at_all) && n == 0 {
         // Nothing related and nothing else to show: the search ran and
         // found nothing on this, and the rule about quoting has no place.
         // What limits the search is still said: the part not read yet,
@@ -1174,6 +1179,16 @@ mod tests {
     }
 
     #[test]
+    fn a_search_that_found_nothing_at_all_is_said_as_nothing_related() {
+        let about = About { absent_names: vec!["France".into()], ..About::default() };
+        let b = block(&[], &about, 12, 42_000, None, Wording::shipped());
+        assert_eq!((b.shown, b.found), (0, 0));
+        assert!(b.text.contains("found nothing related") && b.text.contains("answer it from what you know"), "{}", b.text);
+        assert!(!b.text.contains("dated exchange(s) below") && !b.text.contains("Rule for questions about their past work"), "{}", b.text);
+        assert!(b.text.contains("No conversation anywhere mentions: France."), "{}", b.text);
+    }
+
+    #[test]
     fn nothing_related_still_says_what_limits_the_search() {
         let far = Exchange { score: 0.2, ..mill() };
         let about = About { partial_percent: Some(62), withheld: 3, absent_names: vec!["Pruett".into()], ..About::default() };
@@ -1400,9 +1415,9 @@ mod tests {
         // A note alone, with no exchange found.
         let b = block_with(&[], &[note.clone()], &About::default(), 12, 42_000, None, Wording::measured());
         assert!(b.text.contains("It returned the 1 dated exchange(s) below.") && b.text.ends_with(&format!("{note}]")));
-        // Nothing found at all: the report alone.
+        // Nothing found at all: said as nothing related, with no rule about quoting.
         let b = block_with(&[], &[], &About::default(), 12, 42_000, None, Wording::measured());
-        assert!(b.text.contains("It returned the 0 dated exchange(s) below.") && b.text.ends_with("from guesswork.]"));
+        assert!(b.text.contains("It found nothing related to this question.") && !b.text.contains("dated exchange(s) below"), "{}", b.text);
     }
 
     #[test]
