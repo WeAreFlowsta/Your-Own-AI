@@ -311,6 +311,19 @@ export const VISION_PROJECTORS: CapabilityModel[] = [
     size: 0.93,
   },
   {
+    id: 'qwen4-35b-vision',
+    name: 'Qwen4 35B vision',
+    role: 'vision-projector',
+    description:
+      'Lets Qwen4 35B see images you attach - screenshots, charts, documents. Needs the Qwen4 35B model downloaded.',
+    // Saved under OUR model-first name (upstream is mmproj-first):
+    // key "qwen4-35b-a3b" prefixes the model filename for pairing.
+    filename: 'Qwen4-35B-A3B-mmproj-Q8_0.gguf',
+    downloadUrl:
+      'https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/a13293c9b6e09d4a3d767b3f5cad8e0b8491eb11/mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+    size: 0.61,
+  },
+  {
     id: 'inkling-2-mini-vision',
     name: 'Inkling 2 Mini vision',
     role: 'vision-projector',
@@ -1087,6 +1100,41 @@ export const modelFamilies: ModelFamily[] = [
         minRAM: 8,
         downloadUrl: 'https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF/resolve/a5f3711e9e4b9ad17da7e2ac3e1b51c50acedcfa/granite-4.0-h-tiny-Q4_K_M.gguf',
         filename: 'granite-4.0-h-tiny-Q4_K_M.gguf',
+        quantization: 'Q4_K_M'
+      }
+    ]
+  },
+  {
+    // Alibaba's Qwen4-35B-A3B (2026-12-03): 35B total with about 3B active
+    // per token (256 experts, 8 used), state-space layers, text and pictures
+    // in, a 1M-token window. Apache 2.0. ggml-org's GGUF in three parts on
+    // the `qwen4exp` architecture: it needs llama.cpp v1.1.1 (the chat
+    // template, vocabulary and parser came with that release). The file
+    // carries a per-layer token table of about 11 GB that the engine reads
+    // from the drive on demand, so it is counted neither on the card nor in
+    // memory. Pre-flighted and load-checked on v1.1.1 2026-12-08, with the
+    // projector. Run on a machine of ours the same day (RTX 4060 Ti 8 GB,
+    // 32 GB): it loads and answers with the experts in main memory.
+    id: 'qwen4-35b',
+    maker: "Alibaba's Qwen team",
+    quantizedBy: 'ggml-org',
+    contextWindow: 1048576,
+    released: '2026-12-03',
+    name: 'Qwen4 35B',
+    description: 'Alibaba\'s Qwen4 open model - a 35B mixture-of-experts with about 3B active per token and a 1M-token context, and it reads images with its vision add-on. Runs on a 32 GB machine with an 8 GB graphics card, the experts in main memory.',
+    category: 'quality',
+    recommended: false,
+    capabilities: ['chat', 'reasoning', 'analysis', 'multilingual', 'long-context'],
+    traits: ['new', 'moe'],
+    modality: { in: ['text', 'vision'], out: ['text'] },
+    variants: [
+      {
+        parameterCount: '35B-A3B (MoE)',
+        size: 32.9,
+        minRAM: 32,
+        shards: 3,
+        downloadUrl: 'https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/a13293c9b6e09d4a3d767b3f5cad8e0b8491eb11/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf',
+        filename: 'Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf',
         quantization: 'Q4_K_M'
       }
     ]
