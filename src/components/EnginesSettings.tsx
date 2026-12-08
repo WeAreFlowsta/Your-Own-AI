@@ -624,7 +624,8 @@ export default component$(() => {
                 </p>
                 <p class="mt-1 text-xs text-[var(--text-muted)]">
                   Its models count as your own offline models. On either Auto mode, a question that stays on your own
-                  hardware goes to the server when its model is stronger for the task, or as strong and faster. To
+                  hardware goes to the server when its model is clearly stronger for the task (with Prefer fastest,
+                  also when it is about as strong and faster). To
                   send chat or project work there every time, or never, choose under Settings › Routing › Your server.
                   Its window and threads are set on that computer; Fine-tune here does not reach it. If it stops
                   answering, work carries on here.

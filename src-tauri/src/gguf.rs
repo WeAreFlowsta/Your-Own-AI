@@ -100,6 +100,13 @@ pub struct GgufMeta {
     /// Bytes of the token-embedding table - the engine keeps it in system
     /// memory even under full offload, so it never costs the card.
     pub embd_bytes: u64,
+    /// Bytes of the per-layer token table when the engine reads it from
+    /// the file on demand and never keeps it in memory: its default
+    /// (`--lazy-mode auto`) does that for such a table over 4 GiB. Part of
+    /// `embd_bytes`. A 35B model with an 11 GB table then needs neither
+    /// the card nor main memory for it (seen on a 4060 Ti 8 GB with 32 GB:
+    /// 4.4 GB on the card, 19.6 GB in memory, from a 30.6 GiB file).
+    pub lazy_table_bytes: u64,
     /// Bytes of expert tensors per layer (index = block), from the tensor
     /// table (sizes = offset deltas, no type table needed). Empty for dense
     /// models, and for files whose tensor table could not be read - the
@@ -626,6 +633,7 @@ fn read_meta_uncached(path: &std::path::Path, file_len: u64) -> Result<GgufMeta,
         tool_call_marker: None,
         turn_end_marker: None,
         embd_bytes: 0,
+        lazy_table_bytes: 0,
         expert_bytes_per_layer: Vec::new(),
         non_expert_bytes: 0,
         split_no: 0,
@@ -796,6 +804,7 @@ fn read_meta_uncached(path: &std::path::Path, file_len: u64) -> Result<GgufMeta,
             }
             m.n_attn_layers = count_attention_layers(&t);
             m.embd_bytes = t.iter().filter(|e| e.is_embd).map(|e| e.bytes).sum();
+            m.lazy_table_bytes = lazy_table_bytes(&t);
         }
     }
 
@@ -807,12 +816,15 @@ fn read_meta_uncached(path: &std::path::Path, file_len: u64) -> Result<GgufMeta,
         let mut per_layer = vec![0u64; m.n_layers as usize];
         let mut non_expert = 0u64;
         let mut complete = true;
+        let (mut embd, mut lazy) = (0u64, 0u64);
         let mut attn_blocks: std::collections::HashSet<usize> = std::collections::HashSet::new();
         for sib in shard_paths(path, m.split_count).into_iter().skip(1) {
             match read_shard_table(&sib) {
                 Ok((len, t)) => {
                     total += len;
                     accumulate_expert_split(&t, &mut per_layer, &mut non_expert);
+                    embd += t.iter().filter(|e| e.is_embd).map(|e| e.bytes).sum::<u64>();
+                    lazy += lazy_table_bytes(&t);
                     attn_blocks.extend(t.iter().filter_map(|e| match e.attn_block {
                         Some((b, BlockMark::K)) => Some(b),
                         Some((b, BlockMark::Qkv)) => Some(b),
@@ -832,6 +844,11 @@ fn read_meta_uncached(path: &std::path::Path, file_len: u64) -> Result<GgufMeta,
             }
         }
         m.total_bytes = total;
+        // The embedding tables of a sharded model sit in its data shards.
+        if complete {
+            m.embd_bytes = embd;
+            m.lazy_table_bytes = lazy;
+        }
         if complete && !attn_blocks.is_empty() {
             m.n_attn_layers = attn_blocks.len() as u64;
         }
@@ -886,6 +903,18 @@ struct TensorBytes {
     /// (the layer carries a KV cache); None otherwise.
     attn_block: Option<(usize, BlockMark)>,
     is_embd: bool,
+    /// The per-layer token table (`per_layer_token_embd.weight`).
+    is_per_layer_table: bool,
+}
+
+/// The engine reads a table from the file on demand, and keeps none of it
+/// in memory, only when it is over this size (`--lazy-mode auto`, its
+/// default).
+const LAZY_TABLE_OVER: u64 = 4 * 1024 * 1024 * 1024;
+
+/// Bytes of the per-layer token tables the engine reads on demand.
+fn lazy_table_bytes(t: &[TensorBytes]) -> u64 {
+    t.iter().filter(|e| e.is_per_layer_table && e.bytes > LAZY_TABLE_OVER).map(|e| e.bytes).sum()
 }
 
 /// Attention layers are the ones with a K projection (`blk.N.attn_k.*`,
@@ -1020,7 +1049,7 @@ fn read_tensor_table<R: Read + Seek>(
     alignment: u64,
 ) -> std::io::Result<Vec<TensorBytes>> {
     // (offset, expert block or None, attention block or None)
-    let mut tensors: Vec<(u64, Option<usize>, Option<(usize, BlockMark)>, bool)> =
+    let mut tensors: Vec<(u64, Option<usize>, Option<(usize, BlockMark)>, bool, bool)> =
         Vec::with_capacity(tensor_count as usize);
     for _ in 0..tensor_count {
         let name = r.read_gstr()?;
@@ -1033,19 +1062,19 @@ fn read_tensor_table<R: Read + Seek>(
         }
         let _ty = r.read_u32()?;
         let offset = r.read_u64()?;
-        tensors.push((offset, expert_block_of(&name), attn_block_of(&name), is_embedding_table(&name)));
+        tensors.push((offset, expert_block_of(&name), attn_block_of(&name), is_embedding_table(&name), name == "per_layer_token_embd.weight"));
     }
     // Data section starts at the header end rounded up to the alignment.
     let data_start = r.pos.div_ceil(alignment) * alignment;
     let data_len = r.len.saturating_sub(data_start);
     tensors.sort_by_key(|t| t.0);
     let mut out = Vec::with_capacity(tensors.len());
-    for (i, (offset, block, attn, embd)) in tensors.iter().enumerate() {
+    for (i, (offset, block, attn, embd, per_layer)) in tensors.iter().enumerate() {
         let end = tensors.get(i + 1).map(|t| t.0).unwrap_or(data_len);
         if end < *offset || *offset > data_len {
             return Err(damaged("tensor data runs past the end of the file (incomplete download)"));
         }
-        out.push(TensorBytes { bytes: end - offset, expert_block: *block, attn_block: *attn, is_embd: *embd });
+        out.push(TensorBytes { bytes: end - offset, expert_block: *block, attn_block: *attn, is_embd: *embd, is_per_layer_table: *per_layer });
     }
     Ok(out)
 }
@@ -1184,6 +1213,14 @@ mod tests {
     fn embedding_tables_stay_off_the_card() {
         assert!(super::is_embedding_table("token_embd.weight"));
         assert!(super::is_embedding_table("per_layer_token_embd.weight"));
+        // The engine reads the per-layer table on demand only over 4 GiB:
+        // a small model's 1.6 GB table is held in memory, a 35B's 11 GB
+        // one is not. The token table is always held.
+        let t = |bytes: u64, per_layer: bool| super::TensorBytes { bytes, expert_block: None, attn_block: None, is_embd: true, is_per_layer_table: per_layer };
+        const GIB: u64 = 1024 * 1024 * 1024;
+        assert_eq!(super::lazy_table_bytes(&[t(11 * GIB, true), t(GIB / 2, false)]), 11 * GIB);
+        assert_eq!(super::lazy_table_bytes(&[t(GIB * 16 / 10, true), t(GIB / 2, false)]), 0);
+        assert_eq!(super::lazy_table_bytes(&[t(5 * GIB, false)]), 0);
         assert!(!super::is_embedding_table("per_layer_model_proj.weight"));
         assert!(!super::is_embedding_table("blk.0.attn_q.weight"));
         assert!(!super::is_embedding_table("output.weight"));

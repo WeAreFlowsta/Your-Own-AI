@@ -14,11 +14,11 @@ on:
       llama_cpp_version:
         description: 'llama.cpp git tag (must match the release, e.g. b9637)'
         required: true
-        default: 'v1.1.0'
+        default: 'v1.1.1'
       release_tag:
         description: 'Release to replace the assets on (e.g. llama-b9637)'
         required: true
-        default: 'llama-v1.1.0'
+        default: 'llama-v1.1.1'
       targets:
         description: 'Which Mac engine to rebuild: both, x64 (Intel) or arm64 (Apple Silicon)'
         required: true
