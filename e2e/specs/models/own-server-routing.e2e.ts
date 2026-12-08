@@ -44,6 +44,7 @@ describe("your own server in chat routing", () => {
     const dir = process.env.YOAI_E2E_MODELS_DIR ?? "";
     const file = path.join(dir, LOCAL);
     if (!fs.existsSync(file)) throw new Error(`the stand-in server needs ${LOCAL} in YOAI_E2E_MODELS_DIR`);
+    process.once("exit", stop);
     server = spawn(ENGINE, ["-m", file, "--alias", SERVED_AS, "--port", String(PORT), "--host", "127.0.0.1", "-c", "8192", "-ngl", "0"], { stdio: "ignore" });
     const until = Date.now() + 180_000;
     for (;;) {
@@ -54,13 +55,15 @@ describe("your own server in chat routing", () => {
     }
   });
 
+  // The stand-in goes first and by its own id: a call into an app that has
+  // already closed can wait forever, and left the engine running once.
+  const stop = () => {
+    if (server?.pid && server.exitCode === null) process.kill(server.pid, "SIGKILL");
+    server = undefined;
+  };
   after(async () => {
-    try {
-      await invoke("remove_external_engine");
-    } catch {
-      /* none connected */
-    }
-    if (server?.pid) process.kill(server.pid);
+    stop();
+    await Promise.race([invoke("remove_external_engine").catch(() => undefined), new Promise((r) => setTimeout(r, 5_000))]);
   });
 
   it("takes a turn when stronger, follows the person's word, and Settings shows the choice only when connected", async function () {
@@ -120,8 +123,10 @@ describe("your own server in chat routing", () => {
     expect(easy.model.startsWith("online:")).toBe(false);
 
     // The engines panel says what Auto does with it.
-    const said = await browser.execute(() => document.body.innerText.includes("Settings › Routing › Your server"));
-    expect(said).toBe(true);
+    // (The panel reads the server once it is on screen.)
+    await scrollTo("#settings-engines");
+    await browser.waitUntil(async () => browser.execute(() => (document.querySelector("#settings-engines") as HTMLElement | null)?.innerText.includes("Settings › Routing › Your server") === true), { timeout: 30_000, interval: 1_000, timeoutMsg: "the engines panel did not say where to steer the server" });
+    await shot("own-server-02-engines-panel");
 
     // Disconnected: the block goes, this computer answers again.
     await invoke("remove_external_engine");
