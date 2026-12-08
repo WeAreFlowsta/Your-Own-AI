@@ -77,13 +77,23 @@ describe("the Memory page", () => {
     const again = await invoke<{ already: boolean }>("memory_keep_words", { text: "my oven is a Rofco B40, bought in 2024" });
     expect(again.already).toBe(true);
 
-    // The next answer of any AI is given both, as written.
-    const res = await fetch(`${BASE}/memory-assemble`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ai: ai.id, question: "What bread should I bake this weekend?", surface: "chat" }) });
-    const { memory } = await res.json();
-    console.log(`e2e: the builder's part:\n${memory.systemPart}`);
-    expect(memory.systemPart).toContain("About them, kept by them");
-    expect(memory.systemPart).toContain("- I like rye sourdough with caraway.");
-    expect(memory.systemPart).toContain("- My oven is a Rofco B40, bought in 2024.");
+    // A line they kept goes with a question it bears on, as written, and
+    // with no other: the bread with a question about bread, the oven with
+    // one about their oven, neither with a question about something else.
+    const part = async (question: string) => {
+      const res = await fetch(`${BASE}/memory-assemble`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ai: ai.id, question, surface: "chat" }) });
+      const { memory } = await res.json();
+      console.log(`e2e: the builder's part for "${question}":\n${memory.systemPart}`);
+      return memory.systemPart as string;
+    };
+    const bread = await part("What bread should I bake this weekend?");
+    expect(bread).toContain("About them, kept by them");
+    expect(bread).toContain("- I like rye sourdough with caraway.");
+    const oven = await part("Which oven do I have, and when did I buy my oven?");
+    expect(oven).toContain("- My oven is a Rofco B40, bought in 2024.");
+    const other = await part("Why is the sky blue?");
+    expect(other).not.toContain("rye sourdough");
+    expect(other).not.toContain("Rofco");
   });
 
   it("a conversation kept out of memory is listed under Not used, and Use again puts it back", async function () {
