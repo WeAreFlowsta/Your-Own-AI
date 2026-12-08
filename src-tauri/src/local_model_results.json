@@ -541,6 +541,22 @@
   },
   {
    "file": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+   "sha256": "813360d24b7a366bd376f6ad479d4064d33c00568a9ca69eee514832f31f6514",
+   "questions": {
+    "set": 1,
+    "right": 33,
+    "of": 36
+   },
+   "memory": {
+    "set": 3,
+    "may_keep": true,
+    "may_close": true,
+    "may_tidy": false,
+    "judge_right": 22
+   }
+  },
+  {
+   "file": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
    "questions": {
     "set": 1,
     "right": 33,
