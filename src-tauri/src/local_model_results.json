@@ -298,6 +298,15 @@
      "bad": 3,
      "missed": 0,
      "refused": 0
+    },
+    {
+     "set": 2,
+     "place": "card",
+     "asked": 46,
+     "right": 36,
+     "bad": 2,
+     "missed": 0,
+     "refused": 0
     }
    ],
    "questions": {
@@ -721,10 +730,10 @@
      "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 30,
-     "bad": 4,
+     "right": 33,
+     "bad": 3,
      "missed": 0,
-     "refused": 1
+     "refused": 0
     }
    ],
    "project": {
