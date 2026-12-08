@@ -48,6 +48,12 @@ pub fn known_caps(model_name: &str) -> Option<Caps> {
     if n.contains("muse-glimmer") {
         return Some(Caps { overall: 8, coding: 8, reasoning: 8, math: 7, vision: 7, medical: 3 });
     }
+    // Alibaba's Qwen4-35B-A3B (2026-12): a 35B mixture of experts with
+    // about 3B active per token, reads pictures. Set one step under the
+    // dense Qwen 3.8 27B until our own questions place the file.
+    if n.contains("qwen4") || n.contains("qwen-4") {
+        return Some(Caps { overall: 8, coding: 8, reasoning: 8, math: 8, vision: 7, medical: 3 });
+    }
     // Thinking Machines Lab's Inkling 2 Mini (2026-11): a 26B mixture of
     // experts that reads pictures. Set from its maker's own figures and one
     // step under them: nothing of ours has measured it yet.
