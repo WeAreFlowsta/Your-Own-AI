@@ -7054,7 +7054,10 @@ async fn load_model_inner(
         let model_bytes = crate::mlx_artifacts::serving_dir_for(&app_handle, &filename)
             .map(|d| dir_bytes(&d))
             .filter(|&b| b > 0)
-            .unwrap_or_else(|| std::fs::metadata(&model_path).map(|m| m.len()).unwrap_or(0));
+            .unwrap_or_else(|| match crate::gguf::read_meta(&model_path) {
+                Ok(meta) => crate::fit::model_bytes_on_disk(&model_path, &meta),
+                Err(_) => std::fs::metadata(&model_path).map(|m| m.len()).unwrap_or(0),
+            });
         let needed = 2u64 * 1024 * 1024 * 1024 + model_bytes / 10;
         // The same figure the grader uses (on macOS: unwired memory within
         // Apple's working-set budget - "available now" refused loads that

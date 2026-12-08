@@ -71,6 +71,12 @@ impl Scrub {
         for (name, alias) in &self.own_models {
             s = s.replace(name.as_str(), alias);
         }
+        // An engine message can cut a file name short ("...-00003-of-0000]"):
+        // the whole name is then not there to find, and its beginning is as
+        // telling as the whole.
+        for (name, alias) in &self.own_models {
+            s = replace_cut_name(&s, name, alias);
+        }
         // Word by word, the spacing kept (the report's columns are padded).
         s = s.split(' ').map(scrub_word).collect::<Vec<_>>().join(" ");
         for u in &self.users {
@@ -78,6 +84,50 @@ impl Scrub {
         }
         s
     }
+}
+
+/// The shortest beginning of a name that is still treated as the name.
+const CUT_NAME_LEAST: usize = 12;
+
+/// A name of the person's own that was cut short: its longest beginning
+/// of `CUT_NAME_LEAST` characters or more that stands in `s` with no more
+/// of a file name after it, replaced by the alias. A beginning that a
+/// catalog file's name shares is left: that line may be about the catalog's
+/// file.
+fn replace_cut_name(s: &str, name: &str, alias: &str) -> String {
+    let in_file_name = |c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-');
+    let ends: Vec<usize> = name.char_indices().map(|(i, _)| i).skip(CUT_NAME_LEAST).collect();
+    for end in ends.into_iter().rev() {
+        let part = &name[..end];
+        if !s.contains(part) || catalog_holds_beginning(part) {
+            continue;
+        }
+        let short = alias.strip_suffix(".gguf").unwrap_or(alias);
+        let mut out = String::with_capacity(s.len());
+        let mut i = 0;
+        let mut changed = false;
+        while let Some(at) = s[i..].find(part) {
+            let (start, stop) = (i + at, i + at + part.len());
+            let more = s[stop..].chars().next().map(in_file_name).unwrap_or(false);
+            out.push_str(&s[i..start]);
+            if more {
+                out.push_str(part);
+            } else {
+                out.push_str(short);
+                changed = true;
+            }
+            i = stop;
+        }
+        out.push_str(&s[i..]);
+        if changed {
+            return out;
+        }
+    }
+    s.to_string()
+}
+
+fn catalog_holds_beginning(part: &str) -> bool {
+    include_str!("../../src/data/recommended-models.ts").contains(&format!("'{part}"))
 }
 
 fn replace_ignoring_case(s: &str, needle: &str, with: &str) -> String {
@@ -256,5 +306,19 @@ mod tests {
             assert_eq!(s.line(line), line);
         }
         assert_eq!(s.line("erin-diary-tune-Q4.gguf: ok"), "your-own-model-1.gguf: ok");
+    }
+
+    #[test]
+    fn a_name_cut_short_by_the_engine_is_still_the_persons_own() {
+        let s = Scrub::new("/home/erin", &["erin".into()], &["nightowl-diary-tune-Q4-00003-of-00003.gguf".into(), "gemma-4-E2B-it-Q4_K_M.gguf".into()]);
+        assert_eq!(s.line("failed to load model 'nightowl-diary-tune-Q4-00003-of-0000]"), "failed to load model 'your-own-model-1]");
+        assert_eq!(s.line("cut at the end: nightowl-diary-tune"), "cut at the end: your-own-model-1");
+        // Too short a beginning says nothing, and a longer file name that
+        // merely starts alike is another file.
+        assert_eq!(s.line("nightowl-d is a folder"), "nightowl-d is a folder");
+        assert_eq!(s.line("nightowl-diary-tune-Q4-other.bin: ok"), "nightowl-diary-tune-Q4-other.bin: ok");
+        // A catalog file is never renamed by a neighbor that starts like it.
+        let t = Scrub::new("/home/erin", &[], &["gemma-4-E2B-it-Q4_K_M-mine.gguf".into()]);
+        assert_eq!(t.line("first reply: gemma-4-E2B-it-Q4_K_M.gguf | card"), "first reply: gemma-4-E2B-it-Q4_K_M.gguf | card");
     }
 }

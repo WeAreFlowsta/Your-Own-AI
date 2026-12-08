@@ -253,7 +253,7 @@ pub async fn leg_memory_grade(app: &AppHandle, bin: &Path, dir: &Path, loaded: O
             "--model".into(), model.clone(),
         ];
         if let Ok(meta) = crate::gguf::read_meta(&dir.join(&model)) {
-            let size = std::fs::metadata(dir.join(&model)).map(|m| m.len()).unwrap_or(0);
+            let size = model_bytes(&dir.join(&model));
             if let Some(n) = moe_decision(&meta, size, 4096, free) {
                 if n > 0 {
                     if (n as usize) < meta.expert_bytes_per_layer.len() {
@@ -728,6 +728,22 @@ pub(crate) fn chat_models(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+/// A later part of a model in several parts (`...-00002-of-00003.gguf`).
+fn is_later_part(name: &str) -> bool {
+    crate::gguf::shard_name_parts(Path::new(name)).is_some_and(|(_, part, _)| part > 1)
+}
+
+/// A model's size: every part of a model in several parts. The first part
+/// alone can be a few megabytes of a 30 GB model, and every decision made
+/// from the size (what goes on the card, whether memory has room, whether
+/// the processor run is worth it) would be made for a model that small.
+fn model_bytes(path: &Path) -> u64 {
+    match crate::gguf::read_meta(path) {
+        Ok(meta) => crate::fit::model_bytes_on_disk(path, &meta),
+        Err(_) => std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+    }
+}
+
 fn gguf_files(dir: &Path) -> Vec<String> {
     let mut files: Vec<String> = std::fs::read_dir(dir)
         .map(|rd| {
@@ -739,6 +755,9 @@ fn gguf_files(dir: &Path) -> Vec<String> {
                 // report's only failures were one MTP draft benched alone).
                 .filter(|n| !crate::llm::is_draft_file(dir, n))
                 .filter(|n| !crate::doc_reader::is_reader_file(n))
+                // A model in several parts is one model, named by its
+                // first part; the later parts do not load alone.
+                .filter(|n| !is_later_part(n))
                 .collect()
         })
         .unwrap_or_default();
@@ -970,6 +989,7 @@ fn chat_models_in(dir: &Path) -> Vec<String> {
                 // A speed-up file belongs to a chat model and is not one:
                 // asked to chat by itself it does not load.
                 .filter(|n| !crate::llm::is_draft_file(dir, n))
+                .filter(|n| !is_later_part(n))
                 .filter(|n| crate::gguf::read_meta(&dir.join(n)).map(|m| !m.is_embedding()).unwrap_or(false))
                 .collect()
         })
@@ -988,7 +1008,7 @@ fn bench_args_for(bin: &Path, dir: &Path, model: &str) -> Vec<String> {
         "--model".into(), model.to_string(),
     ];
     if let Ok(meta) = crate::gguf::read_meta(&dir.join(model)) {
-        let size = std::fs::metadata(dir.join(model)).map(|m| m.len()).unwrap_or(0);
+        let size = model_bytes(&dir.join(model));
         if let Some(n) = moe_decision(&meta, size, 4096, free_vram_gb(bin)) {
             if n > 0 {
                 if (n as usize) < meta.expert_bytes_per_layer.len() {
@@ -1137,7 +1157,7 @@ pub async fn leg_quality(bin: &Path, dir: &Path, loaded: Option<&str>, sink: Sin
             "--model".into(), model.clone(),
         ];
         if let Ok(meta) = crate::gguf::read_meta(&dir.join(&model)) {
-            let size = std::fs::metadata(dir.join(&model)).map(|m| m.len()).unwrap_or(0);
+            let size = model_bytes(&dir.join(&model));
             if let Some(n) = moe_decision(&meta, size, 4096, free) {
                 if n > 0 {
                     if (n as usize) < meta.expert_bytes_per_layer.len() {
@@ -1368,7 +1388,7 @@ pub async fn leg_turn_mode(bin: &Path, dir: &Path, loaded: Option<&str>, sink: S
             "--model".into(), model.clone(),
         ];
         if let Ok(meta) = crate::gguf::read_meta(&dir.join(&model)) {
-            let size = std::fs::metadata(dir.join(&model)).map(|m| m.len()).unwrap_or(0);
+            let size = model_bytes(&dir.join(&model));
             if let Some(n) = moe_decision(&meta, size, 4096, free) {
                 if n > 0 {
                     if (n as usize) < meta.expert_bytes_per_layer.len() {
@@ -1506,10 +1526,10 @@ pub async fn leg_fit_truth(app: Option<&AppHandle>, bin: &Path, dir: &Path, only
         if meta.is_embedding() {
             continue;
         }
-        let size = match std::fs::metadata(&path) {
-            Ok(m) => m.len(),
-            Err(_) => continue,
-        };
+        if !path.exists() {
+            continue;
+        }
+        let size = model_bytes(&path);
         let free = free_vram();
         let ctx = crate::fit::choose_ctx(&meta, size, total_ram, free);
         let (w, kv, need) = crate::fit::model_need(&meta, size, ctx);
@@ -1632,10 +1652,10 @@ pub async fn leg_chat_format(bin: &Path, dir: &Path, sink: Sink<'_>) -> Vec<Stri
         if meta.is_embedding() {
             continue;
         }
-        let size = match std::fs::metadata(&path) {
-            Ok(m) => m.len(),
-            Err(_) => continue,
-        };
+        if !path.exists() {
+            continue;
+        }
+        let size = model_bytes(&path);
         let free = free_vram_gb(bin);
         let arm = TuneArm { ctx: 4096, moe_cpu_layers: moe_decision(&meta, size, 4096, free), draft: false, kv_q8: false, ubatch: 0, cpu: false, gpu: None };
         let r = bench_chat_format(bin, dir, &name, arm, &CHAT_SCENARIOS).await;
@@ -1653,7 +1673,7 @@ pub async fn leg_chat_format(bin: &Path, dir: &Path, sink: Sink<'_>) -> Vec<Stri
 pub async fn leg_sampling(bin: &Path, dir: &Path, model: &str, sink: Sink<'_>) -> Result<(), String> {
     use std::time::Duration;
     let meta = crate::gguf::read_meta(&dir.join(model)).map_err(|e| format!("header: {e:?}"))?;
-    let size = std::fs::metadata(dir.join(model)).map_err(|e| e.to_string())?.len();
+    let size = model_bytes(&dir.join(model));
     let free = free_vram_gb(bin);
     let mut args: Vec<String> = vec![
         "--port".into(), bench_port().to_string(),
@@ -1754,7 +1774,7 @@ pub async fn leg_sampling(bin: &Path, dir: &Path, model: &str, sink: Sink<'_>) -
 /// arms and bench the Fine-tune dialog's tune run uses.
 pub async fn leg_tune_bench(bin: &Path, dir: &Path, model: &str, sink: Sink<'_>) -> Result<(), String> {
     let meta = crate::gguf::read_meta(&dir.join(model)).map_err(|e| format!("header: {e:?}"))?;
-    let size = std::fs::metadata(dir.join(model)).map_err(|e| e.to_string())?.len();
+    let size = model_bytes(&dir.join(model));
     let free = free_vram_gb(bin);
     sink(format!("free VRAM: {free:?}"));
     let arms = arms_for(&meta, size, total_ram_gb(), free, false, None);
@@ -1963,7 +1983,7 @@ pub async fn leg_headroom(
             if meta.is_embedding() || n.to_lowercase().contains("mmproj") {
                 return None;
             }
-            Some((std::fs::metadata(&p).ok()?.len(), n))
+            Some((model_bytes(&p), n))
         })
         .collect();
     files.sort();
@@ -2075,7 +2095,7 @@ pub async fn leg_two_models(
     // The two smallest chat models: the pair most likely to fit, and quick.
     let mut files: Vec<(u64, String)> = chat_models_in(dir)
         .into_iter()
-        .filter_map(|n| Some((std::fs::metadata(dir.join(&n)).ok()?.len(), n)))
+        .map(|n| (model_bytes(&dir.join(&n)), n))
         .collect();
     files.sort();
     let (Some((_, a)), Some((_, b))) = (files.first().cloned(), files.get(1).cloned()) else {
@@ -2391,7 +2411,7 @@ pub async fn leg_tool_call(bin: &Path, dir: &Path, sink: Sink<'_>) -> Vec<String
             continue;
         }
         tried += 1;
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let size = model_bytes(&path);
         let free_now = crate::llm::grading_memory_bytes();
         if free_now > 0 && free_now < load_room_needed(size, false) {
             sink(format!("{name}: not tried - {:.1} GB of memory free", free_now as f64 / 1024f64.powi(3)));
@@ -2512,7 +2532,7 @@ pub async fn leg_vision(bin: &Path, dir: &Path, sink: Sink<'_>) -> Vec<String> {
         if meta.is_embedding() {
             continue;
         }
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)
+        let size = model_bytes(&path)
             + std::fs::metadata(&projector).map(|m| m.len()).unwrap_or(0);
         let free_now = crate::llm::grading_memory_bytes();
         if free_now > 0 && free_now < load_room_needed(size, false) {
@@ -2666,7 +2686,7 @@ pub async fn leg_first_reply(bin: &Path, dir: &Path, sink: Sink<'_>) -> Vec<Stri
         if meta.is_embedding() {
             continue;
         }
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let size = model_bytes(&path);
         let free_now = crate::llm::grading_memory_bytes();
         if free_now > 0 && free_now < load_room_needed(size, false) {
             sink(format!("{name}: not tried - {:.1} GB of memory free", free_now as f64 / 1024f64.powi(3)));
@@ -2892,7 +2912,7 @@ pub async fn leg_memory_reply(app: &AppHandle, bin: &Path, dir: &Path, sink: Sin
         }
         let path = dir.join(&name);
         let Ok(meta) = crate::gguf::read_meta(&path) else { continue };
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let size = model_bytes(&path);
         let free_now = crate::llm::grading_memory_bytes();
         if free_now > 0 && free_now < load_room_needed(size, false) {
             sink(format!("memory reply: {name}: not tried - {:.1} GB of memory free", free_now as f64 / 1024f64.powi(3)));
@@ -3274,7 +3294,7 @@ pub async fn leg_agent_probe(app: Option<&AppHandle>, bin: &Path, dir: &Path, mo
             sink(format!("{name}: not found in the models folder"));
             continue;
         };
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let size = model_bytes(&path);
         let free_now = crate::llm::grading_memory_bytes();
         if free_now > 0 && free_now < load_room_needed(size, false) {
             sink(format!("{name}: not tried - {:.1} GB of memory free", free_now as f64 / 1024f64.powi(3)));
@@ -3931,7 +3951,7 @@ pub async fn matrix_run(
         let pick = baseline
             .iter()
             .filter(|f| f.fit == crate::fit::Fit::Green)
-            .max_by_key(|f| std::fs::metadata(dir.join(&f.name)).map(|m| m.len()).unwrap_or(0))
+            .max_by_key(|f| model_bytes(&dir.join(&f.name)))
             .map(|f| f.name.clone());
         match pick {
             None => sink("no Green model to load - skipped".into()),
@@ -3985,7 +4005,7 @@ pub async fn matrix_run(
         .filter(|n| {
             crate::gguf::read_meta(&dir.join(n.as_str())).map(|m| !m.is_embedding()).unwrap_or(false)
         })
-        .min_by_key(|n| std::fs::metadata(dir.join(n.as_str())).map(|m| m.len()).unwrap_or(u64::MAX))
+        .min_by_key(|n| Some(model_bytes(&dir.join(n.as_str()))).filter(|b| *b > 0).unwrap_or(u64::MAX))
         .cloned();
     if !cancelled() && want("sampling") {
         if let Some(model) = &smallest {
@@ -4046,7 +4066,7 @@ pub async fn matrix_run(
             .filter(|n| {
                 crate::gguf::read_meta(&dir.join(n.as_str())).map(|m| m.is_moe()).unwrap_or(false)
             })
-            .max_by_key(|n| std::fs::metadata(dir.join(n.as_str())).map(|m| m.len()).unwrap_or(0))
+            .max_by_key(|n| model_bytes(&dir.join(n.as_str())))
             .cloned()
             .or(smallest);
         if let Some(model) = tune_model {
@@ -4628,5 +4648,29 @@ mod quality_online {
                 println!("  {n}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod parts_tests {
+    use super::*;
+
+    #[test]
+    fn a_model_in_parts_is_one_model_named_by_its_first_part() {
+        assert!(!is_later_part("Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"));
+        assert!(is_later_part("Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf"));
+        assert!(is_later_part("Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf"));
+        assert!(!is_later_part("Spark-X2.6-4B-Q4_K_M.gguf"));
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_model_keeps_its_own_size() {
+        let dir = std::env::temp_dir().join(format!("yoai-parts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("not-a-model.gguf");
+        std::fs::write(&f, b"twelve bytes").unwrap();
+        assert_eq!(model_bytes(&f), 12);
+        assert_eq!(model_bytes(&dir.join("missing.gguf")), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
