@@ -48,12 +48,18 @@ B_AUTH="$(sed -n 's/^FLOWSTA_AUTH_MATERIAL=\([^ \\]*\).*/\1/p' "$VAULT/scripts/r
 A_TREE="$(cd "${DEVICES_A_TREE:-$HERE/..}" && pwd)"
 a_auth=()
 if [ "$A_TREE" != "$(pwd)" ]; then
-  # An earlier release has no memory items: those steps are passed over.
-  export DEVICES_NO_MEMORY=1
-  echo "== device A runs from $A_TREE"
+  # Which earlier release: one from before 0.9.1 is on the 0.6 line (this
+  # device names it as needing the update) and has no memory items (those
+  # steps are passed over). 0.9.5 and later has both, so nothing is passed
+  # over and nobody needs an update.
+  A_VERSION="$(sed -n 's/^ *"version": *"\([0-9.]*\).*/\1/p' "$A_TREE/package.json" | head -1)"
+  echo "== device A runs from $A_TREE (release $A_VERSION)"
+  if [ "$(printf '%s\n' "$A_VERSION" 0.9.1 | sort -V | head -1)" != "0.9.1" ]; then
+    export DEVICES_NO_MEMORY=1
+    export DEVICES_A_EARLIER=1
+  fi
   cp "$HERE/specs/devices/devices.e2e.ts" "$A_TREE/e2e/specs/devices/devices.e2e.ts"
   a_auth=(FLOWSTA_AUTH_MATERIAL="$B_AUTH")
-  export DEVICES_A_EARLIER=1
 fi
 
 killtests() { for pid in $(pgrep -x flowsta-vault); do case "$(readlink /proc/$pid/exe 2>/dev/null)" in *target/debug*) kill "$pid" 2>/dev/null || true;; esac; done; }
