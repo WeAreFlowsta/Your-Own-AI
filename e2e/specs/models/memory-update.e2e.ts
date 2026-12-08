@@ -166,7 +166,17 @@ describe("the update from the older memory", () => {
     await browser.waitUntil(async () => (await items()).find((i) => i.text.includes("Crumb and Kettle"))?.item.state === "current", { timeout: 60_000, timeoutMsg: "Keep did not make the fact current" });
     const kept = (await items()).find((i) => i.text.includes("Crumb and Kettle"))!;
     expect(kept.item.confirmed).toBeTruthy();
-    const next = await assemble(ai.id, "What do you know about me?");
+    // A kept line goes with a question it bears on, by a likeness read on
+    // the memory model, and the line's side of that is made in the
+    // background the moment it is kept: a second or so, less than anyone
+    // takes to type the next message.
+    let next = await assemble(ai.id, "What do you know about me?");
+    const askedAt = Date.now();
+    while (!next.systemPart.includes("Crumb and Kettle") && Date.now() - askedAt < 30_000) {
+      await browser.pause(1000);
+      next = await assemble(ai.id, "What do you know about me?");
+    }
+    console.log(`e2e: the kept line went with the question ${Date.now() - askedAt} ms after Keep`);
     expect(next.systemPart).toContain("Crumb and Kettle");
     await list.waitForExist({ reverse: true, timeout: 20_000 });
   });

@@ -713,9 +713,31 @@ pub(crate) fn speaks_of_their_own(question: &str) -> bool {
     words.iter().any(|w| matches!(*w, "my" | "mine" | "our" | "ours" | "myself")) || words.windows(2).any(|w| w[1] == "me" && matches!(w[0], "near" | "for" | "about" | "of"))
 }
 
-/// The floor a question's lines are held to.
+/// Does the question ask what the AI knows about the person: "What do you
+/// know about me?", "What do you remember about me?", "Tell me about
+/// myself.", "What have I told you about me?", "Who am I?". Fixed words,
+/// no model. Every line they kept bears on such a question, and likeness
+/// does not say so: on the memory model "What do you know about me?" sits
+/// at 0.13 beside a line about their business and 0.36 beside one about
+/// where they live.
+pub(crate) fn asks_what_is_known_of_them(question: &str) -> bool {
+    let low = question.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    let about_me = words.windows(2).any(|w| matches!(w[0], "about" | "of") && matches!(w[1], "me" | "myself"));
+    let knowing = words.iter().any(|w| matches!(*w, "know" | "remember" | "recall" | "learned" | "learnt" | "told" | "tell" | "said" | "have" | "kept" | "keep" | "hold"));
+    (about_me && knowing) || words == ["who", "am", "i"]
+}
+
+/// The floor a question's lines are held to. A question that asks what is
+/// known about them is given every line, a vector made for it or not.
 pub(crate) fn about_them_floor(question: &str) -> f32 {
-    if speaks_of_their_own(question) { ABOUT_THEM_OWN_FLOOR } else { ABOUT_THEM_FLOOR }
+    if asks_what_is_known_of_them(question) {
+        f32::MIN
+    } else if speaks_of_their_own(question) {
+        ABOUT_THEM_OWN_FLOOR
+    } else {
+        ABOUT_THEM_FLOOR
+    }
 }
 
 /// The line every turn carries about the person's name.
@@ -1397,6 +1419,25 @@ mod tests {
         assert!(kept_about_them(&items, "ai", None, false, &near(0.27, 0.25), about_them_floor("Make it more formal.")).is_empty());
         // The same likeness for a question about their own things: given.
         assert_eq!(kept_about_them(&items, "ai", None, false, &near(0.27, 0.12), about_them_floor("Recommend a day trip near me.")).len(), 1);
+    }
+
+    #[test]
+    fn a_question_about_what_is_known_of_them_is_given_every_kept_line() {
+        for q in ["What do you know about me?", "What do you remember about me?", "Tell me about myself.", "What have I told you about me?", "Who am I?", "What\u{2019}s everything you have about me?"] {
+            assert!(asks_what_is_known_of_them(q), "{q}");
+            assert_eq!(about_them_floor(q), f32::MIN, "{q}");
+        }
+        for q in ["Write a two sentence bio for me.", "Recommend a weekend day trip near me.", "What do you know about Myanmar?", "Tell me about the Roman roads.", "Make it more formal.", "What is this about, briefly?", "Who am I writing to here?", ""] {
+            assert!(!asks_what_is_known_of_them(q), "{q}");
+        }
+        // Lines far from the question, and one with no vector yet, all go.
+        let (a, _) = crate::memory_items::keep_words("a".into(), "Runs a bakery.", 5_000);
+        let (b, _) = crate::memory_items::keep_words("b".into(), "Vegetarian since 2019.", 6_000);
+        let (c, _) = crate::memory_items::keep_words("c".into(), "Lives in Leeds.", 7_000);
+        let items = crate::memory_items::items(&[a, b, c]);
+        let near: std::collections::HashMap<String, f32> = [("a".to_string(), 0.13), ("b".to_string(), 0.19)].into_iter().collect();
+        assert_eq!(kept_about_them(&items, "ai", None, false, &near, about_them_floor("What do you know about me?")).len(), 3);
+        assert!(kept_about_them(&items, "ai", None, false, &near, about_them_floor("Recommend a day trip near me.")).is_empty());
     }
 
     #[test]
