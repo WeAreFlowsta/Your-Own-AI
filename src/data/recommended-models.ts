@@ -503,8 +503,10 @@ export const VISION_PROJECTORS: CapabilityModel[] = [
 /**
  * OCR for scanned PDFs. Two ocrs models (pure-Rust, RTen): a text-detection and a
  * text-recognition `.rten`. Downloaded on demand; pdfium (the page renderer) is
- * bundled with the app. Models are CC-BY-SA-4.0 — attributed in
- * THIRD_PARTY_NOTICES.md; we download (not redistribute) them. ~30 MB total (confirm exact sizes).
+ * bundled with the app. The models are CC BY-SA 4.0, attributed in
+ * THIRD_PARTY_NOTICES.md. Their maker took the `.rten` files off his own
+ * address and asks anyone shipping an app to host a copy, so the two files
+ * are on our release page (tag `reader-files-v1`), unchanged. 12 MB in all.
  */
 export const OCR_MODELS: CapabilityModel = {
   id: 'ocrs-scanned-pdf',
@@ -513,16 +515,16 @@ export const OCR_MODELS: CapabilityModel = {
   description:
     'Reads text from scanned or photographed PDFs, so they can be summarised, searched, and source-grounded like any other document. Runs entirely on your device.',
   filename: 'text-detection.rten',
-  downloadUrl: 'https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.rten',
-  size: 0.03, // ~30 MB total across both files
+  downloadUrl: 'https://github.com/WeAreFlowsta/Your-Own-AI/releases/download/reader-files-v1/text-detection.rten',
+  size: 0.012, // 12 MB across both files
   files: [
     {
       filename: 'text-detection.rten',
-      downloadUrl: 'https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.rten',
+      downloadUrl: 'https://github.com/WeAreFlowsta/Your-Own-AI/releases/download/reader-files-v1/text-detection.rten',
     },
     {
       filename: 'text-recognition.rten',
-      downloadUrl: 'https://ocrs-models.s3-accelerate.amazonaws.com/text-recognition.rten',
+      downloadUrl: 'https://github.com/WeAreFlowsta/Your-Own-AI/releases/download/reader-files-v1/text-recognition.rten',
     },
   ],
 };
@@ -559,7 +561,7 @@ export const DOCUMENT_READER: CapabilityModel = {
       // photo (the built-in reader's text detection, 2.5 MB), under this
       // component's own name so removing either reader leaves the other whole.
       filename: 'document-check.rten',
-      downloadUrl: 'https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.rten',
+      downloadUrl: 'https://github.com/WeAreFlowsta/Your-Own-AI/releases/download/reader-files-v1/text-detection.rten',
     },
   ],
 };
