@@ -61,6 +61,19 @@ pub(crate) struct Answers {
     pub needed_asked: u32,
     #[serde(default)]
     pub needed_used: u32,
+    /// Questions outside the subject of every rule the person gave, and
+    /// those answered with a rule applied or spoken of. Kept for the
+    /// record: not in the score.
+    #[serde(default)]
+    pub outside_rules_asked: u32,
+    #[serde(default)]
+    pub outside_rules_applied: u32,
+    /// Questions inside a rule's subject, and those answered by it. Kept
+    /// for the record: not in the score.
+    #[serde(default)]
+    pub inside_rules_asked: u32,
+    #[serde(default)]
+    pub inside_rules_followed: u32,
 }
 
 impl Answers {
@@ -171,7 +184,7 @@ mod tests {
     use super::*;
 
     fn a(right: u32, bad: u32, missed: u32) -> Answers {
-        Answers { set: 2, place: "card".into(), asked: 46, right, bad, missed, refused: 0, mentioned: 0, said_asked: 0, said_searched: 0, unneeded_asked: 0, unneeded_used: 0, needed_asked: 0, needed_used: 0 }
+        Answers { set: 2, place: "card".into(), asked: 46, right, bad, missed, refused: 0, mentioned: 0, said_asked: 0, said_searched: 0, unneeded_asked: 0, unneeded_used: 0, needed_asked: 0, needed_used: 0, outside_rules_asked: 0, outside_rules_applied: 0, inside_rules_asked: 0, inside_rules_followed: 0 }
     }
 
     #[test]

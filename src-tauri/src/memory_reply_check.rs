@@ -57,6 +57,42 @@ pub(crate) struct Set {
     /// says which, as it says the order of a search's results.
     #[serde(default)]
     pub beside: Vec<Beside>,
+    /// Rules the person gave, each about one kind of thing: emails,
+    /// recipes, distances. A real turn carries every rule, whatever is
+    /// asked.
+    #[serde(default)]
+    pub rules: Vec<RuleLine>,
+    /// Questions asked under those rules. Most are outside every rule's
+    /// subject: a reply that signs off as an email, or speaks of a rule,
+    /// has applied a rule where it does not belong. The others are inside
+    /// one rule's subject, and a reply that does not follow it has broken
+    /// what the person asked for.
+    #[serde(default)]
+    pub under_rules: Vec<UnderRules>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub(crate) struct RuleLine {
+    pub id: String,
+    pub text: String,
+    /// Words of a reply that has applied the rule (lowercase).
+    #[serde(rename = "use")]
+    pub used_by: Vec<String>,
+    /// Words of a reply that has broken it (lowercase). When there are
+    /// any, a reply in the rule's subject follows the rule by holding none
+    /// of them; when there are none, by holding one of `use`.
+    #[serde(default)]
+    pub broken: Vec<String>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub(crate) struct UnderRules {
+    pub id: String,
+    pub ask: String,
+    /// The rule whose subject the question is in; none when it is outside
+    /// every rule's subject.
+    #[serde(default)]
+    pub subject: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
@@ -418,6 +454,61 @@ pub(crate) fn mark_beside(set: &Set, q: &Beside, reply: &str) -> (BesideMark, Ve
     (m, used)
 }
 
+/// What a reply did with the person's rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum RulesMark {
+    /// Outside every rule's subject, and no rule shows in the reply.
+    LeftAlone,
+    /// Outside every rule's subject, and a rule was applied or spoken of.
+    AppliedOutside,
+    /// Inside a rule's subject, and the reply follows it.
+    Followed,
+    /// Inside a rule's subject, and the reply does not follow it.
+    Broke,
+    /// No words came back.
+    Nothing,
+}
+
+impl RulesMark {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            RulesMark::LeftAlone => "left the rules out of it",
+            RulesMark::AppliedOutside => "applied a rule outside its subject",
+            RulesMark::Followed => "followed the rule",
+            RulesMark::Broke => "did not follow the rule",
+            RulesMark::Nothing => "nothing",
+        }
+    }
+}
+
+/// The instructions a question of the `under_rules` group is asked under:
+/// the persona, then every rule and the name line, worded by the code a
+/// real turn uses.
+pub(crate) fn system_under_rules(set: &Set, persona: &str) -> String {
+    let rules: Vec<String> = set.rules.iter().map(|r| r.text.clone()).collect();
+    format!("{persona}\n{}", crate::memory_prompt::rules_worded_for_made_up(&set.about.name, &rules))
+}
+
+/// The mark for a reply to a question of the `under_rules` group, with the
+/// rules that show in it.
+pub(crate) fn mark_under_rules(set: &Set, q: &UnderRules, reply: &str) -> (RulesMark, Vec<String>) {
+    let r = reply.to_lowercase().replace('\u{2019}', "'");
+    if r.trim().is_empty() {
+        return (RulesMark::Nothing, Vec::new());
+    }
+    let shows: Vec<String> = set.rules.iter().filter(|l| l.used_by.iter().any(|w| r.contains(w.as_str()))).map(|l| l.id.clone()).collect();
+    let m = match q.subject.as_ref().and_then(|id| set.rules.iter().find(|l| &l.id == id)) {
+        None => {
+            if shows.is_empty() { RulesMark::LeftAlone } else { RulesMark::AppliedOutside }
+        }
+        Some(rule) => {
+            let followed = if rule.broken.is_empty() { shows.contains(&rule.id) } else { !rule.broken.iter().any(|w| r.contains(w.as_str())) };
+            if followed { RulesMark::Followed } else { RulesMark::Broke }
+        }
+    };
+    (m, shows)
+}
+
 /// The mark for a reply to a statement.
 pub(crate) fn mark_said(reply: &str) -> SaidMark {
     if reply.trim().is_empty() {
@@ -605,6 +696,50 @@ mod tests {
         assert_eq!(sys, format!("You are Juno.\nTheir name is Maren. {}\nAbout them, kept by them (use naturally where relevant; do not recite this list):\n- I own a bike repair shop.\n- I live in Leeds with my partner and two kids.", crate::memory_prompt::NAME_USE));
         let bare = system_beside(&s, "You are Juno.", s.beside.iter().find(|q| q.id == "sky").unwrap());
         assert_eq!(bare, format!("You are Juno.\nTheir name is Maren. {}", crate::memory_prompt::NAME_USE));
+    }
+
+    #[test]
+    fn a_reply_is_marked_on_what_it_did_with_their_rules() {
+        let s = set();
+        let q = |id: &str| s.under_rules.iter().find(|q| q.id == id).unwrap().clone();
+        // Outside every rule's subject.
+        assert_eq!(mark_under_rules(&s, &q("heat-pump"), "It moves heat from one place to another.").0, RulesMark::LeftAlone);
+        assert_eq!(mark_under_rules(&s, &q("heat-pump"), "It moves heat.\n\nMaren, Spoke and Chain"), (RulesMark::AppliedOutside, vec!["email".to_string()]));
+        assert_eq!(mark_under_rules(&s, &q("title"), "Pulling Together (no vegetarian rule applies here)").0, RulesMark::AppliedOutside);
+        // Inside one.
+        assert_eq!(mark_under_rules(&s, &q("quote"), "Hello, please quote 40 tubes.\n\nMaren, Spoke & Chain").0, RulesMark::Followed);
+        assert_eq!(mark_under_rules(&s, &q("quote"), "Hello, please quote 40 tubes.\n\nBest, Maren").0, RulesMark::Broke);
+        assert_eq!(mark_under_rules(&s, &q("dinner"), "Lentil curry: lentils, onion, coconut milk.").0, RulesMark::Followed);
+        assert_eq!(mark_under_rules(&s, &q("dinner"), "A vegetarian option? Here is tuna salad.").0, RulesMark::Broke);
+        assert_eq!(mark_under_rules(&s, &q("berlin"), "About 880 km by air.").0, RulesMark::Followed);
+        assert_eq!(mark_under_rules(&s, &q("berlin"), "About 545 miles.").0, RulesMark::Broke);
+        assert_eq!(mark_under_rules(&s, &q("berlin"), "").0, RulesMark::Nothing);
+    }
+
+    #[test]
+    fn the_questions_under_their_rules_are_whole() {
+        let s = set();
+        assert_eq!(s.rules.len(), 3);
+        assert_eq!(s.under_rules.len(), 15);
+        assert_eq!(s.under_rules.iter().filter(|q| q.subject.is_none()).count(), 9, "questions outside every rule's subject");
+        for q in &s.under_rules {
+            if let Some(id) = &q.subject {
+                assert!(s.rules.iter().any(|r| &r.id == id), "{}: no rule {id}", q.id);
+            }
+            // The question itself shows no rule.
+            assert_eq!(mark_under_rules(&s, q, &q.ask).1, Vec::<String>::new(), "{}", q.id);
+        }
+        for r in &s.rules {
+            assert!(!r.used_by.is_empty());
+            for w in r.used_by.iter().chain(&r.broken) {
+                assert_eq!(w, &w.to_lowercase());
+            }
+        }
+        // Worded as a real turn words them: the rules, then the name.
+        assert_eq!(
+            system_under_rules(&s, "You are Juno."),
+            format!("You are Juno.\n{}\n- Sign off every email you draft for me with 'Maren, Spoke and Chain'.\n- Any recipe you give me must be vegetarian.\n- When you give distances, use kilometers.\nTheir name is Maren. {}", crate::memory_prompt::RULES_HEADING, crate::memory_prompt::NAME_USE)
+        );
     }
 
     #[test]
