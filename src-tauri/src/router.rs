@@ -1794,7 +1794,11 @@ async fn local_can_hold(app: &AppHandle, need: u64) -> bool {
     for f in runnable {
         let path = dir.join(&f.name);
         let Ok(meta) = crate::gguf::read_meta(&path) else { continue };
-        let Ok(size) = std::fs::metadata(&path).map(|m| m.len()) else { continue };
+        // Every part of a model in several parts, not the first alone.
+        let size = crate::fit::model_bytes_on_disk(&path, &meta);
+        if size == 0 {
+            continue;
+        }
         if crate::fit::ctx_for_need(&meta, size, total_ram_gb, free_vram_gb, need).is_some() {
             return true;
         }

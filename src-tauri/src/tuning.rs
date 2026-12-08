@@ -728,7 +728,8 @@ pub async fn tune_run(
         return Err(format!("{model} is not in the models folder"));
     }
     let meta = crate::gguf::read_meta(&path).map_err(|e| format!("cannot read the model header: {e}"))?;
-    let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    // Every part of a model in several parts: the first alone is a few megabytes.
+    let size = crate::fit::model_bytes_on_disk(&path, &meta);
     let sys = sysinfo::System::new_with_specifics(
         sysinfo::RefreshKind::nothing().with_memory(sysinfo::MemoryRefreshKind::everything()),
     );
@@ -870,7 +871,7 @@ mod tests {
         let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("bin").join(format!("{}-{triple}", crate::llm::BUNDLED_ENGINE));
         assert!(bin.exists(), "shipped engine binary missing at {}", bin.display());
         let meta = crate::gguf::read_meta(&path).expect("model header reads");
-        let size = std::fs::metadata(&path).unwrap().len();
+        let size = crate::fit::model_bytes_on_disk(&path, &meta);
         // Free VRAM the way the app sees it, so the arms carry the real MoE
         // decision - without it a bigger-than-the-card model has no split
         // and the engine's default full offload fails to load.
