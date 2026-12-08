@@ -2502,6 +2502,12 @@ pub async fn find_vision_model(
         if name.to_lowercase().contains("mmproj") {
             continue; // it's a projector, not a chat model
         }
+        // The document reader has a projector too, and is never a chat
+        // model: with no other vision model here it was picked as "your
+        // vision model" and answered the question itself (2026-12-09).
+        if crate::doc_reader::is_reader_file(name) {
+            continue;
+        }
         if is_model_too_big(name.to_string()) || is_model_rejected(name.to_string()) {
             continue;
         }
