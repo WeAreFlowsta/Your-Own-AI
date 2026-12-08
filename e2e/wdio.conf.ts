@@ -179,7 +179,14 @@ export const config: WebdriverIO.Config = {
   // (queue: a reply of thousands of words, then a model switch).
   // YOAI_E2E_TIMEOUT_MS: a measuring run's own limit (reading a whole
   // history into an index takes hours).
-  mochaOpts: { ui: "bdd", timeout: Number(process.env.YOAI_E2E_TIMEOUT_MS) || (CAPTURE || process.env.YOAI_E2E_LONG ? 2_400_000 : 300_000) },
+  // The whole matrix (YOAI_E2E_MATRIX_ALL) and grading every model again
+  // (YOAI_E2E_GRADE_ALL) run for hours: six of them, as their specs ask.
+  mochaOpts: {
+    ui: "bdd",
+    timeout:
+      Number(process.env.YOAI_E2E_TIMEOUT_MS) ||
+      (process.env.YOAI_E2E_MATRIX_ALL || process.env.YOAI_E2E_GRADE_ALL ? 21_600_000 : CAPTURE || process.env.YOAI_E2E_LONG ? 2_400_000 : 300_000),
+  },
   reporters: ["spec"],
   logLevel: "warn",
   waitforTimeout: 30_000,
