@@ -174,8 +174,17 @@ pub(crate) fn normalize_share(s: &str) -> &'static str {
         "frontier" | "freshness" => "frontier",
         "local" | "privacy" => "local",
         "balanced" => "balanced",
+        "hard" => "hard",
         _ => "",
     }
+}
+
+/// The dial position "Hard questions only": online for a hard question
+/// and for the live web, everything else on the person's own hardware
+/// (this computer or their server). For someone whose own hardware is
+/// good enough for everyday questions.
+fn own_hardware_for_everyday(share: &str) -> bool {
+    share == "hard"
 }
 
 /// Freshness threshold (max cosine vs the reference phrases) per dial
@@ -893,6 +902,8 @@ pub(crate) struct OfflinePick {
     pub name: String,
     pub fast: bool,
     pub cap: u8,
+    /// Its measured writing speed on this computer, when it has run here.
+    pub tps: Option<f64>,
 }
 
 async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only: bool, turn_tokens: Option<u32>) -> Result<OfflinePick, String> {
@@ -1033,7 +1044,7 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
                     });
                 if !faster_specialist {
                     log::info!("[router] medical turn -> user's preferred model {}", chosen.name);
-                    return Ok(OfflinePick { name: chosen.name.clone(), fast: chosen.fit.is_fast(), cap: cap(chosen) });
+                    return Ok(OfflinePick { name: chosen.name.clone(), fast: chosen.fit.is_fast(), cap: cap(chosen), tps: chosen.measured_tps });
                 }
                 log::info!(
                     "[router] medical pick {} would run slowly here - a health specialist that fits fully answers instead",
@@ -1114,7 +1125,7 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
     // first seat's.)
     if !agent_only && beside.as_deref() == Some(best.name.as_str()) {
         log::info!("[router] offline pick ({task}, {lean}): {} (cap {}, fit {}), ready beside the model in hand", best.name, cap(best), tier(best));
-        return Ok(OfflinePick { name: best.name.clone(), fast: best.fit.is_fast(), cap: cap(best) });
+        return Ok(OfflinePick { name: best.name.clone(), fast: best.fit.is_fast(), cap: cap(best), tps: best.measured_tps });
     }
     if let Some(cur) = current.filter(|c| !c.starts_with("online:")) {
         if let Some(cf) = pool.iter().find(|f| f.name == cur) {
@@ -1143,7 +1154,7 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
                         cf.name, cap(cf), tier(cf), best.name, cap(best), tier(best)
                     );
                 }
-                return Ok(OfflinePick { name: cur.clone(), fast: cf.fit.is_fast(), cap: cap(cf) });
+                return Ok(OfflinePick { name: cur.clone(), fast: cf.fit.is_fast(), cap: cap(cf), tps: cf.measured_tps });
             }
             if !agent_only {
                 log::info!(
@@ -1151,13 +1162,13 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
                     best.name, cap(best), tier(best), cf.name, cap(cf), tier(cf)
                 );
             }
-            return Ok(OfflinePick { name: best.name.clone(), fast: best.fit.is_fast(), cap: cap(best) });
+            return Ok(OfflinePick { name: best.name.clone(), fast: best.fit.is_fast(), cap: cap(best), tps: best.measured_tps });
         }
     }
     if !agent_only {
         log::info!("[router] offline pick ({task}, {lean}): {} (cap {}, fit {})", best.name, cap(best), tier(best));
     }
-    Ok(OfflinePick { name: best.name.clone(), fast: best.fit.is_fast(), cap: cap(best) })
+    Ok(OfflinePick { name: best.name.clone(), fast: best.fit.is_fast(), cap: cap(best), tps: best.measured_tps })
 }
 
 /// The kinds of question the everyday order ranks for: all but code,
@@ -2004,6 +2015,58 @@ fn best_external(models: &[String], task: &str) -> Option<(String, u8)> {
             crate::model_caps::known_caps(id).map(|c| (id.clone(), c.by_task(task)))
         })
         .max_by_key(|(_, cap)| *cap)
+}
+
+/// What the person chose for chat when their own server is connected
+/// (Settings, Routing, "Your server"): the stronger model wins, never the
+/// server, or the server whenever it answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ServerPref {
+    Auto,
+    Device,
+    Server,
+}
+
+pub(crate) fn server_pref(stored: Option<&str>) -> ServerPref {
+    match stored {
+        Some("device") => ServerPref::Device,
+        Some("server") => ServerPref::Server,
+        _ => ServerPref::Auto,
+    }
+}
+
+/// A server that wrote at least this fast when it was connected answers
+/// an everyday question without a wait worth going online for.
+const SERVER_FAST_TPS: f64 = 10.0;
+
+/// The server model that takes an offline chat turn, with the reason, or
+/// none when this computer answers. `local` is the model that would answer
+/// here: its grade for the task and its measured speed.
+fn server_takes(pref: ServerPref, lean: &str, models: &[String], task: &str, local: Option<(u8, Option<f64>)>, server_tps: Option<f64>) -> Option<(String, &'static str)> {
+    if models.is_empty() || pref == ServerPref::Device {
+        return None;
+    }
+    let best = best_external(models, task);
+    if pref == ServerPref::Server {
+        // Their word: any model of the server's, a recognized one first.
+        return best.map(|(id, _)| id).or_else(|| models.first().cloned()).map(|id| (id, "your server: you chose it for chat"));
+    }
+    let Some((local_cap, local_tps)) = local else {
+        // Nothing here runs: the server is the rescue, recognized or not.
+        return best.map(|(id, _)| id).or_else(|| models.first().cloned()).map(|id| (id, "your server: no local model fits"));
+    };
+    let (id, cap) = best?;
+    if cap >= local_cap.saturating_add(SWITCH_MARGIN) {
+        return Some((id, "your server: stronger for this task"));
+    }
+    external_beats_local(lean, Some(local_cap), Some(cap), server_tps, local_tps).then_some((id, "your server: faster for this task"))
+}
+
+/// Is the person's server as good as the everyday online model for an
+/// easy question? The same rule as for a model on this computer
+/// (`local_wins`): a recognized model, measured fast enough.
+fn server_as_good(share: &str, difficulty: &str, server_cap: Option<u8>, server_tps: Option<f64>, everyday_cap: u8) -> bool {
+    difficulty == "easy" && server_tps.is_some_and(|t| t >= SERVER_FAST_TPS) && server_cap.is_some_and(|c| local_wins(share, c, everyday_cap))
 }
 
 /// Resolve an Auto mode to a concrete model for this query.
@@ -3077,7 +3140,7 @@ async fn route_core(
         // dial's margin of the Everyday model on this task, and the
         // question is known easy. Unknown difficulty (no helper model)
         // goes online: the safe direction for quality.
-        if !local_first && !known_not_entitled {
+        if !local_first && !own_hardware_for_everyday(share) && !known_not_entitled {
             match pick_online_everyday(app, picks.everyday.as_deref()).await {
                 Some((everyday, ecaps)) => {
                     let local = pick_offline_detail(app, task, lean, false, turn_tokens).await.ok();
@@ -3092,6 +3155,25 @@ async fn route_core(
                         );
                     } else {
                         log::info!("[router] as-good check: no local model runs here -> online");
+                    }
+                    // Their own server is their hardware too: when the
+                    // offline answer would come from it, it is held to the
+                    // same bar as a model on this computer.
+                    if !as_good {
+                        let (ext_models, ext_tps) = crate::engine::external_models_cached(app);
+                        let pref = server_pref(store_pref(app, "chatServerPref").as_deref());
+                        let here = local.as_ref().map(|l| (crate::model_caps::caps_for(&l.name).by_task(task), l.tps));
+                        if let Some((id, _)) = server_takes(pref, lean, &ext_models, task, here, ext_tps) {
+                            let cap = crate::model_caps::known_caps(&id).map(|c| c.by_task(task));
+                            let server_good = server_as_good(share, difficulty, cap, ext_tps, ecaps.by_task(task));
+                            log::info!("[router] as-good check, your server ({share}, {task}, {difficulty}): {id} cap={cap:?} tps={ext_tps:?} vs {everyday} cap={} -> {}", ecaps.by_task(task), if server_good { "server" } else { "online" });
+                            if server_good {
+                                let pick = pick_device_or_server(app, task, lean, turn_tokens).await?;
+                                if pick.model.starts_with("external:") {
+                                    return Ok(RouteResult { think: None, model: pick.model, reason: "kept on your server: as good for this question".to_string() });
+                                }
+                            }
+                        }
                     }
                     if let Some(l) = local.filter(|_| as_good) {
                         return Ok(RouteResult {
@@ -3190,38 +3272,26 @@ pub(crate) async fn pick_device_or_server(
     lean: &str,
     turn_tokens: Option<u32>,
 ) -> Result<RouteResult, String> {
-    let local = pick_offline_for(app, task, lean, false, turn_tokens).await;
+    let local = pick_offline_detail(app, task, lean, false, turn_tokens).await;
     let (ext_models, ext_tps) = crate::engine::external_models_cached(app);
-    if !ext_models.is_empty() {
-        let local_cap = local
-            .as_deref()
-            .ok()
-            .map(|m| crate::model_caps::caps_for(m).by_task(task));
-        let want_external = best_external(&ext_models, task)
-            .filter(|(_, cap)| external_beats_local(lean, local_cap, Some(*cap), ext_tps, None))
-            .map(|(id, _)| id)
-            .or_else(|| if local.is_err() { ext_models.first().cloned() } else { None });
-        if let Some(ext_id) = want_external {
-            // A turn the server's window cannot hold stays here (the window
-            // is what the server reported at connect; unknown = trusted).
-            let fits = match (turn_tokens, crate::engine::external_ctx_cached(app)) {
-                (Some(need), Some(ctx)) => (need as u64) * 10 <= ctx * 9,
-                _ => true,
-            };
-            if !fits {
-                log::warn!("[Router] your server's window cannot hold this turn — using the local pick");
-            } else if crate::engine::external_reachable(app).await {
-                let why = if local.is_ok() {
-                    "your server: stronger for this task"
-                } else {
-                    "your server: no local model fits"
-                };
-                return Ok(RouteResult { think: None, model: format!("external:{ext_id}"), reason: why.to_string() });
-            } else {
-                log::warn!("[Router] your server is unreachable — using the local pick");
-            }
+    let pref = server_pref(store_pref(app, "chatServerPref").as_deref());
+    let here = local.as_ref().ok().map(|l| (crate::model_caps::caps_for(&l.name).by_task(task), l.tps));
+    if let Some((ext_id, why)) = server_takes(pref, lean, &ext_models, task, here, ext_tps) {
+        // A turn the server's window cannot hold stays here (the window
+        // is what the server reported at connect; unknown = trusted).
+        let fits = match (turn_tokens, crate::engine::external_ctx_cached(app)) {
+            (Some(need), Some(ctx)) => (need as u64) * 10 <= ctx * 9,
+            _ => true,
+        };
+        if !fits {
+            log::warn!("[Router] your server's window cannot hold this turn — using the local pick");
+        } else if crate::engine::external_reachable(app).await {
+            return Ok(RouteResult { think: None, model: format!("external:{ext_id}"), reason: why.to_string() });
+        } else {
+            log::warn!("[Router] your server is unreachable — using the local pick");
         }
     }
+    let local = local.map(|l| l.name);
     local.map(|model| RouteResult { think: None, model, reason: "offline".to_string() })
 }
 
@@ -4192,6 +4262,66 @@ mod tests {
         assert!(!external_beats_local("speed", Some(5), Some(5), None, Some(20.0)));
         // other leans never speed-arbitrate
         assert!(!external_beats_local("balanced", Some(5), Some(5), Some(50.0), Some(20.0)));
+    }
+
+    /// A person with a strong machine of their own: what takes an offline
+    /// chat turn, by what they chose and by what is measured.
+    #[test]
+    fn the_server_takes_a_chat_turn_by_their_word_or_by_the_grades() {
+        let known = best_external(&["Qwen3.8-27B-Q4_K_M.gguf".to_string()], "general").map(|(id, cap)| (vec![id], cap));
+        let Some((models, cap)) = known else { panic!("the table knows this family") };
+        let unknown = vec!["my-own-finetune".to_string()];
+        // Never the server; and nothing connected.
+        assert_eq!(server_takes(ServerPref::Device, "balanced", &models, "general", Some((1, None)), Some(40.0)), None);
+        assert_eq!(server_takes(ServerPref::Server, "balanced", &[], "general", None, None), None);
+        // Their word: the server whenever it answers, a model the table
+        // does not know included.
+        assert_eq!(server_takes(ServerPref::Server, "balanced", &models, "general", Some((10, Some(90.0))), None).map(|x| x.1), Some("your server: you chose it for chat"));
+        assert_eq!(server_takes(ServerPref::Server, "balanced", &unknown, "general", Some((10, None)), None), Some(("my-own-finetune".to_string(), "your server: you chose it for chat")));
+        // Auto: clearly stronger wins; an unknown family never wins on grades.
+        assert_eq!(server_takes(ServerPref::Auto, "balanced", &models, "general", Some((cap - SWITCH_MARGIN, None)), None).map(|x| x.1), Some("your server: stronger for this task"));
+        assert_eq!(server_takes(ServerPref::Auto, "balanced", &models, "general", Some((cap, None)), Some(80.0)), None);
+        assert_eq!(server_takes(ServerPref::Auto, "balanced", &unknown, "general", Some((3, None)), Some(80.0)), None);
+        // Auto, leaning to speed, grades close: the faster one, when both
+        // speeds are measured.
+        assert_eq!(server_takes(ServerPref::Auto, "speed", &models, "general", Some((cap, Some(20.0))), Some(80.0)).map(|x| x.1), Some("your server: faster for this task"));
+        assert_eq!(server_takes(ServerPref::Auto, "speed", &models, "general", Some((cap, Some(90.0))), Some(80.0)), None);
+        assert_eq!(server_takes(ServerPref::Auto, "speed", &models, "general", Some((cap, None)), Some(80.0)), None);
+        // Nothing here runs: the server answers, known or not.
+        assert_eq!(server_takes(ServerPref::Auto, "balanced", &unknown, "general", None, None).map(|x| x.1), Some("your server: no local model fits"));
+        assert_eq!(server_pref(Some("server")), ServerPref::Server);
+        assert_eq!(server_pref(Some("device")), ServerPref::Device);
+        assert_eq!(server_pref(None), ServerPref::Auto);
+        assert_eq!(server_pref(Some("auto")), ServerPref::Auto);
+    }
+
+    /// The everyday question and the person's server: held to the bar a
+    /// model on this computer is held to, and it must have been fast.
+    #[test]
+    fn the_server_keeps_an_easy_question_when_it_is_as_good() {
+        assert!(server_as_good("balanced", "easy", Some(8), Some(40.0), 8));
+        assert!(!server_as_good("frontier", "easy", Some(8), Some(40.0), 8));
+        assert!(server_as_good("frontier", "easy", Some(9), Some(40.0), 8));
+        // Not a hard or an unjudged question, not an unknown model, not a
+        // slow or unmeasured server.
+        assert!(!server_as_good("balanced", "hard", Some(9), Some(40.0), 8));
+        assert!(!server_as_good("balanced", "unknown", Some(9), Some(40.0), 8));
+        assert!(!server_as_good("balanced", "easy", None, Some(40.0), 8));
+        assert!(!server_as_good("balanced", "easy", Some(9), Some(4.0), 8));
+        assert!(!server_as_good("balanced", "easy", Some(9), None, 8));
+    }
+
+    /// "Hard questions only": a dial position of its own.
+    #[test]
+    fn the_dial_has_a_position_for_hard_questions_only() {
+        assert_eq!(normalize_share("hard"), "hard");
+        assert!(own_hardware_for_everyday("hard"));
+        for other in ["frontier", "balanced", "local", ""] {
+            assert!(!own_hardware_for_everyday(other));
+        }
+        // The live web's bar is Balanced's; it never decides on grades.
+        assert_eq!(threshold_for("hard"), threshold_for("balanced"));
+        assert!(!local_wins("hard", 10, 1));
     }
 
     #[test]
