@@ -45,7 +45,7 @@ const LEANS_BACK = [
   "it", "its", "that", "this", "these", "those", "them", "they", "more", "further", "deeper", "expand", "continue",
   "elaborate", "section", "part", "above", "report", "again", "shorter", "longer", "rewrite", "redo",
   "same", "also", "another", "next", "previous", "first", "second", "third", "last", "summar", "detail", "example",
-  "you wrote", "you said", "you mention", "why", "how so", "what about", "and ",
+  "you wrote", "you said", "you mention", "why", "how so", "what about",
 ];
 
 /**
@@ -58,5 +58,7 @@ const LEANS_BACK = [
 export function isNewPlainQuestion(message: string): boolean {
   const m = message.trim();
   if (!m.endsWith("?") || m.includes("\n") || m.split(/\s+/).length > 20) return false;
+  // Opening with "And ...", "So ..." or "But ..." carries on from the reply too.
+  if (/^(and|so|but|then|or)\b/i.test(m)) return false;
   return !hasKeyword(m, LEANS_BACK);
 }
