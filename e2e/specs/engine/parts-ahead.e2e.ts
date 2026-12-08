@@ -37,6 +37,10 @@ describe(`parts fetched ahead of an update (${phase})`, () => {
     expect(existsSync(join(engineNext, "fetched-ahead"))).toBe(true);
     expect(existsSync(join(data, "engines", "cuda-b0000"))).toBe(false);
     console.log(`e2e: fetched ahead: helper ${build.pinned_version} in build.next, engine in cuda-b99999`);
+    // The launch ends with its model loaded: an app stopped in the middle
+    // of a load skips the automatic load at its next start (by design),
+    // and the new version's launch below waits for a model.
+    await waitForChat();
   });
 
   it("the new version puts them in place at start, with nothing downloaded", async function () {

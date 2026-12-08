@@ -25,7 +25,10 @@ nap() { python3 -c "import time; time.sleep($1)"; }
 [ -z "$(pgrep -x 'app|your-own-ai')" ] || fail "an app instance is up"
 TAG="$(sed -n 's/^pub const LLAMA_ENGINE_TAG: &str = "llama-\(.*\)";.*/\1/p' src-tauri/src/engine.rs | head -1)"
 [ -n "$TAG" ] || fail "could not read the pinned engine tag"
-REAL="$HOME/.local/share/com.solar.yourowai/engines/cuda-$TAG"
+# The installed engines folder, or another one that holds the pinned engine
+# (as engine-update-live.sh takes it): without this the leg skipped on a
+# machine whose installed app is a release behind the pin.
+REAL="${YOAI_E2E_ENGINES_DIR:-$HOME/.local/share/com.solar.yourowai/engines}/cuda-$TAG"
 HELPER="${PARTS_AHEAD_HELPER:-$HOME/.cache/yoai-build-043/your-own-ai-build}"
 [ -x "$REAL/llama-server" ] || { echo "== no NVIDIA engine at the pinned version ($TAG) on this machine; skipped"; exit 0; }
 [ -x "$HELPER" ] || { echo "== no copy of the helper program at $HELPER; skipped"; exit 0; }
