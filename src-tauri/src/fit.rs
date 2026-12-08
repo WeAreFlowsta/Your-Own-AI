@@ -298,7 +298,9 @@ pub fn model_need(meta: &GgufMeta, size_bytes: u64, ctx: u64) -> (f64, f64, f64)
 /// `model_need` with the KV cache at a fraction of its f16 size (0.5 for
 /// the compact q8_0 cache - tuning::kv_scale_for).
 pub fn model_need_scaled(meta: &GgufMeta, size_bytes: u64, ctx: u64, kv_scale: f64) -> (f64, f64, f64) {
-    let weights_gb = size_bytes as f64 / GIB;
+    // The weights that are held in memory: the file, less a table the
+    // engine reads from it on demand.
+    let weights_gb = size_bytes.saturating_sub(meta.lazy_table_bytes) as f64 / GIB;
     let eff_ctx = if meta.context_length > 0 {
         ctx.min(meta.context_length)
     } else {
@@ -423,7 +425,8 @@ pub fn moe_need_gb(meta: &GgufMeta, n_cpu_layers: usize, kv_gb: f64) -> f64 {
         .iter()
         .skip(n_cpu_layers)
         .sum();
-    (meta.non_expert_bytes + gpu_experts) as f64 / GIB + kv_gb + 0.8
+    // A table the engine reads from the file on demand is on neither side.
+    (meta.non_expert_bytes.saturating_sub(meta.lazy_table_bytes) + gpu_experts) as f64 / GIB + kv_gb + 0.8
 }
 
 /// Headroom left on the card under expert offload. The bench rule: the
@@ -1282,6 +1285,43 @@ mod tests {
         m.expert_bytes_per_layer = vec![(expert_layer_gib * GIB) as u64; n_layers];
         m.non_expert_bytes = (non_expert_gib * GIB) as u64;
         m
+    }
+
+    /// A 35B model with an 11 GB per-layer token table (the real tensor
+    /// tables of a three-shard Q4_K_M: 40 layers of 0.42 GiB experts, 13.75
+    /// GiB of everything else, 10.73 of it the table). The engine reads the
+    /// table from the file on demand, so it is on neither the card's bill
+    /// nor main memory's. Measured on a 4060 Ti 8 GB with 32 GB: 4.4 GB on
+    /// the card with every expert in main memory, 19.6 GB held in memory.
+    #[test]
+    fn a_table_read_on_demand_costs_neither_the_card_nor_memory() {
+        let mut m = moe_meta(40, 0.421875, 13.75);
+        let size = (30.64 * GIB) as u64;
+        // Counted as held, as it was: the model reads as too big for the
+        // card even with every expert in main memory, and for 32 GB.
+        // The real file's cache at 32,768 tokens (its attention is on a
+        // part of its layers; the helper's made-up heads are not its).
+        let kv = 0.62;
+        let (weights, _, _) = model_need(&m, size, 32768);
+        let need = weights + kv + 0.8;
+        assert!(moe_need_gb(&m, 40, kv) > 14.0);
+        assert_eq!(moe_cpu_layers(&m, kv, 6.9), Some(40));
+        assert!(!moe_offload_fits(weights, need, 6.9, moe_ram_budget_gb(25.0, 32.0)));
+        // Read on demand.
+        m.lazy_table_bytes = (10.73 * GIB) as u64;
+        m.embd_bytes = (11.23 * GIB) as u64;
+        let (weights, _, _) = model_need(&m, size, 32768);
+        let need = weights + kv + 0.8;
+        assert!((weights - 19.91).abs() < 0.01, "{weights}");
+        let all_in_memory = moe_need_gb(&m, 40, kv);
+        assert!(all_in_memory > 3.5 && all_in_memory < 5.0, "{all_in_memory}");
+        // A split that leaves the headroom: a few layers' experts on the card.
+        let n = moe_cpu_layers(&m, kv, 6.9).unwrap();
+        assert!((34..40).contains(&n), "{n}");
+        assert!(moe_need_gb(&m, n, kv) <= 6.9 - MOE_VRAM_HEADROOM_GB);
+        assert!(moe_offload_fits(weights, need, 6.9, moe_ram_budget_gb(25.0, 32.0)));
+        // 16 GB of main memory still does not carry it.
+        assert!(!moe_offload_fits(weights, need, 6.9, moe_ram_budget_gb(10.0, 16.0)));
     }
 
     /// The N-picker against the 2026-08-23 audit numbers (real tensor tables
