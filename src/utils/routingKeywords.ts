@@ -22,3 +22,20 @@ export const REASONING_KW = [
   "pros and cons", "figure out", "work out", "puzzle", "design ", "architect",
   "optimize", "optimise",
 ];
+
+/**
+ * Whether the message holds one of the list's words, at the START of a word.
+ * A bare substring test read "capital" as "api", "digit" as "git" and
+ * "trust" as "rust": a plain question about a capital city went to the
+ * report/code judge and was given the code task for routing (2026-12-09).
+ * The end is left open, so "bugs", "debugging" and "github" still count.
+ */
+export function hasKeyword(message: string, list: readonly string[]): boolean {
+  const m = ` ${message.toLowerCase()} `;
+  return list.some((k) => {
+    for (let i = m.indexOf(k); i !== -1; i = m.indexOf(k, i + 1)) {
+      if (!/[a-z0-9]/.test(m[i - 1] ?? " ")) return true;
+    }
+    return false;
+  });
+}
