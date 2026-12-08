@@ -1355,7 +1355,7 @@ export default component$(() => {
                   {[
                     { id: "frontier", label: "Online-first", hint: "Online unless a model of yours is better for the question" },
                     { id: "balanced", label: "Balanced", hint: "Your own hardware answers when it is as good" },
-                    { id: "hard", label: "Hard questions only", hint: "Online for hard questions and the live web. The rest stays on your own hardware" },
+                    { id: "hard", label: "Hard and up-to-date only", hint: "Online for hard questions and ones that need the live web. The rest stays on your own hardware" },
                     { id: "local", label: "Local-first", hint: "Online only for the live web; hard questions stay home" },
                   ].map((opt) => (
                     <button
