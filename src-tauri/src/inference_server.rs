@@ -490,6 +490,7 @@ async fn turn_memory_as(app: &AppHandle, ai: &ResolvedAi, surface: crate::memory
         previous_question: None,
         on_wire_from: None,
         skip_search: system_only,
+        has_earlier: false,
         beside,
         memory_shared: Some(ai.memory_online),
     })
@@ -1046,6 +1047,7 @@ async fn memory_assemble_dev(State(app): State<AppHandle>, Json(body): Json<Valu
             previous_question: body["previousQuestion"].as_str().map(str::to_string),
             on_wire_from: body["onWireFrom"].as_u64().map(|w| w as u32),
             skip_search: false,
+            has_earlier: false,
             beside: false,
             memory_shared: body["memoryShared"].as_bool(),
         })

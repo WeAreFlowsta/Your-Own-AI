@@ -764,6 +764,7 @@ export function useChat(props: UseChatProps) {
         aiId: selectedAi.id,
         foundingKey: selectedAi.aiConfig?.foundingKey ?? selectedAi.aiConfig?.agentPubKey ?? null,
         conversationHash: state.conversationHash,
+        hasEarlier: state.messages.some((m) => m.role === "assistant" && !!m.content && m.id !== assistantId),
         queryVec: queryVecPromise,
         // The model is not chosen yet. An AI that may answer off this
         // computer, with sharing turned off, is given nothing memory holds
@@ -1817,6 +1818,7 @@ export function useChat(props: UseChatProps) {
             aiId: selectedAi.id,
             foundingKey: selectedAi.aiConfig?.foundingKey ?? selectedAi.aiConfig?.agentPubKey ?? null,
             conversationHash: state.conversationHash,
+            hasEarlier: state.messages.some((m) => m.role === "assistant" && !!m.content && m.id !== assistantId),
             // Looking further searches for the earlier question, not for
             // these words: it is embedded where the search runs.
             queryVec: further ? undefined : qvec,

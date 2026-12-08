@@ -381,6 +381,9 @@ export async function memoryForTurn(
     /** The AI's founding key: its own memory scope (`ai:<founding>`). */
     foundingKey?: string | null;
     conversationHash?: string | null;
+    /** The page shows an exchange before this message (its conversation
+     *  may still be being saved). */
+    hasEarlier?: boolean;
     /** A shared embedding of `query` (the send path embeds the turn once and
      *  hands it to both the router and this retrieval). Absent = embedded
      *  where the memory is built. */
@@ -411,6 +414,7 @@ export async function memoryForTurn(
       foundingKey: opts?.foundingKey ?? null,
       surface: "chat",
       conversation: opts?.conversationHash ?? null,
+      hasEarlier: opts?.hasEarlier ?? false,
       question: query ?? "",
       questionVector: vec,
       embedHere: opts?.queryVec === undefined,
