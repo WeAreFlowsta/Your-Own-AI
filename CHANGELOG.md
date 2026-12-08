@@ -73,6 +73,13 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Results from a graphics card on Windows** are in what the catalog
   shows for LFM3 1.7B and Qwen 3.5 4B.
 
+### Reading documents and pictures
+- **Scanned-document reading downloads again.** The maker of the two
+  small files it needs took them off his own address, so turning it on,
+  or installing the document reader, ended in a refused download. Your
+  Own AI now gets them from its own release page. If you already have
+  them, nothing changes.
+
 ### Under the hood
 - The engine is llama.cpp v1.1.1 on every system.
 - A report made in Help and diagnostics also leaves out a file name of

@@ -12,11 +12,16 @@ components and their licenses:
 
 ## Downloaded on demand (optional components)
 
-- **ocrs text-detection and text-recognition models** — CC BY-SA 4.0,
-  © Robert Knight. Downloaded from the author's distribution at
-  https://ocrs-models.s3-accelerate.amazonaws.com/ when you enable
-  scanned-document OCR. The ocrs engine itself (compiled into the app)
-  is Apache-2.0 OR MIT. https://github.com/robertknight/ocrs
+- **Ocrs text-detection and text-recognition models** (© Robert Knight).
+  Ocrs models (https://github.com/robertknight/ocrs-models), trained on the
+  HierText dataset by Google Research. Licensed under CC BY-SA 4.0
+  (https://creativecommons.org/licenses/by-sa/4.0/). Downloaded when you
+  enable scanned-document OCR or install the document reader. The two files
+  are unchanged copies, hosted on this project's release page
+  (https://github.com/WeAreFlowsta/Your-Own-AI/releases/tag/reader-files-v1)
+  because their maker asks anyone shipping an app to host their own. The
+  ocrs engine itself (compiled into the app) is Apache-2.0 OR MIT.
+  https://github.com/robertknight/ocrs
 - **AI models** (GGUF chat models, embedding models, vision projectors)
   are downloaded from their publishers on Hugging Face under their own
   licenses, shown where applicable before download.

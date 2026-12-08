@@ -71,7 +71,7 @@ export const OcrOfferCard = component$<OcrOfferCardProps>((props) => {
       {store.phase === 'idle' && (
         <>
           <p class="text-sm text-yellow-700 dark:text-yellow-300 mb-3">
-            Add scanned-document reading (~30 MB, one time) so this PDF can be read,
+            Add scanned-document reading (12 MB, one time) so this PDF can be read,
             summarised, and source-grounded — all on your device.
           </p>
           <div class="flex items-center gap-3">
