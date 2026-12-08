@@ -23,8 +23,14 @@ describe("a project conversation whose folder is not on this computer", () => {
     await waitForChat();
     await ask(`Folder test ${STAMP}: name one metal and nothing else.`);
     await waitForReplyDone(300_000);
-    const turns = (await browser.execute(() => (window as any).__yoaiTurnsFull?.() ?? [])) as { conversationHash: string }[];
-    const hash = turns[turns.length - 1]?.conversationHash ?? "";
+    // The conversation is recorded a moment after a reply this short ends
+    // (one word, about a second): wait for its id, which the page then holds.
+    let hash = "";
+    await browser.waitUntil(async () => {
+      const turns = (await browser.execute(() => (window as any).__yoaiTurnsFull?.() ?? [])) as { conversationHash: string }[];
+      hash = turns[turns.length - 1]?.conversationHash ?? "";
+      return hash.length > 10;
+    }, { timeout: 60_000, interval: 500, timeoutMsg: "the conversation was not recorded within a minute of the reply" });
     expect(hash.length).toBeGreaterThan(10);
 
     // The conversation's folder, as a computer that has it recorded it.
