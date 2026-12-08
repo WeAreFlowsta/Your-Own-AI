@@ -5,7 +5,7 @@
 // report says so. YOAI_E2E_GRADE_ALL=1 grades again whatever came with the
 // release: a long run (about half an hour a model, more on a slow machine).
 import os from "node:os";
-import { invoke, waitForChat } from "./_helpers";
+import { invoke, namesThisComputer, waitForChat } from "./_helpers";
 
 const ALL = !!process.env.YOAI_E2E_GRADE_ALL;
 const LIMIT = Number(process.env.YOAI_E2E_TIMEOUT_MS) || (ALL ? 6 * 3_600_000 : 2_400_000);
@@ -53,7 +53,9 @@ describe("model grading leg", () => {
     }
     // The report is made to be sent by hand: it names neither this
     // computer's account nor its home folder.
-    const secrets = [os.homedir(), os.userInfo().username].filter((x) => x.length >= 3).map((x) => x.toLowerCase());
-    for (const l of lines) for (const x of secrets) expect(l.toLowerCase().includes(x) ? `"${x}" in: ${l}` : "").toBe("");
+    for (const l of lines) {
+      const x = namesThisComputer(l, os.homedir(), os.userInfo().username);
+      expect(x ? `"${x}" in: ${l}` : "").toBe("");
+    }
   });
 });

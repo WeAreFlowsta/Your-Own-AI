@@ -183,3 +183,23 @@ export function routingVerdict(lines: string[]) {
   const complete = lines.find((l) => l.includes("MATRIX COMPLETE")) ?? "";
   return { failures, decided, msPer, complete };
 }
+
+/**
+ * What a report line gives away about this computer: its home folder
+ * anywhere in the line, or its account name as a word of its own. A short
+ * account name is found inside ordinary words ("eric" in "atmospheric"),
+ * so letters or digits on either side mean it is not the name.
+ */
+export function namesThisComputer(line: string, home: string, account: string): string {
+  const l = line.toLowerCase();
+  const h = home.toLowerCase();
+  const a = account.toLowerCase();
+  if (h.length >= 3 && l.includes(h)) return h;
+  if (a.length < 3) return "";
+  for (let at = l.indexOf(a); at !== -1; at = l.indexOf(a, at + 1)) {
+    const before = at === 0 ? "" : l[at - 1];
+    const after = l[at + a.length] ?? "";
+    if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return a;
+  }
+  return "";
+}

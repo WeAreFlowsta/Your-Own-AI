@@ -8,7 +8,7 @@
 // the question, how fast the model reads here and how long the slowest
 // read took before the first word. Nothing in it is anyone's own history.
 import os from "node:os";
-import { invoke, waitForChat } from "./_helpers";
+import { invoke, namesThisComputer, waitForChat } from "./_helpers";
 
 // YOAI_E2E_MATRIX_ALL=1 runs the whole matrix as the button in Settings
 // does (hours on a slow computer), and reads the same two legs out of it.
@@ -68,7 +68,9 @@ describe("replies from memory leg", () => {
     expect(replyLines).toBeGreaterThanOrEqual(asked - figures.reduce((n, f) => n + f.nothing, 0));
     // The report is made to be sent by hand: it names neither this
     // computer's account nor its home folder.
-    const secrets = [os.homedir(), os.userInfo().username].filter((x) => x.length >= 3).map((x) => x.toLowerCase());
-    for (const l of lines) for (const x of secrets) expect(l.toLowerCase().includes(x) ? `"${x}" in: ${l}` : "").toBe("");
+    for (const l of lines) {
+      const x = namesThisComputer(l, os.homedir(), os.userInfo().username);
+      expect(x ? `"${x}" in: ${l}` : "").toBe("");
+    }
   });
 });
