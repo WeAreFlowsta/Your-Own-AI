@@ -254,7 +254,7 @@ fn block_as_held(held: &Held) -> (String, Counts) {
     let (rules, mut counts) = rules_layer(held.rows, held.project_rows);
     counts.facts = others.len();
     let name_line = match name {
-        Some(f) => format!("Their name is {}.", f.value),
+        Some(f) => format!("Their name is {}. {NAME_USE}", f.value),
         None => "Their name is unknown. Do not assume or allude to it.".to_string(),
     };
     let mut block = if rules.is_empty() { name_line } else { format!("{rules}\n{name_line}") };
@@ -522,7 +522,20 @@ pub(crate) async fn for_turn(app: &tauri::AppHandle, input: TurnInput) -> TurnMe
     // given as they kept it.
     let (facts, recall) = if updated { (after_update(facts), None) } else { (facts, recall) };
     let about_you = match (&key, updated && shares_memory(input.online, input.memory_shared)) {
-        (Some(k), true) => kept_about_them(&crate::memory_items::items(&crate::memory_rows::read_cache(app, k, crate::memory_items::SCOPE)), input.founding_key.as_deref().unwrap_or(""), input.project.as_deref(), input.online),
+        (Some(k), true) => {
+            let items = crate::memory_items::items(&crate::memory_rows::read_cache(app, k, crate::memory_items::SCOPE));
+            // Only the lines that bear on this question go with it.
+            let question = match input.question_vector.clone() {
+                Some(v) => Some(v),
+                None if input.embed_here && !input.question.trim().is_empty() => crate::inference_memory::embed_for_search(app, &input.question).await.ok(),
+                None => None,
+            };
+            let near: std::collections::HashMap<String, f32> = match question {
+                Some(q) => crate::memory_reading::item_vectors(app).into_iter().map(|(id, (_, v))| (id, cosine(&q, &crate::memory_index::numbers(&v)))).collect(),
+                None => Default::default(),
+            };
+            kept_about_them(&items, input.founding_key.as_deref().unwrap_or(""), input.project.as_deref(), input.online, &near, about_them_floor(&input.question))
+        }
         _ => Vec::new(),
     };
     turn_took.push(("about them", turn_began.elapsed().as_millis()));
@@ -639,15 +652,21 @@ pub(crate) fn after_update(facts: Vec<MemoryFact>) -> Vec<MemoryFact> {
 const ABOUT_THEM_BUDGET: usize = 1500;
 
 /// What the person kept about themselves, for a turn of this AI: current
-/// items of the subject "About you" that they stand behind, newest first,
-/// within the budget. The name has its own line and is not repeated.
-pub(crate) fn kept_about_them(items: &[crate::memory_items::Item], ai: &str, project: Option<&str>, online: bool) -> Vec<String> {
+/// items of the subject "About you" that they stand behind and that bear
+/// on the question, the closest first, within the budget. `near` says how
+/// alike each item is to the question, by its id; one it does not know
+/// (no question, or the item's vector is not made yet) does not go with
+/// the turn. A line that is beside every question is used in every answer,
+/// asked for or not. The name has its own line and is not repeated.
+pub(crate) fn kept_about_them(items: &[crate::memory_items::Item], ai: &str, project: Option<&str>, online: bool, near: &std::collections::HashMap<String, f32>, floor: f32) -> Vec<String> {
+    let like = |i: &crate::memory_items::Item| near.get(&i.row.id).copied().unwrap_or(f32::MIN);
     let mut mine: Vec<&crate::memory_items::Item> = items
         .iter()
         .filter(|i| i.meta.subject.as_deref() == Some(crate::memory_subjects::ABOUT_YOU) && i.meta.state == crate::memory_items::ItemState::Current && i.meta.confirmed.is_some() && i.row.id != "mig-name")
         .filter(|i| crate::memory_items::may_use(&i.meta, ai, project, online))
+        .filter(|i| like(i) >= floor)
         .collect();
-    mine.sort_by(|a, b| b.row.updated_at.cmp(&a.row.updated_at).then(a.row.id.cmp(&b.row.id)));
+    mine.sort_by(|a, b| like(b).partial_cmp(&like(a)).unwrap_or(std::cmp::Ordering::Equal).then(b.row.updated_at.cmp(&a.row.updated_at)).then(a.row.id.cmp(&b.row.id)));
     let mut out = Vec::new();
     let mut size = 0usize;
     for i in mine {
@@ -659,6 +678,38 @@ pub(crate) fn kept_about_them(items: &[crate::memory_items::Item], ai: &str, pro
         out.push(line);
     }
     out
+}
+
+/// When the name is for use. Without it a small model opens reply after
+/// reply with the name, because the name is beside every question.
+pub(crate) const NAME_USE: &str = "Use their name only to greet them or when they ask what you know about them; do not open replies with it or work it into answers.";
+
+/// How alike a line the person kept about themselves must be to the
+/// question to go with it. Read on the memory model with made-up lines,
+/// over 55 questions the lines do not bear on (single questions and the
+/// turns of four conversations) and 14 they do. A short follow-up ("Make
+/// it more formal.", "What is it about, briefly?") sits near everything,
+/// up to 0.28, so likeness alone needs a high floor; a question that
+/// speaks of the person's own things ("near me", "my company") may be
+/// taken at a lower one. With these two, none of the 55 carried a line
+/// and 13 of the 14 did.
+pub(crate) const ABOUT_THEM_FLOOR: f32 = 0.32;
+/// The floor for a question that speaks of their own things.
+pub(crate) const ABOUT_THEM_OWN_FLOOR: f32 = 0.20;
+
+/// Does the question speak of the person's own things: "my", "mine",
+/// "our", "ours", "myself", or "near me", "for me", "about me", "of me"?
+/// Fixed words, no model. "I" and a bare "me" are not enough: "how would I
+/// test that" and "give me three tips" ask nothing about the person.
+pub(crate) fn speaks_of_their_own(question: &str) -> bool {
+    let low = question.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    words.iter().any(|w| matches!(*w, "my" | "mine" | "our" | "ours" | "myself")) || words.windows(2).any(|w| w[1] == "me" && matches!(w[0], "near" | "for" | "about" | "of"))
+}
+
+/// The floor a question's lines are held to.
+pub(crate) fn about_them_floor(question: &str) -> f32 {
+    if speaks_of_their_own(question) { ABOUT_THEM_OWN_FLOOR } else { ABOUT_THEM_FLOOR }
 }
 
 fn about_them_text(lines: &[String]) -> String {
@@ -1045,7 +1096,7 @@ mod tests {
         ];
         let kept = after_update(facts);
         let (text, counts) = block(&Held { facts: &kept, rows: &[], project_rows: &[], recall: None, question_vector: None, conversation: None });
-        assert_eq!(text, "Their name is Marta.");
+        assert_eq!(text, format!("Their name is Marta. {NAME_USE}"));
         assert_eq!(counts.facts, 0);
         assert!(!text.contains("bakery") && !text.contains("Crumb"), "the portrait and the guessed facts are in no prompt");
     }
@@ -1296,6 +1347,39 @@ mod tests {
     fn words_the_person_wrote_about_themselves_are_given_to_any_of_their_ais() {
         let (row, _) = crate::memory_items::keep_words("it-w".into(), "Vegetarian since 2019.", 5_000);
         let items = crate::memory_items::items(&[row]);
-        assert_eq!(kept_about_them(&items, "any-ai", None, true), vec!["Vegetarian since 2019.".to_string()]);
+        let near = |like: f32| std::collections::HashMap::from([("it-w".to_string(), like)]);
+        assert_eq!(kept_about_them(&items, "any-ai", None, true, &near(0.4), ABOUT_THEM_FLOOR), vec!["Vegetarian since 2019.".to_string()]);
+    }
+
+    #[test]
+    fn what_they_kept_about_themselves_goes_only_with_a_question_it_bears_on() {
+        let (food, _) = crate::memory_items::keep_words("it-food".into(), "Vegetarian since 2019.", 5_000);
+        let (work, _) = crate::memory_items::keep_words("it-work".into(), "Head of operations at Northfield.", 6_000);
+        let items = crate::memory_items::items(&[food, work]);
+        let near = |food: f32, work: f32| std::collections::HashMap::from([("it-food".to_string(), food), ("it-work".to_string(), work)]);
+        let f = ABOUT_THEM_FLOOR;
+        // A question about code: neither line goes with it.
+        assert!(kept_about_them(&items, "ai", None, false, &near(0.12, 0.14), f).is_empty());
+        // Dinner: the food line, not the job.
+        assert_eq!(kept_about_them(&items, "ai", None, false, &near(0.34, 0.11), f), vec!["Vegetarian since 2019.".to_string()]);
+        // Both bear on it: the closer first.
+        assert_eq!(kept_about_them(&items, "ai", None, false, &near(0.35, 0.40), f), vec!["Head of operations at Northfield.".to_string(), "Vegetarian since 2019.".to_string()]);
+        // No question to hold them against (or no vector yet): none.
+        assert!(kept_about_them(&items, "ai", None, false, &Default::default(), f).is_empty());
+        assert_eq!(kept_about_them(&items, "ai", None, false, &near(f, f - 0.01), f).len(), 1);
+        // A short follow-up sits near everything: under the floor, nothing.
+        assert!(kept_about_them(&items, "ai", None, false, &near(0.27, 0.25), about_them_floor("Make it more formal.")).is_empty());
+        // The same likeness for a question about their own things: given.
+        assert_eq!(kept_about_them(&items, "ai", None, false, &near(0.27, 0.12), about_them_floor("Recommend a day trip near me.")).len(), 1);
+    }
+
+    #[test]
+    fn a_question_speaks_of_their_own_things_by_fixed_words() {
+        for q in ["Help me plan a birthday for my daughter.", "Recommend a weekend day trip near me.", "Write a two sentence bio for me.", "What do you know about me?", "Draft an email introducing our product.", "What\u{2019}s MY best option?"] {
+            assert!(speaks_of_their_own(q), "{q}");
+        }
+        for q in ["How would I test that function?", "Give me three tips for writing a clear email.", "Show me the same with a named function.", "What should I name the test file?", "Why is the sky blue?", "Tell me about Myanmar.", ""] {
+            assert!(!speaks_of_their_own(q), "{q}");
+        }
     }
 }
