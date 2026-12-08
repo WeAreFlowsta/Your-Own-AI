@@ -3,6 +3,81 @@
 All notable changes to Your Own AI are documented here. The release workflow
 extracts the entry matching the pushed tag into the GitHub release notes.
 
+## [0.9.6] - 2026-12-08
+
+### Highlights
+- **Your own server takes part in chat.** If you connect a server of
+  your own (another computer running a model), Auto now sends a chat
+  question to it when its model is stronger for that question, and
+  Settings shows a "Your server" choice: Auto, This computer, or Your
+  server. The choice appears only while a server is connected. (Routing)
+- **A new choice for people with a plan: Hard and up-to-date only.**
+  Hard questions and questions that need today's information go online.
+  Everything else stays on your own hardware, your computer or your
+  server. (Routing)
+- **Memory is quicker to catch up and quieter.** A conversation you just
+  finished can be found from the next one at once, and what you kept
+  about yourself goes with a question only when it bears on it. (Memory)
+- **Qwen4-35B-A3B joins the catalog.** The engine moves to llama.cpp
+  v1.1.1, which this model needs. (Models)
+
+### Routing
+- **Your server in chat.** With Auto, a question goes to your server
+  when its model is graded clearly stronger for the task, or, with
+  Prefer fastest, when it is about as strong and faster. "This computer"
+  never asks the server. "Your server" sends every offline chat question
+  to it while it answers and its window holds the work. The reason for
+  each choice is shown as before.
+- **Hard and up-to-date only.** A fourth position beside Online-first,
+  Balanced and Local-first. With a server connected, an everyday
+  question goes to the server when it is the stronger of your own two.
+- **An everyday question stays on your server when it is as good.**
+  With Balanced, a question the everyday online model would take stays
+  on your server when the server's model is as good for it.
+- **The Engines panel says where to steer it.** It names Settings,
+  Routing, Your server, and says so when a server's model is one the app
+  has no measurements for.
+
+### Memory
+- **A turn you just had can be found at once.** A conversation is known
+  to search from its first message, a turn recorded on this computer is
+  read into the index first, and a question waits up to two seconds for
+  it. Two messages found side by side in a short conversation are given
+  as one exchange.
+- **What you kept about yourself goes only with a question it bears
+  on.** Your name and the lines you kept no longer ride along with every
+  question, so a small model no longer works your workplace into an
+  answer about code. Your name is used to greet you or when you ask what
+  the AI knows about you.
+- **An earlier exchange is dated by the day where you are.** It was
+  dated by the day in UTC, which could be a day off in the morning or
+  the evening.
+- **No Remember button under every reply.** Conversations are found by
+  search without it. Saying "remember that" and Remember on selected
+  words both stay, with the Kept line and Undo.
+- **Recent conversations stand on the Map.** The four most recent
+  conversations with no project are circles of their own, named and
+  dated. A place with more than four conversations opens into its own
+  map: its twelve most recent one by one, and older ones by month.
+
+### Models
+- **Qwen4-35B-A3B** (Alibaba's Qwen team) is in the catalog with its
+  vision file. It is a large model in three parts and needs 32 GB of
+  memory.
+- **Nemotron 3.5 Bolt E4B downloads again.** NVIDIA replaced the file
+  on 2026-12-04 and the earlier link stopped answering. The catalog
+  points at the new file, which we measured again: the same results as
+  before.
+- **A model in several parts is sized by all its parts** when the app
+  decides how it fits and how much of it goes on the graphics card.
+- **Results from a graphics card on Windows** are in what the catalog
+  shows for LFM3 1.7B and Qwen 3.5 4B.
+
+### Under the hood
+- The engine is llama.cpp v1.1.1 on every system.
+- A report made in Help and diagnostics also leaves out a file name of
+  your own when the engine cut it short.
+
 ## [0.9.5] - 2026-12-04
 
 ### Highlights
