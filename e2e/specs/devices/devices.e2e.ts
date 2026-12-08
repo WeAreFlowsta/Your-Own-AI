@@ -160,7 +160,11 @@ describe(`devices, phase ${PHASE}`, () => {
       expect(rowsA.some((r) => r.text === RULE)).toBe(true);
       // And a note the renamed AI knows: an ai-scope row by its founding key,
       // which is the same address on the other device.
-      const renamedA = (await aiList()).find((a) => a.name === NAME);
+      // A new profile gives its starters their agents one after another in
+      // its first minute: the renamed one may not have its own yet.
+      let renamedA: { name: string; agent: string; founding: string } | undefined;
+      await browser.waitUntil(async () => { renamedA = (await aiList()).find((a) => a.name === NAME); return !!renamedA?.founding; },
+        { timeout: 300_000, interval: 3_000, timeoutMsg: "the renamed AI was not given an agent within five minutes" });
       expect(renamedA?.founding).toBeTruthy();
       await invoke("save_memory_row", { agentKey: renamedA!.agent, row: {
         id: `devices-ai-${Date.now().toString(36)}`, scope: `ai:${renamedA!.founding}`, kind: "note", text: AI_NOTE, structured: null,
