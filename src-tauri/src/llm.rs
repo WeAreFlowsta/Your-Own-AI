@@ -650,7 +650,8 @@ pub(crate) fn local_http() -> reqwest::Client {
 }
 
 /// Does this model think natively - its template declares a thinking switch
-/// or a reasoning strength, or it is a harmony model? Report mode then leaves
+/// or a reasoning strength, it always opens a thought, or it is a harmony
+/// model? Report mode then leaves
 /// the thinking to the model (enable_thinking) instead of asking for
 /// `<think>` tags in the answer; asking for both made a model echo the
 /// instruction's literal tags into its report (2026-10-12).
@@ -661,7 +662,11 @@ pub async fn model_thinks_natively(model: String) -> bool {
     if model.starts_with("online:") {
         return crate::flowsta::online_model_thinks_natively(&model).await;
     }
-    model_thinks_on_request(&model)
+    // A template that opens a thought on every turn with no switch thinks
+    // natively too: a report turn leaves that thought open, so it gets the
+    // report text that names no thinking tag (responseLengthPrompts.ts has
+    // the measurement, 2026-12-09).
+    model_thinks_on_request(&model) || model_forces_thought(&model)
 }
 
 #[tauri::command]
