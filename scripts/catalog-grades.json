@@ -668,7 +668,7 @@
     "medical": 3,
     "agent": 3,
     "known": true,
-    "everyday": 55,
+    "everyday": 69,
     "keeps": true
   },
   "Qwen4-35B-A3B-mmproj-Q8_0.gguf": {

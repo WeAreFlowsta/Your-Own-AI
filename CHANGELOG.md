@@ -74,7 +74,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Results from a graphics card on Windows** are in what the catalog
   shows for LFM3 1.7B and Qwen 3.5 4B, and in Inkling 2 Mini's answers
   from memory. Qwen4-35B-A3B was measured there too: 33 of our 36
-  questions right.
+  questions right, and 45 of 46 answers from memory good.
 
 ### Reading documents and pictures
 - **Scanned-document reading downloads again.** The maker of the two

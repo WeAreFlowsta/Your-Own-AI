@@ -832,7 +832,18 @@
     "may_close": true,
     "may_tidy": true,
     "judge_right": 29
-   }
+   },
+   "answers": [
+    {
+     "set": 2,
+     "place": "card",
+     "asked": 46,
+     "right": 38,
+     "bad": 1,
+     "missed": 0,
+     "refused": 0
+    }
+   ]
   },
   {
    "file": "Spark-X2.6-4B-Q4_K_M.gguf",
