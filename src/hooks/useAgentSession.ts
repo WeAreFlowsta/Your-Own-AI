@@ -908,7 +908,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       lastTyped.value = text;
       const cfg = props.selectedAi.value.aiConfig;
       if (!command) void hearInstruction(text, null, cfg?.foundingKey ?? cfg?.agentPubKey ?? null);
-      await invokeTauri("send_agent_prompt", { text: wire, question: command ? null : text });
+      await invokeTauri("send_agent_prompt", { text: wire, question: command ? null : text, conversation: props.chatState.conversationHash ?? null });
       uiLog("[send] agent: the prompt is with the program");
     } catch (err) {
       state.status = "ready";
