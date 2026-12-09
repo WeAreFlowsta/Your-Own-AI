@@ -113,12 +113,44 @@ pub(crate) async fn ensure(app: &tauri::AppHandle, model: &str) -> Option<String
     if !model.to_lowercase().ends_with(".gguf") {
         return None;
     }
-    let (a, name) = (app.clone(), model.to_string());
-    let made = tauri::async_runtime::spawn_blocking(move || hash_file(&a, &name, false)).await;
+    // A model in several parts has one hash made of every part's: each part
+    // not hashed yet is hashed here. Hashing the first alone left the whole
+    // without a hash, so a graded model in parts was reported with none and
+    // the result shipped for it could not be matched (Qwen4, 2026-12-09).
+    let dir = crate::llm::get_models_dir(app).ok()?;
+    let names = part_names(&dir.join(model), model);
+    let a = app.clone();
+    let made = tauri::async_runtime::spawn_blocking(move || {
+        for name in &names {
+            if !is_current(&a, name) {
+                hash_file(&a, name, false)?;
+            }
+        }
+        Ok::<(), String>(())
+    })
+    .await;
     if let Ok(Err(e)) = &made {
         log::warn!("[model-hash] {} failed: {}", model, e);
     }
     get(app, model)
+}
+
+/// The files a model's hash is made of: the file itself, or every part
+/// when it is the first of several (pure).
+fn part_names(path: &std::path::Path, model: &str) -> Vec<String> {
+    if let Some((_, 1, n)) = crate::gguf::shard_name_parts(path) {
+        if n > 1 {
+            return crate::gguf::shard_paths(path, n).iter().filter_map(|p| p.file_name().map(|f| f.to_string_lossy().to_string())).collect();
+        }
+    }
+    vec![model.to_string()]
+}
+
+/// Is this one file's recorded hash for the file as it is now?
+fn is_current(app: &tauri::AppHandle, name: &str) -> bool {
+    let Ok(dir) = crate::llm::get_models_dir(app) else { return false };
+    let Ok(meta) = std::fs::metadata(dir.join(name)) else { return false };
+    read_manifest(app).get(name).is_some_and(|e| e.size == meta.len() && e.mtime == mtime_secs(&meta))
 }
 
 fn note_file_blocking(app: &tauri::AppHandle, filename: &str) -> Result<(), String> {
@@ -198,4 +230,20 @@ pub(crate) fn backfill_async(app: tauri::AppHandle) {
         })
         .await;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_in_parts_is_hashed_part_by_part() {
+        let first = "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf";
+        let names = part_names(std::path::Path::new("/models").join(first).as_path(), first);
+        assert_eq!(names, vec!["Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf", "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf", "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf"]);
+        // One file is itself; a later part asked for by name is itself too.
+        assert_eq!(part_names(std::path::Path::new("/models/One.gguf"), "One.gguf"), vec!["One.gguf"]);
+        let second = "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf";
+        assert_eq!(part_names(std::path::Path::new("/models").join(second).as_path(), second), vec![second]);
+    }
 }
