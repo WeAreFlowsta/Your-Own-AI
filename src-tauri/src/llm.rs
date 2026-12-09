@@ -1628,6 +1628,10 @@ static VRAM_CACHE: std::sync::OnceLock<tokio::sync::Mutex<Option<(std::time::Ins
     std::sync::OnceLock::new();
 /// Discrete cards the last probe saw (the Fine-tune row shows from two).
 static DISCRETE_CARDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// A card of its own was seen at least once this session. It stays set: a
+/// later probe that lists no card (one that ran while an engine was being
+/// stopped, say) does not make the computer a card-less one.
+static CARD_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub(crate) fn discrete_card_count() -> usize {
     DISCRETE_CARDS.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -2377,8 +2381,12 @@ async fn compute_available_vram_mib(app_handle: &AppHandle) -> Option<(u64, u64)
         .collect();
     DISCRETE_CARDS.store(discrete.len(), std::sync::atomic::Ordering::Relaxed);
     if discrete.is_empty() {
+        if CARD_SEEN.load(std::sync::atomic::Ordering::Relaxed) {
+            log::warn!("[GPU] the device probe listed no card on a computer where one was seen this session - no free VRAM figure for now");
+        }
         return None; // iGPU-only / Metal / CPU → use system RAM instead
     }
+    CARD_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
     let probe_free: u64 = discrete.iter().map(|d| d.free_mib).sum();
     let probe_biggest: u64 = discrete.iter().map(|d| d.free_mib).max().unwrap_or(0);
     // An NVIDIA card: the driver's device-level count is the truth; the
@@ -4046,7 +4054,7 @@ pub(crate) async fn start_engine(
             // Only on a computer where a card of its own was seen this
             // session: a Mac, built-in graphics and a processor-only machine
             // have no such figure on purpose, and load as before.
-            let has_card = DISCRETE_CARDS.load(std::sync::atomic::Ordering::Relaxed) > 0;
+            let has_card = CARD_SEEN.load(std::sync::atomic::Ordering::Relaxed);
             let mut free_now = available_vram_mib(&app_handle).await;
             for _ in 0..3 {
                 if free_now.is_some() || !has_card {
