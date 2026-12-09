@@ -1628,6 +1628,10 @@ static VRAM_CACHE: std::sync::OnceLock<tokio::sync::Mutex<Option<(std::time::Ins
     std::sync::OnceLock::new();
 /// Discrete cards the last probe saw (the Fine-tune row shows from two).
 static DISCRETE_CARDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// A card of its own was seen at least once this session. It stays set: a
+/// later probe that lists no card (one that ran while an engine was being
+/// stopped, say) does not make the computer a card-less one.
+static CARD_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub(crate) fn discrete_card_count() -> usize {
     DISCRETE_CARDS.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -1645,6 +1649,15 @@ pub(crate) async fn invalidate_vram_cache() {
 /// no single load could use.
 pub async fn available_vram_mib(app_handle: &AppHandle) -> Option<u64> {
     vram_figures(app_handle).await.map(|(biggest, _)| biggest)
+}
+
+/// The biggest card's free memory read now, past the kept figure (which
+/// holds a failed reading for 20 s like any other).
+pub(crate) async fn fresh_vram_mib(app_handle: &AppHandle) -> Option<u64> {
+    let fresh = compute_available_vram_mib(app_handle).await;
+    let cache = VRAM_CACHE.get_or_init(|| tokio::sync::Mutex::new(None));
+    *cache.lock().await = Some((std::time::Instant::now(), fresh));
+    fresh.map(|(biggest, _)| biggest)
 }
 
 /// Free memory across every discrete card together: what a load pooled
@@ -2368,8 +2381,12 @@ async fn compute_available_vram_mib(app_handle: &AppHandle) -> Option<(u64, u64)
         .collect();
     DISCRETE_CARDS.store(discrete.len(), std::sync::atomic::Ordering::Relaxed);
     if discrete.is_empty() {
+        if CARD_SEEN.load(std::sync::atomic::Ordering::Relaxed) {
+            log::warn!("[GPU] the device probe listed no card on a computer where one was seen this session - no free VRAM figure for now");
+        }
         return None; // iGPU-only / Metal / CPU → use system RAM instead
     }
+    CARD_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
     let probe_free: u64 = discrete.iter().map(|d| d.free_mib).sum();
     let probe_biggest: u64 = discrete.iter().map(|d| d.free_mib).max().unwrap_or(0);
     // An NVIDIA card: the driver's device-level count is the truth; the
@@ -4030,7 +4047,30 @@ pub(crate) async fn start_engine(
     let mut moe_plan: Option<(usize, f64, f64)> = None;
     if let Some((meta, size_bytes)) = &header {
         if meta.is_moe() && !args_force_cpu(&args) {
-            if let Some(free_mib) = available_vram_mib(&app_handle).await {
+            // A load bound for the card with no reading of the card's free
+            // memory (the driver gave none in the seconds a switch stopped
+            // the engine before it, 2026-12-09): read again, past the kept
+            // figure, before deciding anything.
+            // Only on a computer where a card of its own was seen this
+            // session: a Mac, built-in graphics and a processor-only machine
+            // have no such figure on purpose, and load as before.
+            let has_card = CARD_SEEN.load(std::sync::atomic::Ordering::Relaxed);
+            let mut free_now = available_vram_mib(&app_handle).await;
+            for _ in 0..3 {
+                if free_now.is_some() || !has_card {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                free_now = fresh_vram_mib(&app_handle).await;
+            }
+            if free_now.is_none() && has_card {
+                // Still unread: the experts stay in main memory. With no
+                // split asked for, the engine put all of a 35B on an 8 GB
+                // card (20.6 GB of its own memory, 16 MB of 32 GB left free).
+                log::warn!("[LLM] MoE offload: all experts on CPU (--cpu-moe) - the card's free memory could not be read");
+                args.push("--cpu-moe".to_string());
+            }
+            if let Some(free_mib) = free_now {
                 let free_gb = free_mib as f64 / 1024.0;
                 let kv_scale = loading_name.as_ref().map(|f| crate::tuning::kv_scale_for(&app_handle, f)).unwrap_or(1.0);
                 let (_, _, need_gb) = crate::fit::model_need_scaled(meta, *size_bytes, ctx_size, kv_scale);
