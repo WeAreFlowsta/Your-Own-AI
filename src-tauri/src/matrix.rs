@@ -116,8 +116,10 @@ const EXTRACTION_GOLD: &[(&str, &[(&str, &str)])] = &[
 /// src/utils/memoryExtraction.ts - the leg grades the very prompt the app
 /// uses; change both together.
 const EXTRACTION_SYSTEM: &str = "You extract durable facts the USER states ABOUT THEMSELVES, for an AI's long-term memory. A fact is something true about the user's own life: their name, where they live, their job/projects, an explicit preference or trait, a goal they state, or a person/thing they have.\nExtract ONLY what the user plainly states about themselves. When unsure, extract nothing.\nCRITICAL - a question, a request, a task, or small talk is NOT a fact, so output []:\n- Asking you to DO something - output [].\n- Asking a question - output [].\n- Praise, thanks, or compliments - output [].\n- Work-in-progress talk about code, builds, bugs, files, or a task at hand - output []. A durable occupation IS a fact; the day's task list is NOT.\nAsking ABOUT a topic does NOT mean they like, dislike, prefer, or are interested in it. (A fact phrased as a question still counts.)\nlikes / dislikes / prefers / interested_in: ONLY from an explicit statement of feeling - NEVER inferred from a question, request, or compliment.\nworks_on: the user's job, role, or projects.\nname_is / lives_in / born_in / age_is: the USER THEMSELVES only - never another person. Someone else goes under \"has\".\nOutput ONLY a JSON array. Each item: {\"subject\": \"user\", \"predicate\": \"<relation>\", \"value\": \"<the fact>\", \"confidence\": <0-1>}. Use ONLY these relations: name_is, lives_in, born_in, age_is, works_on, likes, dislikes, prefers, goal_is, interested_in, has, is. Keep each value short.";
-const EXTRACTION_GRAMMAR: &str = "root ::= \"[\" ws ( fact ( ws \",\" ws fact )* ws )? \"]\"\nfact ::= \"{\" ws qt \"subject\" qt ws \":\" ws qt \"user\" qt ws \",\" ws qt \"predicate\" qt ws \":\" ws pred ws \",\" ws qt \"value\" qt ws \":\" ws str ws \",\" ws qt \"confidence\" qt ws \":\" ws number ws \"}\"\npred ::= qt ( \"name_is\" | \"lives_in\" | \"born_in\" | \"age_is\" | \"works_on\" | \"likes\" | \"dislikes\" | \"prefers\" | \"goal_is\" | \"interested_in\" | \"has\" | \"is\" ) qt\nqt ::= [\"]\nstr ::= qt [^\"]* qt\nnumber ::= [0-9] ( \".\" [0-9]+ )?\nws ::= [ \\t\\n\\r]*";
+const EXTRACTION_GRAMMAR: &str = "root ::= ( \"```json\" ws )? \"[\" ws ( fact ( ws \",\" ws fact )* ws )? \"]\" ( ws \"```\" )?\nfact ::= \"{\" ws qt \"subject\" qt ws \":\" ws qt \"user\" qt ws \",\" ws qt \"predicate\" qt ws \":\" ws pred ws \",\" ws qt \"value\" qt ws \":\" ws str ws \",\" ws qt \"confidence\" qt ws \":\" ws number ws \"}\"\npred ::= qt ( \"name_is\" | \"lives_in\" | \"born_in\" | \"age_is\" | \"works_on\" | \"likes\" | \"dislikes\" | \"prefers\" | \"goal_is\" | \"interested_in\" | \"has\" | \"is\" ) qt\nqt ::= [\"]\nstr ::= qt [^\"]* qt\nnumber ::= [0-9] ( \".\" [0-9]+ )?\nws ::= [ \\t\\n\\r]*";
 
+// The list may sit in a json code fence, as in grounding.ts: a model whose
+// first choice is to open one otherwise closes the list at once.
 /// Precision and recall of one extraction answer against its gold facts.
 /// A hit = the predicate matches and the gold phrase is in the value (or
 /// the value in the gold). Returns (hits, extracted, gold).
@@ -2277,6 +2279,13 @@ fn page_error_line(line: &str) -> Option<String> {
 #[cfg(test)]
 mod page_error_tests {
     use super::page_error_line;
+    #[test]
+    fn an_extraction_answer_in_a_code_fence_is_read() {
+        let fenced = "```json\n[\n  {\"subject\": \"user\", \"predicate\": \"name_is\", \"value\": \"Sam\", \"confidence\": 1},\n  {\"subject\": \"user\", \"predicate\": \"lives_in\", \"value\": \"Leeds\", \"confidence\": 1}\n]\n```";
+        assert_eq!(super::score_extraction(fenced, &[("name_is", "sam"), ("lives_in", "leeds")]), (2, 2, 2));
+        assert!(super::EXTRACTION_GRAMMAR.starts_with("root ::= ( \"```json\" ws )? \"[\""));
+    }
+
     #[test]
     fn a_page_error_keeps_its_time_kind_and_code_location_and_none_of_its_words() {
         let l = "[2026-10-21][10:33:34][app_lib::commands_holochain][ERROR] [ui] [page] unhandled: ReferenceError: Can't find variable: lastRailEventAt @tauri://localhost/build/q-BC92XIMX.js:2:28375 | Do@tauri://localhost/build/q-ZZ.js:1:2";

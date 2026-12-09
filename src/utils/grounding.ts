@@ -26,7 +26,11 @@ export interface GroundedSource {
 }
 
 // Forces the model to emit ONLY a JSON array of {claim, quote} (or []).
-const GROUNDING_GRAMMAR = `root ::= "[" ws ( item ( ws "," ws item )* ws )? "]"
+// The list may sit in a json code fence: a model whose first choice is to
+// open one (Qwen4-35B-A3B) was otherwise left with "[" or "[]" and closed
+// the list at once, every time (2026-12-09). The reader below scans for the
+// pairs wherever they stand, so the fence needs no stripping.
+const GROUNDING_GRAMMAR = `root ::= ( "\`\`\`json" ws )? "[" ws ( item ( ws "," ws item )* ws )? "]" ( ws "\`\`\`" )?
 item ::= "{" ws qt "claim" qt ws ":" ws str ws "," ws qt "quote" qt ws ":" ws str ws "}"
 qt ::= ["]
 str ::= qt [^"]* qt
