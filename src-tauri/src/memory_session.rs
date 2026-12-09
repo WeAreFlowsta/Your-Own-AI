@@ -91,6 +91,23 @@ pub(crate) fn note_typed(question: Option<String>) {
     *TYPED.lock().unwrap_or_else(|e| e.into_inner()) = question.filter(|q| !q.trim().is_empty());
 }
 
+/// The conversation the session's turns are recorded in, as the page named
+/// it with the last prompt. The session program holds that conversation
+/// (its own turns, or the digest of a resumed one), and its turns are
+/// found by search within seconds of being recorded: a follow-up was
+/// handed its own first turn and its own question as "what memory found",
+/// and the model answered that memory had nothing (2026-12-09, 3 of 4
+/// follow-ups on an online model).
+static RECORDED_IN: Mutex<Option<String>> = Mutex::new(None);
+
+pub(crate) fn note_conversation(conversation: Option<String>) {
+    *RECORDED_IN.lock().unwrap_or_else(|e| e.into_inner()) = conversation.filter(|c| !c.trim().is_empty());
+}
+
+pub(crate) fn conversation() -> Option<String> {
+    RECORDED_IN.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 pub(crate) fn typed() -> Option<String> {
     TYPED.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -162,6 +179,17 @@ pub fn memory_session_given() -> Option<Turn> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_sessions_conversation_is_the_one_named_with_the_last_prompt() {
+        note_conversation(Some("uhCkk-one".into()));
+        assert_eq!(conversation().as_deref(), Some("uhCkk-one"));
+        // A prompt sent before the conversation exists names none.
+        note_conversation(Some("  ".into()));
+        assert_eq!(conversation(), None);
+        note_conversation(None);
+        assert_eq!(conversation(), None);
+    }
 
     #[test]
     fn a_call_with_no_name_does_not_take_the_place_of_the_sessions_own_turn() {

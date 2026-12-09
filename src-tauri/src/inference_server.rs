@@ -461,12 +461,12 @@ fn build_persona_prompt(ai: &ResolvedAi, user_memory: &str, message: &str) -> St
 
 /// What memory adds to a turn through this port, for an AI.
 async fn turn_memory(app: &AppHandle, ai: &ResolvedAi, surface: crate::memory_prompt::Surface, project: Option<String>, query: &str) -> crate::memory_prompt::TurnMemory {
-    turn_memory_as(app, ai, surface, project, query, false, false).await
+    turn_memory_as(app, ai, surface, project, None, query, false, false).await
 }
 
 /// The same, for a session: `beside` puts what is found beside the
 /// question, and `system_only` builds the system part with no search.
-async fn turn_memory_as(app: &AppHandle, ai: &ResolvedAi, surface: crate::memory_prompt::Surface, project: Option<String>, query: &str, beside: bool, system_only: bool) -> crate::memory_prompt::TurnMemory {
+async fn turn_memory_as(app: &AppHandle, ai: &ResolvedAi, surface: crate::memory_prompt::Surface, project: Option<String>, conversation: Option<String>, query: &str, beside: bool, system_only: bool) -> crate::memory_prompt::TurnMemory {
     let founding = (!ai.agent_pub_key.is_empty()).then(|| crate::commands_holochain::founding_key_for(app, &ai.agent_pub_key));
     let online = ai.model.starts_with("online:");
     let window = if online { None } else { crate::llm::window_if_loaded(app, &ai.model).await.map(|(w, _)| w.min(u64::from(u32::MAX)) as u32) };
@@ -478,7 +478,7 @@ async fn turn_memory_as(app: &AppHandle, ai: &ResolvedAi, surface: crate::memory
         founding_key: founding,
         surface,
         project,
-        conversation: None,
+        conversation,
         question: query.to_string(),
         question_vector: None,
         embed_here: true,
@@ -602,7 +602,7 @@ async fn agent_memory_message(app: &AppHandle, ai: &ResolvedAi, caller: AgentCal
         None => {
             // The app's own sessions get what is found beside the person's
             // prompt (`session_block`): their kept system part has no search.
-            let part = turn_memory_as(app, ai, surface, project, query, own, own).await.system_part;
+            let part = turn_memory_as(app, ai, surface, project, None, query, own, own).await.system_part;
             KEPT.put(&key, &part);
             part
         }
@@ -658,7 +658,9 @@ async fn session_block(app: &AppHandle, ai: &ResolvedAi, msgs: &mut [Value], hea
             // The project's rules ride beside the prompt as well as in the
             // system message, after what memory holds on the matter.
             let rules = crate::memory_prompt::project_rules_beside(app, project.as_deref());
-            let m = turn_memory_as(app, ai, surface, project, &question, true, false).await;
+            // The session's own conversation is with the session program
+            // already: its turns are left out of what memory gives.
+            let m = turn_memory_as(app, ai, surface, project, crate::memory_session::conversation(), &question, true, false).await;
             let after = match (m.after_question, rules) {
                 (Some(note), Some(rules)) => Some(format!("{note}\n\n{rules}")),
                 (note, rules) => note.or(rules),

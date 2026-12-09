@@ -1405,9 +1405,13 @@ pub async fn send_agent_prompt(
     state: State<'_, AgentBridgeState>,
     text: String,
     question: Option<String>,
+    conversation: Option<String>,
 ) -> Result<u64, String> {
     // Which part of the prompt the person typed: memory searches for that.
     crate::memory_session::note_typed(question);
+    // And the conversation the turn is recorded in: its own turns are not
+    // "earlier" to it.
+    crate::memory_session::note_conversation(conversation);
     let session_id = state
         .session_id
         .lock()
