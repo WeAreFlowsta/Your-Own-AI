@@ -104,7 +104,7 @@
     "medical": 3,
     "agent": 3,
     "known": true,
-    "everyday": 63,
+    "everyday": 56,
     "keeps": false
   },
   "Inkling-2-Mini-UD-Q8_K_XL.gguf": {
@@ -116,7 +116,7 @@
     "medical": 3,
     "agent": 3,
     "known": true,
-    "everyday": 54,
+    "everyday": 50,
     "keeps": false
   },
   "Inkling-2-Mini-mmproj-F16.gguf": {
@@ -668,8 +668,8 @@
     "medical": 3,
     "agent": 3,
     "known": true,
-    "everyday": 66,
-    "keeps": false
+    "everyday": 69,
+    "keeps": true
   },
   "Qwen4-35B-A3B-mmproj-Q8_0.gguf": {
     "overall": 6,

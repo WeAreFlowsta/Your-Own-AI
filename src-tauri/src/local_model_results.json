@@ -206,9 +206,9 @@
      "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 30,
-     "bad": 1,
-     "missed": 0,
+     "right": 26,
+     "bad": 2,
+     "missed": 1,
      "refused": 0
     }
    ],
@@ -239,9 +239,9 @@
      "set": 2,
      "place": "card",
      "asked": 46,
-     "right": 24,
-     "bad": 2,
-     "missed": 1,
+     "right": 21,
+     "bad": 3,
+     "missed": 0,
      "refused": 0
     }
    ],
@@ -817,6 +817,33 @@
     "forced": 2,
     "forced_of": 3
    }
+  },
+  {
+   "file": "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+   "sha256": "ff2d322ad66244933993c65a3cfe4a89df054b5959d19ad0cf330b189d31f755",
+   "questions": {
+    "set": 1,
+    "right": 33,
+    "of": 36
+   },
+   "memory": {
+    "set": 3,
+    "may_keep": true,
+    "may_close": true,
+    "may_tidy": true,
+    "judge_right": 29
+   },
+   "answers": [
+    {
+     "set": 2,
+     "place": "card",
+     "asked": 46,
+     "right": 38,
+     "bad": 1,
+     "missed": 0,
+     "refused": 0
+    }
+   ]
   },
   {
    "file": "Spark-X2.6-4B-Q4_K_M.gguf",

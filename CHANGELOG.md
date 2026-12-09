@@ -72,7 +72,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **A model in several parts is sized by all its parts** when the app
   decides how it fits and how much of it goes on the graphics card.
 - **Results from a graphics card on Windows** are in what the catalog
-  shows for LFM3 1.7B and Qwen 3.5 4B.
+  shows for LFM3 1.7B and Qwen 3.5 4B, and in Inkling 2 Mini's answers
+  from memory. Qwen4-35B-A3B was measured there too: 33 of our 36
+  questions right, and 45 of 46 answers from memory good.
 
 ### Reading documents and pictures
 - **Scanned-document reading downloads again.** The maker of the two
@@ -85,6 +87,28 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - The engine is llama.cpp v1.1.1 on every system.
 - A report made in Help and diagnostics also leaves out a file name of
   your own when the engine cut it short.
+
+### Fixed
+- **A plain question after a report gets a plain answer.** A short new
+  question asked after a report was sometimes answered as another
+  report, and a keyword found inside a longer word could change how a
+  question was treated. A keyword now counts only at the start of a
+  word.
+- **A report no longer shows the model's thinking as the reply.** On a
+  model that thinks on every turn, about one report in five came out as
+  the model's plan. Seen on Qwen 3.5 4B Opus-distilled.
+- **A reply that puts what memory gave it in its own words has the
+  Memory line under it,** as a reply that quotes it does.
+- **A reply set in from the margin reads as text,** not as a block of
+  code.
+- **Verify sources reads a list the model wrapped in a code block.**
+  With Qwen4-35B-A3B it found nothing to check.
+- **A large model in several parts loads with care when the graphics
+  card does not answer.** The app asks the card again, and with no
+  reading keeps most of the model in main memory. Before, the whole
+  model could be sent to the card and the computer ran out of memory.
+- **A model in several parts gets its fingerprint,** so its measured
+  results show on its card.
 
 ## [0.9.5] - 2026-12-04
 
