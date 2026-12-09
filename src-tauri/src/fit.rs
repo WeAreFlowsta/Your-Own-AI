@@ -1517,6 +1517,21 @@ mod catalog_grade_tests {
     }
 
     #[test]
+    fn a_large_moe_in_parts_is_offered_only_where_it_is_comfortable() {
+        // Qwen4-35B-A3B: 32.9 GB in three parts, floor 48 GB. Measured on a
+        // 32 GB machine with an 8 GB card (2026-12-09): it runs, and free
+        // memory falls to about half a gigabyte. Not offered there.
+        let qwen4 = v(32.9, 48.0, true);
+        let at_32 = MachineFigures { total_ram_gb: 32.0, avail_ram_gb: 20.0, free_vram_gb: Some(7.5) };
+        assert_eq!(grade_catalog_variant(&qwen4, &at_32, false, "card").mode, "too-big");
+        let at_48 = MachineFigures { total_ram_gb: 48.0, avail_ram_gb: 36.0, free_vram_gb: Some(7.5) };
+        assert_eq!(grade_catalog_variant(&qwen4, &at_48, false, "card").mode, "moe-split");
+        // Without a card (a 36 GB Mac, say) the floor decides.
+        let mac_36 = MachineFigures { total_ram_gb: 36.0, avail_ram_gb: 28.0, free_vram_gb: None };
+        assert_eq!(grade_catalog_variant(&qwen4, &mac_36, true, "card").mode, "too-big");
+    }
+
+    #[test]
     fn no_card_grades_against_available_ram_and_names_unified_gpu() {
         // The 8 GB Air: 2.3 GB models graded "Too large" from strict free
         // pages; against vm_stat's available figure they are green - and
