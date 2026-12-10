@@ -3,7 +3,7 @@
 All notable changes to Your Own AI are documented here. The release workflow
 extracts the entry matching the pushed tag into the GitHub release notes.
 
-## [0.9.6] - 2026-12-08
+## [0.9.6] - 2026-12-10
 
 ### Highlights
 - **Your own server takes part in chat.** If you connect a server of
