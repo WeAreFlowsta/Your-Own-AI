@@ -329,11 +329,26 @@ async fn check_once(app: &tauri::AppHandle, data_dir: &Path) -> Result<String, S
         return Ok(format!("{} is out; an MSI install does not update itself", release.version));
     }
     let endpoint = url::Url::parse(&latest_json_url(&channel)).map_err(|e| format!("bad endpoint: {}", e))?;
-    let updater = app
-        .updater_builder()
-        .endpoints(vec![endpoint])
-        .and_then(|b| b.build())
-        .map_err(|e| format!("the updater did not start: {}", e))?;
+    let builder = app.updater_builder();
+    // The plugin finds the app's own file through a canonicalized path, and
+    // on some Windows installs (a drive Windows cannot resolve to a final
+    // path: the same installs where `resource_dir()` fails) that lookup
+    // errors with "cannot find the file" and the updater never starts. The
+    // path the system reports for the running program is given instead.
+    #[cfg(windows)]
+    let builder = match std::env::current_exe() {
+        Ok(exe) => builder.executable_path(exe),
+        Err(_) => builder,
+    };
+    let updater = match builder.endpoints(vec![endpoint]).and_then(|b| b.build()) {
+        Ok(updater) => updater,
+        Err(e) => {
+            // A newer release is out and this copy cannot fetch it: say so,
+            // as an MSI install does, so the person is not left waiting.
+            *NOTICE.lock().unwrap() = Some(format!("Your Own AI {} is out. This copy cannot update itself on this computer: get it from the Your Own AI releases page.", release.version));
+            return Err(format!("the updater did not start: {}", e));
+        }
+    };
     let update = match updater.check().await {
         Ok(Some(u)) => u,
         Ok(None) => return Err(format!("the signed manifest offers {} but the {} version file nothing newer", release.version, channel)),
