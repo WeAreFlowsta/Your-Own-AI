@@ -340,10 +340,15 @@ async fn check_once(app: &tauri::AppHandle, data_dir: &Path) -> Result<String, S
         Ok(exe) => builder.executable_path(exe),
         Err(_) => builder,
     };
-    let updater = builder
-        .endpoints(vec![endpoint])
-        .and_then(|b| b.build())
-        .map_err(|e| format!("the updater did not start: {}", e))?;
+    let updater = match builder.endpoints(vec![endpoint]).and_then(|b| b.build()) {
+        Ok(updater) => updater,
+        Err(e) => {
+            // A newer release is out and this copy cannot fetch it: say so,
+            // as an MSI install does, so the person is not left waiting.
+            *NOTICE.lock().unwrap() = Some(format!("Your Own AI {} is out. This copy cannot update itself on this computer: get it from the Your Own AI releases page.", release.version));
+            return Err(format!("the updater did not start: {}", e));
+        }
+    };
     let update = match updater.check().await {
         Ok(Some(u)) => u,
         Ok(None) => return Err(format!("the signed manifest offers {} but the {} version file nothing newer", release.version, channel)),
