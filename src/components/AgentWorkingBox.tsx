@@ -596,7 +596,7 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
 
 
     return (
-      <div class={compact ? "my-1" : "my-1 px-3 pt-2 pb-2"}>
+      <div class={compact ? "my-1" : "my-1 px-3 pt-2 pb-2"} data-agent-view={compact ? undefined : view.value}>
         {/* Chat with tools, finished: one line that opens to the rows. */}
         {compact && !working && (
           <button
