@@ -123,13 +123,18 @@ describe("the project in the header and its menu", () => {
     let seen: Overview | null = null;
     let took = 0;
     await browser.waitUntil(async () => {
-      const started = Date.now();
-      seen = await invokeLong<Overview>("project_overview", { folder: FOLDER }).catch(() => null);
-      took = Date.now() - started;
+      // Timed inside the page: the call itself, not the test's own waiting.
+      const r = await browser.execute(async (folder: string) => {
+        const started = performance.now();
+        const v = await (window as any).__TAURI__.core.invoke("project_overview", { folder }).catch(() => null);
+        return { v, ms: Math.round(performance.now() - started) };
+      }, FOLDER);
+      seen = r.v as Overview | null;
+      took = r.ms;
       return !!seen && seen.conversationCount > 0;
     }, { timeout: 300_000, interval: 3000, timeoutMsg: `the project's conversation never showed in its overview: ${JSON.stringify(seen)}` });
     console.log(`e2e: project menu | overview read in ${took} ms: ${JSON.stringify(seen)}`);
-    expect(took).toBeLessThan(1500);
+    expect(took).toBeLessThan(500);
     expect(seen!.id.length).toBeGreaterThan(0);
 
     await openMenu();
