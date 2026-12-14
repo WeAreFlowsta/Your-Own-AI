@@ -67,6 +67,18 @@ async function settings() {
   await browser.url("tauri://localhost/settings/");
   await browser.pause(2_500);
 }
+/** Bring the server's card on screen, whichever state it is in. The card
+ *  reads the server's state when it first comes into view, so the status
+ *  line cannot be scrolled to before it exists. */
+const OWN_SERVER = '[data-testid="own-server-status"], [data-testid="own-server-url"]';
+/** Wait for something about the card, and say what the card showed if it never came. */
+async function until(what: string, ok: () => Promise<boolean>, timeout = 30_000) {
+  try {
+    await browser.waitUntil(async () => { await scrollTo(OWN_SERVER); return ok(); }, { timeout, interval: 500 });
+  } catch {
+    throw new Error(`${what}: status "${await text("own-server-status")}", error "${await text("own-server-error")}"`);
+  }
+}
 async function click(testId: string) {
   await scrollTo(`[data-testid="${testId}"]`);
   await (await $(`[data-testid="${testId}"]`)).click();
@@ -92,7 +104,7 @@ describe("your own server with an access key", () => {
 
     await fill("own-server-url", URL_BASE);
     await click("own-server-connect");
-    await browser.waitUntil(async () => shown("own-server-key"), { timeout: 20_000, timeoutMsg: "the key was never asked for" });
+    await until("the key was never asked for", async () => shown("own-server-key"), 20_000);
     expect(await text("own-server-error")).toBe("This server asks for an access key.");
     expect(await shown("own-server-key-hint")).toBe(true);
     // The address is still there, and nothing was saved.
@@ -104,7 +116,7 @@ describe("your own server with an access key", () => {
   it("says when the key is not the server's", async () => {
     await fill("own-server-key", "not-the-key");
     await click("own-server-connect");
-    await browser.waitUntil(async () => (await text("own-server-error")) === "This server did not accept the access key.", { timeout: 20_000, timeoutMsg: `a wrong key was not named: ${await text("own-server-error")}` });
+    await until("a wrong key was not named", async () => (await text("own-server-error")) === "This server did not accept the access key.", 20_000);
     expect((await info()).url).toBe(null);
     await shot("own-server-key-3-wrong");
   });
@@ -113,7 +125,7 @@ describe("your own server with an access key", () => {
     seen.length = 0;
     await fill("own-server-key", FIRST_KEY);
     await click("own-server-connect");
-    await browser.waitUntil(async () => (await text("own-server-status"))?.includes("access key saved") ?? false, { timeout: 90_000, timeoutMsg: `never connected: ${await text("own-server-status")} / ${await text("own-server-error")}` });
+    await until("never connected", async () => (await text("own-server-status"))?.includes("access key saved") ?? false, 90_000);
     const status = (await text("own-server-status"))!;
     expect(status).toContain("1 model");
     expect(status).toContain("8k window");
@@ -137,7 +149,7 @@ describe("your own server with an access key", () => {
     seen.length = 0;
     await settings();
     await scrollTo('[data-testid="own-server-status"]');
-    await browser.waitUntil(async () => (await text("own-server-status"))?.includes("access key saved") ?? false, { timeout: 30_000, timeoutMsg: `not connected after a reload: ${await text("own-server-status")}` });
+    await until("not connected after a reload", async () => (await text("own-server-status"))?.includes("access key saved") ?? false, 30_000);
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((c) => c.bearer === FIRST_KEY)).toBe(true);
   });
@@ -159,7 +171,7 @@ describe("your own server with an access key", () => {
 
     await settings();
     await scrollTo('[data-testid="own-server-status"]');
-    await browser.waitUntil(async () => shown("own-server-key-change"), { timeout: 30_000, timeoutMsg: `the new key was never asked for: ${await text("own-server-status")}` });
+    await until("the new key was never asked for", async () => shown("own-server-key-change"), 30_000);
     expect(await text("own-server-status")).toContain("This server did not accept the access key.");
     await shot("own-server-key-5-changed");
     // A wrong one is not kept: the old key stays saved and the field stays.
@@ -170,7 +182,7 @@ describe("your own server with an access key", () => {
     // The server's new key: connected again, same address, no disconnect.
     await fill("own-server-key", SECOND_KEY);
     await click("own-server-key-save");
-    await browser.waitUntil(async () => (await text("own-server-status"))?.includes("access key saved") ?? false, { timeout: 30_000, timeoutMsg: `the new key did not connect: ${await text("own-server-status")}` });
+    await until("the new key did not connect", async () => (await text("own-server-status"))?.includes("access key saved") ?? false, 30_000);
     expect(await shown("own-server-key-change")).toBe(false);
     const got = await info();
     expect(got.url).toBe(URL_BASE);
@@ -190,13 +202,13 @@ describe("your own server with an access key", () => {
 
   it("a server that asks for no key connects as before", async () => {
     await click("own-server-disconnect");
-    await browser.waitUntil(async () => shown("own-server-url"), { timeout: 10_000, timeoutMsg: "did not disconnect" });
+    await until("did not disconnect", async () => shown("own-server-url"), 10_000);
     wanted = "";
     seen.length = 0;
     expect(await shown("own-server-key")).toBe(false);
     await fill("own-server-url", URL_BASE);
     await click("own-server-connect");
-    await browser.waitUntil(async () => (await text("own-server-status"))?.includes("1 model") ?? false, { timeout: 90_000, timeoutMsg: `a keyless server did not connect: ${await text("own-server-error")}` });
+    await until("a keyless server did not connect", async () => (await text("own-server-status"))?.includes("1 model") ?? false, 90_000);
     expect(await text("own-server-status")).not.toContain("access key saved");
     expect(seen.every((c) => c.bearer === "")).toBe(true);
   });
