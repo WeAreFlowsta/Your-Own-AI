@@ -9,7 +9,7 @@
 import { homedir } from "node:os";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { invoke, waitForChat, ask, lastReply, resetAiModels } from "./_helpers";
+import { invoke, waitForChat, ask, lastReply, resetAiModels, waitForReplyDone } from "./_helpers";
 
 const RUN = Date.now().toString(36);
 const FOLDER = resolve(import.meta.dirname ?? ".", `../../profile/project-controls-${RUN}`);
@@ -222,6 +222,39 @@ describe("the controls under a project's composer", () => {
       expect(above).not.toBeNull();
       expect(above as number).toBeGreaterThanOrEqual(0);
     }
+    await press("project-view-detailed");
+  });
+
+  it("draws a new turn as Simple from its first paint when Simple is the choice, never Detailed for a moment", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(1_200_000);
+    await press("project-view-simple");
+    await browser.waitUntil(async () => (await browser.execute(() => localStorage.getItem("agent-view-project"))) === "simple", { timeout: 10_000, timeoutMsg: "Simple was not chosen" });
+    await browser.pause(800);
+    // Every change to the page is read before it is painted: a box that is
+    // Detailed at any moment is counted, however briefly.
+    await browser.execute(() => {
+      const w = window as any;
+      w.__viewSeen = { simple: 0, detailed: 0 };
+      w.__viewWatch = new MutationObserver(() => {
+        w.__viewSeen.simple += document.querySelectorAll('[data-agent-view="simple"]').length;
+        w.__viewSeen.detailed += document.querySelectorAll('[data-agent-view="detailed"]').length;
+      });
+      w.__viewWatch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-agent-view"] });
+    });
+    const boxesBefore = await browser.execute(() => document.querySelectorAll("[data-agent-view]").length);
+    await ask("Without using any tools, reply with the one word: steady");
+    await browser.waitUntil(async () => (await browser.execute(() => document.querySelectorAll("[data-agent-view]").length)) > boxesBefore, { timeout: 600_000, timeoutMsg: "the new turn's box never showed" });
+    await waitForReplyDone();
+    await browser.pause(1500);
+    const seen = await browser.execute(() => {
+      const w = window as any;
+      w.__viewWatch.disconnect();
+      return w.__viewSeen as { simple: number; detailed: number };
+    });
+    console.log(`e2e: project controls | boxes seen while the turn was drawn: ${JSON.stringify(seen)}`);
+    expect(seen.simple).toBeGreaterThan(0);
+    expect(seen.detailed).toBe(0);
     await press("project-view-detailed");
   });
 
