@@ -2196,6 +2196,7 @@ async fn chat_completions(
     // The token an online reply starts with - its stop is sent with it
     // (after an identity switch a fresh one is refused).
     let mut online_token: Option<String> = None;
+    let mut external_key_sent = false;
     let send = if online_id.is_some() {
         let token = match crate::flowsta::get_access_token(&app).await {
             Ok(t) => t,
@@ -2276,7 +2277,9 @@ async fn chat_completions(
             );
         };
         log::info!("[inference] {} served by your server for {}{}", body["model"], ai.name, if agent_mode { " (project work)" } else { "" });
-        client.post(format!("{base}/v1/chat/completions")).json(&body).send().await
+        let key = crate::engine::external_engine_key(&app);
+        external_key_sent = key.is_some();
+        crate::engine::with_external_key(client.post(format!("{base}/v1/chat/completions")), key.as_deref()).json(&body).send().await
     } else {
         // One request at a time on the chat server: an agent's parallel
         // calls used to overflow the shared window together.
@@ -2370,6 +2373,16 @@ async fn chat_completions(
             )
         }
     };
+
+    // The person's own server turned the call away over its access key:
+    // the caller is told the cause and where to put it right, and the
+    // server is set aside so the next call runs on this computer.
+    if external_id.is_some() {
+        if let Some(problem) = crate::engine::key_problem(upstream.status(), external_key_sent) {
+            crate::engine::mark_external_failed();
+            return err(StatusCode::BAD_GATEWAY, &crate::engine::key_problem_in_chat(problem), "external_engine_key");
+        }
+    }
 
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
     let content_type = upstream

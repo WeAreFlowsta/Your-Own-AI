@@ -27,6 +27,10 @@ interface ExternalEngineInfo {
   tps: number | null;
   ctx?: number | null;
   error: string | null;
+  /** An access key is saved for this server (the key itself stays in the backend). */
+  has_key?: boolean;
+  /** The server turned the request away over the key: none sent, or not accepted. */
+  key_problem?: "needed" | "refused" | null;
 }
 
 interface EngineStatus {
@@ -232,6 +236,10 @@ export default component$(() => {
   // External engine (connect-mode): the user's own OpenAI-compatible server.
   const external = useSignal<ExternalEngineInfo | null>(null);
   const externalUrl = useSignal("");
+  // The server's access key. Its field is shown only once a server has
+  // asked for one (or turned one down): most servers at home ask for none.
+  const externalKey = useSignal("");
+  const externalKeyAsked = useSignal<"needed" | "refused" | null>(null);
   const externalBusy = useSignal(false);
   const externalError = useSignal("");
 
@@ -252,10 +260,38 @@ export default component$(() => {
     externalError.value = "";
     externalBusy.value = true;
     try {
-      external.value = await invoke<ExternalEngineInfo>("set_external_engine", {
+      const answer = await invoke<ExternalEngineInfo>("set_external_engine", {
         url: externalUrl.value,
+        key: externalKey.value.trim() || null,
       });
+      if (answer.key_problem) {
+        // Not connected and nothing saved: the address stays, the key is asked for.
+        externalKeyAsked.value = answer.key_problem;
+        externalError.value = answer.error ?? "";
+        externalKey.value = "";
+        return;
+      }
+      external.value = answer;
       externalUrl.value = "";
+      externalKey.value = "";
+      externalKeyAsked.value = null;
+    } catch (e) {
+      externalError.value = e instanceof Error ? e.message : String(e);
+    } finally {
+      externalBusy.value = false;
+    }
+  });
+
+  // The connected server's key changed, or it began to ask for one: the new
+  // key is tried, and kept only when the server accepts it.
+  const saveExternalKey = $(async () => {
+    externalError.value = "";
+    externalBusy.value = true;
+    try {
+      external.value = await invoke<ExternalEngineInfo>("set_external_engine_key", {
+        key: externalKey.value.trim() || null,
+      });
+      externalKey.value = "";
     } catch (e) {
       externalError.value = e instanceof Error ? e.message : String(e);
     } finally {
@@ -265,10 +301,12 @@ export default component$(() => {
 
   const disconnectExternal = $(async () => {
     externalError.value = "";
+    externalKey.value = "";
+    externalKeyAsked.value = null;
     try {
       await invoke("remove_external_engine");
       external.value = {
-        url: null, healthy: false, models: [], models_info: [], tps: null, error: null,
+        url: null, healthy: false, models: [], models_info: [], tps: null, error: null, has_key: false, key_problem: null,
       };
     } catch (e) {
       externalError.value = e instanceof Error ? e.message : String(e);
@@ -603,7 +641,7 @@ export default component$(() => {
             </p>
             {external.value?.url ? (
               <div class="mt-2">
-                <p class="text-[11px] flex items-center gap-1.5">
+                <p class="text-[11px] flex items-center gap-1.5" data-testid="own-server-status" data-healthy={external.value.healthy ? "1" : "0"}>
                   <span
                     class={`inline-block w-2 h-2 rounded-full ${
                       external.value.healthy ? "bg-green-500" : "bg-red-500"
@@ -618,10 +656,34 @@ export default component$(() => {
                           external.value.tps ? ` · ~${Math.round(external.value.tps)} tok/s measured` : ""
                         }${
                           external.value.ctx ? ` · ${Math.round(external.value.ctx / 1024)}k window` : ""
-                        }`
-                      : `- unreachable${external.value.error ? ` (${external.value.error})` : ""}`}
+                        }${external.value.has_key ? " · access key saved" : ""}`
+                      : external.value.key_problem
+                        ? `- ${external.value.error ?? "This server asks for an access key."}`
+                        : `- unreachable${external.value.error ? ` (${external.value.error})` : ""}`}
                   </span>
                 </p>
+                {external.value.key_problem && (
+                  <div class="mt-2 flex gap-2" data-testid="own-server-key-change">
+                    <input
+                      type="password"
+                      autocomplete="off"
+                      placeholder="Access key"
+                      aria-label="Access key"
+                      data-testid="own-server-key"
+                      value={externalKey.value}
+                      disabled={externalBusy.value}
+                      onInput$={(_, el) => (externalKey.value = el.value)}
+                      class="flex-1 min-w-0 rounded-full bg-[var(--bg-input)] px-4 py-1.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] border border-[var(--border-subtle)] focus:outline-none"
+                    />
+                    <LiquidMetalButton
+                      onClick$={saveExternalKey}
+                      testId="own-server-key-save"
+                      class="px-3 py-1.5 text-xs whitespace-nowrap"
+                    >
+                      {externalBusy.value ? "Checking…" : "Save key"}
+                    </LiquidMetalButton>
+                  </div>
+                )}
                 <p class="mt-1 text-xs text-[var(--text-muted)]">
                   Its models count as your own offline models. On either Auto mode, a question that stays on your own
                   hardware goes to the server when its model is clearly stronger for the task (with Prefer fastest,
@@ -641,17 +703,32 @@ export default component$(() => {
                   )}
               </div>
             ) : (
-              <div class="mt-2 flex gap-2">
+              <div class="mt-2 flex flex-wrap gap-2">
                 <input
                   type="text"
                   placeholder="http://192.168.1.20:8000"
+                  data-testid="own-server-url"
                   value={externalUrl.value}
                   disabled={externalBusy.value}
                   onInput$={(_, el) => (externalUrl.value = el.value)}
                   class="flex-1 min-w-0 rounded-full bg-[var(--bg-input)] px-4 py-1.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] border border-[var(--border-subtle)] focus:outline-none"
                 />
+                {externalKeyAsked.value && (
+                  <input
+                    type="password"
+                    autocomplete="off"
+                    placeholder="Access key"
+                    aria-label="Access key"
+                    data-testid="own-server-key"
+                    value={externalKey.value}
+                    disabled={externalBusy.value}
+                    onInput$={(_, el) => (externalKey.value = el.value)}
+                    class="flex-1 min-w-[10rem] rounded-full bg-[var(--bg-input)] px-4 py-1.5 text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] border border-[var(--border-subtle)] focus:outline-none"
+                  />
+                )}
                 <LiquidMetalButton
                   onClick$={connectExternal}
+                  testId="own-server-connect"
                   class="px-3 py-1.5 text-xs whitespace-nowrap"
                 >
                   {externalBusy.value ? "Checking…" : "Connect"}
@@ -659,7 +736,12 @@ export default component$(() => {
               </div>
             )}
             {externalError.value && (
-              <p class="text-xs text-red-400 mt-1">{externalError.value}</p>
+              <p class="text-xs text-red-400 mt-1" data-testid="own-server-error">{externalError.value}</p>
+            )}
+            {externalKeyAsked.value && !external.value?.url && (
+              <p class="mt-1 text-[11px] text-[var(--text-muted)]" data-testid="own-server-key-hint">
+                Another Your Own AI shows its key under Settings › External access.
+              </p>
             )}
           </div>
           {external.value?.url && (
@@ -667,6 +749,7 @@ export default component$(() => {
               <LiquidMetalButton
                 variant="danger"
                 onClick$={disconnectExternal}
+                testId="own-server-disconnect"
                 class="flex items-center gap-1.5 px-3 py-1.5 text-xs"
               >
                 <LuTrash2 class="w-3.5 h-3.5" /> Disconnect
