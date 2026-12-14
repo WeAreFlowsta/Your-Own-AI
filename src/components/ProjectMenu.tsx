@@ -1,14 +1,18 @@
 /**
- * The open project's menu, under its name in the header: the project as a
- * thing (name, where it is, what it is doing), the way back into its most
- * recent conversations, what was kept for it, and the door to all of its
- * memory. What is set while working (permissions, how much to show, how
- * full the context is) lives under the composer and is not repeated here.
+ * The open project's menu, under its name in the header. Three levels,
+ * read top to bottom: the project as a thing (its name largest, where it
+ * is, what it is doing, Open folder); the way back into its most recent
+ * conversations, each with the face of the AI it was held with; and the
+ * two things to do with the project as a whole, as buttons: close it, or
+ * open its memory. What is set while working (permissions, how much to
+ * show, how full the context is) lives under the composer, not here.
  */
 import { component$, useSignal, useVisibleTask$, $, type QRL } from "@builder.io/qwik";
 import { useLocation, useNavigate } from "@builder.io/qwik-city";
-import { LuFolderOpen, LuRotateCw, LuChevronRight } from "@qwikest/icons/lucide";
+import { LuFolderOpen, LuRotateCw, LuBrain, LuX } from "@qwikest/icons/lucide";
 import LiquidMetalButton from "./LiquidMetalButton";
+import { useAiData } from "../contexts/AiDataContext";
+import { getConversationTitleOverride, sanitizeTitle } from "../utils/conversationResume";
 import {
   RESUME_EVENT,
   displayPath,
@@ -34,14 +38,11 @@ interface ProjectMenuProps {
   onDone$: QRL<() => void>;
 }
 
-const LABEL = "block px-4 pt-3 pb-1 text-[11px] text-[var(--text-muted)]";
-const ROW =
-  "flex w-full items-baseline gap-3 px-4 py-1.5 text-left text-sm text-[var(--text-dropdown)] hover:bg-[var(--bg-dropdown-hover)] cursor-pointer border-none bg-transparent";
-
 export default component$<ProjectMenuProps>(({ folderPath, status, skills, rulesFile, onReopen$, onClose$, onDone$ }) => {
   const nav = useNavigate();
   const loc = useLocation();
   const overview = useSignal<ProjectOverview | null>(() => overviewSeen(folderPath));
+  const aiData = useAiData();
   const trouble = useSignal("");
 
   // eslint-disable-next-line qwik/no-use-visible-task
@@ -80,7 +81,14 @@ export default component$<ProjectMenuProps>(({ folderPath, status, skills, rules
   });
 
   const o = overview.value;
-  const counts = memoryLine(o);
+  // The face of each AI, by the key its conversations carry.
+  const pictures: Record<string, string> = {};
+  for (const ai of (aiData.userDefinedAis || []) as { id: string; agentPubKey?: string }[]) {
+    const url = ai.agentPubKey ? aiData.thumbnailObjectUrls?.[ai.id] : null;
+    if (ai.agentPubKey && url) pictures[ai.agentPubKey] = url;
+  }
+  const more = o ? o.conversationCount - o.conversations.length : 0;
+  const brings = [rulesFile && `Rules: ${rulesFile}`, skills.length > 0 && `Skills: ${skills.join(", ")}`].filter(Boolean) as string[];
   const words =
     status === "stopped"
       ? "Stopped"
@@ -93,31 +101,32 @@ export default component$<ProjectMenuProps>(({ folderPath, status, skills, rules
   return (
     <span
       data-testid="project-menu"
-      class="absolute right-0 top-full mt-2 w-[22.5rem] max-w-[92vw] rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] shadow-lg z-50 overflow-hidden block cursor-default text-left pb-1.5"
+      class="absolute right-0 top-full mt-2 w-[30rem] max-w-[94vw] rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] shadow-xl z-50 overflow-hidden block cursor-default text-left"
       onClick$={(e) => e.stopPropagation()}
     >
-      <span class="block px-4 pt-4 pb-3">
-        <span class="flex items-start gap-3">
+      {/* The project. */}
+      <span class="block px-6 pt-6 pb-5">
+        <span class="flex items-start gap-4">
           <span class="block min-w-0 flex-1">
-            <span class="block truncate text-base font-semibold text-[var(--text-primary)]" data-testid="project-menu-name">
+            <span class="block truncate text-xl font-varela text-[var(--text-primary)]" data-testid="project-menu-name">
               {leafName(folderPath)}
             </span>
-            <span dir="rtl" class="block truncate text-xs text-[var(--text-muted)]" title={folderPath} data-testid="project-menu-path">
-              {"‎" + displayPath(folderPath)}
+            <span dir="rtl" class="mt-1 block truncate text-left text-sm text-[var(--text-muted)]" title={folderPath} data-testid="project-menu-path">
+              {"\u200e" + displayPath(folderPath)}
             </span>
           </span>
           <LiquidMetalButton
             variant="secondary"
-            class="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs"
+            class="shrink-0 flex items-center gap-2 px-4 py-2 text-sm"
             title={`Open this folder in ${fileManagerName()}`}
             testId="project-open-folder"
             onClick$={openFolder}
           >
-            <LuFolderOpen class="h-3.5 w-3.5" />
+            <LuFolderOpen class="h-4 w-4" />
             Open folder
           </LiquidMetalButton>
         </span>
-        <span class="mt-2 flex items-center gap-2 text-xs text-[var(--text-secondary)]" data-testid="project-menu-status">
+        <span class="mt-3 flex items-center gap-2 text-sm text-[var(--text-secondary)]" data-testid="project-menu-status">
           <span
             class={`w-2 h-2 rounded-full shrink-0 ${
               status === "stopped"
@@ -131,68 +140,86 @@ export default component$<ProjectMenuProps>(({ folderPath, status, skills, rules
           />
           {words}
         </span>
-        {trouble.value && <span class="block mt-2 text-xs text-red-500">{trouble.value}</span>}
+        {trouble.value && <span class="block mt-3 text-sm text-red-500">{trouble.value}</span>}
         {status === "stopped" && onReopen$ && (
           <LiquidMetalButton
-            class="mt-2.5 flex w-full items-center justify-center gap-1.5 px-3 py-1.5 text-xs"
+            class="mt-4 flex w-full items-center justify-center gap-2 px-4 py-2 text-sm"
             onClick$={() => {
               onDone$();
               onReopen$(folderPath);
             }}
           >
-            <LuRotateCw class="h-3.5 w-3.5" />
+            <LuRotateCw class="h-4 w-4" />
             Reopen project
           </LiquidMetalButton>
         )}
       </span>
 
-      {o && o.conversations.length > 0 && (
-        <span class="block border-t border-[var(--border-subtle)]" data-testid="project-menu-conversations">
-          <span class={LABEL}>Conversations</span>
-          {o.conversations.map((c) => (
-            <button key={c.hash} type="button" class={ROW} data-testid="project-menu-conversation" onClick$={() => openConversation(c)} title={`${c.title ?? "Conversation"} · with ${c.aiName}`}>
-              <span class="min-w-0 flex-1 truncate">{c.title ?? "Conversation"}</span>
-              <span class="shrink-0 text-xs text-[var(--text-muted)]">{shortAgo(c.lastAt)}</span>
-            </button>
-          ))}
+      {/* The way back into it. */}
+      <span class="block border-t border-[var(--border-subtle)] pt-4 pb-3" data-testid="project-menu-conversations">
+        <span class="flex items-baseline justify-between px-6 pb-2">
+          <span class="text-sm font-semibold text-[var(--text-primary)]">Recent conversations</span>
+          {more > 0 && <span class="text-xs text-[var(--text-muted)]" data-testid="project-menu-count">{o!.conversationCount} in all</span>}
         </span>
-      )}
-
-      {o && o.kept.length > 0 && (
-        <span class="block" data-testid="project-menu-kept">
-          <span class={LABEL}>Memory</span>
-          {o.kept.map((k) => (
-            <button key={k.id} type="button" class={ROW} data-testid="project-menu-kept-item" onClick$={openMemory} title={k.text}>
-              <span class="min-w-0 flex-1 truncate">{k.text}</span>
+        {o && o.conversations.length > 0 ? (
+          o.conversations.map((c) => (
+            <button
+              key={c.hash}
+              type="button"
+              data-testid="project-menu-conversation"
+              onClick$={() => openConversation(c)}
+              class="flex w-full items-center gap-3.5 px-6 py-2.5 text-left hover:bg-[var(--bg-dropdown-hover)] cursor-pointer border-none bg-transparent"
+            >
+              {pictures[c.agentKey] ? (
+                <img src={pictures[c.agentKey]} alt={c.aiName} width={36} height={36} class="w-9 h-9 shrink-0 rounded-full object-cover" />
+              ) : (
+                <span class="w-9 h-9 shrink-0 rounded-full bg-[var(--bg-main)] flex items-center justify-center text-sm font-semibold text-[var(--text-secondary)]">
+                  {(c.aiName || "?").charAt(0).toUpperCase()}
+                </span>
+              )}
+              <span class="block min-w-0 flex-1">
+                <span class="block truncate text-sm text-[var(--text-primary)]">{getConversationTitleOverride(c.hash) ?? sanitizeTitle(c.title)}</span>
+                <span class="block truncate text-xs text-[var(--text-muted)]">
+                  {c.aiName} · {shortAgo(c.lastAt)}
+                </span>
+              </span>
             </button>
-          ))}
-        </span>
-      )}
-
-      <span class="block mt-1 border-t border-[var(--border-subtle)] pt-1.5">
-        <button type="button" class={ROW} data-testid="open-project-memory" onClick$={openMemory}>
-          <span class="min-w-0 flex-1 truncate">Project memory</span>
-          {counts && <span class="shrink-0 text-xs text-[var(--text-muted)]">{counts}</span>}
-          <LuChevronRight class="h-3.5 w-3.5 shrink-0 self-center opacity-60" />
-        </button>
-        {(rulesFile || skills.length > 0) && (
-          <span class="block px-4 py-1.5 text-xs text-[var(--text-muted)] truncate" data-testid="project-menu-brings" title={[rulesFile && `Rules: ${rulesFile}`, skills.length > 0 && `Skills: ${skills.join(", ")}`].filter(Boolean).join(" · ")}>
-            {[rulesFile && `Rules: ${rulesFile}`, skills.length > 0 && `Skills: ${skills.join(", ")}`].filter(Boolean).join("  ·  ")}
+          ))
+        ) : (
+          <span class="block px-6 py-2 text-sm text-[var(--text-muted)]" data-testid="project-menu-empty">
+            {o ? "Conversations held in this project will gather here." : "\u00a0"}
           </span>
         )}
-        {onClose$ && (
-          <button
-            type="button"
-            class={`${ROW} text-[var(--text-secondary)]`}
-            data-testid="project-close"
+      </span>
+
+      {brings.length > 0 && (
+        <span class="block truncate border-t border-[var(--border-subtle)] px-6 py-3 text-xs text-[var(--text-muted)]" data-testid="project-menu-brings" title={brings.join(" · ")}>
+          {brings.join("  ·  ")}
+        </span>
+      )}
+
+      {/* The project as a whole: close it, or open its memory. */}
+      <span class="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] bg-[var(--bg-card)] px-6 py-4">
+        {onClose$ ? (
+          <LiquidMetalButton
+            variant="secondary"
+            class="flex items-center gap-2 px-4 py-2 text-sm"
+            testId="project-close"
             onClick$={() => {
               onDone$();
               onClose$();
             }}
           >
+            <LuX class="h-4 w-4" />
             Close project
-          </button>
+          </LiquidMetalButton>
+        ) : (
+          <span />
         )}
+        <LiquidMetalButton class="flex items-center gap-2 px-4 py-2 text-sm" testId="open-project-memory" title={memoryLine(o) || undefined} onClick$={openMemory}>
+          <LuBrain class="h-4 w-4" />
+          Project memory
+        </LiquidMetalButton>
       </span>
     </span>
   );

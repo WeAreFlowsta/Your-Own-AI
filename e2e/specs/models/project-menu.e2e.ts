@@ -139,11 +139,26 @@ describe("the project in the header and its menu", () => {
 
     await openMenu();
     await (await $('[data-testid="project-menu-conversation"]')).waitForDisplayed({ timeout: 20_000, timeoutMsg: "no conversation row in the menu" });
-    const row = (await text("project-menu-conversations")) ?? "";
-    expect(row).toContain("Conversations");
+    const rows = (await text("project-menu-conversations")) ?? "";
+    expect(rows).toContain("Recent conversations");
+    // Each row: its title, then the AI it was held with and when.
+    const row = (await text("project-menu-conversation")) ?? "";
+    expect(row).toContain("ready");
+    expect(row).toContain(seen!.conversations[0].aiName);
     expect(row).toMatch(/now|min ago/);
-    const memory = (await text("open-project-memory")) ?? "";
-    expect(memory).toContain("1 conversation");
+    // The AI's own face (or its initial) stands at the start of the row.
+    expect(await exists('[data-testid="project-menu-conversation"] > img, [data-testid="project-menu-conversation"] > span.rounded-full')).toBe(true);
+    // Close and Project memory are buttons at the foot, each the size of a real action.
+    const foot = await browser.execute(() => {
+      const r = (id: string) => (document.querySelector(`[data-testid="${id}"]`) as HTMLElement).getBoundingClientRect();
+      const menu = r("project-menu");
+      return { close: r("project-close").height, memory: r("open-project-memory").height, closeLeftOfMemory: r("project-close").right <= r("open-project-memory").left, width: menu.width, inside: r("project-menu").right <= window.innerWidth + 1 && menu.left >= -1 };
+    });
+    console.log(`e2e: project menu | the foot: ${JSON.stringify(foot)}`);
+    expect(foot.close).toBeGreaterThanOrEqual(32);
+    expect(foot.memory).toBeGreaterThanOrEqual(32);
+    expect(foot.closeLeftOfMemory).toBe(true);
+    expect(foot.inside).toBe(true);
     await shot("project-menu-2-open");
 
     // From another page, the row leads back into the conversation in chat.

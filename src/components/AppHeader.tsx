@@ -479,13 +479,13 @@ export default component$<AppHeaderProps>(
                       class="fixed inset-0 z-[45]"
                       onClick$={() => (folderMenuOpen.value = false)}
                     />
-                    <span class="absolute right-0 top-full mt-2 w-[22.5rem] max-w-[92vw] rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] p-3 shadow-lg z-50 block" data-testid="projects-menu">
+                    <span class="absolute right-0 top-full mt-2 w-[26rem] max-w-[94vw] rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] p-4 shadow-xl z-50 block" data-testid="projects-menu">
                       {/* Reopening is the common act, so the recent projects
                           come first, each by its name with where it is
-                          beneath; choosing another folder is one button. */}
+                          beneath; choosing another folder is the one button. */}
                       {buildReady.value && recentFolders.length > 0 && (
-                        <span class="block pb-2" data-testid="recent-projects">
-                          <span class="block px-2 pb-1 text-[11px] text-[var(--text-muted)]">Recent projects</span>
+                        <span class="block pb-3" data-testid="recent-projects">
+                          <span class="block px-2 pb-2 text-sm font-semibold text-[var(--text-primary)]">Recent projects</span>
                           {recentFolders.slice(0, 5).map((p) => (
                             <button
                               key={p}
@@ -496,18 +496,22 @@ export default component$<AppHeaderProps>(
                                 onOpenFolder$?.(p);
                               }}
                               title={p}
-                              class="block w-full px-2 py-1.5 rounded-lg text-left hover:bg-[var(--bg-dropdown-hover)] min-w-0 cursor-pointer border-none bg-transparent"
+                              class="flex w-full items-center gap-3.5 px-2 py-2.5 rounded-xl text-left hover:bg-[var(--bg-dropdown-hover)] min-w-0 cursor-pointer border-none bg-transparent"
                             >
-                              <span class="block truncate text-sm text-[var(--text-dropdown)]">{leafName(p)}</span>
-                              <span dir="rtl" class="block truncate text-left text-xs text-[var(--text-muted)]">
-                                {'\u200e' + displayPath(p)}
+                              <span class="w-9 h-9 shrink-0 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] flex items-center justify-center">
+                                <LuFolderOpen class="h-4 w-4 text-[var(--text-secondary)]" />
+                              </span>
+                              <span class="block min-w-0 flex-1">
+                                <span class="block truncate text-sm text-[var(--text-primary)]">{leafName(p)}</span>
+                                <span dir="rtl" class="block truncate text-left text-xs text-[var(--text-muted)]">
+                                  {'\u200e' + displayPath(p)}
+                                </span>
                               </span>
                             </button>
                           ))}
                         </span>
                       )}
                       <LiquidMetalButton
-                        variant="secondary"
                         disabled={!buildReady.value}
                         testId="choose-project-folder"
                         title={
@@ -515,7 +519,7 @@ export default component$<AppHeaderProps>(
                             ? "Pick any folder on your computer"
                             : "Download Your Own AI Build below to activate projects"
                         }
-                        class="flex w-full items-center justify-center gap-2 px-4 py-2 text-sm"
+                        class="flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm"
                         onClick$={() => {
                           if (!buildReady.value) return;
                           folderMenuOpen.value = false;
