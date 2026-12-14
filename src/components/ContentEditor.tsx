@@ -5,6 +5,7 @@ import type { ChatAction, AttachedFile, AttachedImage } from '../types';
 import LiquidMetalButton from './LiquidMetalButton';
 import { ActionMenu } from './ActionMenu';
 import { AttachmentChips } from './AttachmentChips';
+import { stepSent, type Recall } from '../utils/sentHistory';
 
 interface ContentEditorProps {
   input: Signal<string>;
@@ -27,6 +28,9 @@ interface ContentEditorProps {
   onOpenFolder$?: QRL<(path: string) => void>;
   /** Id of the currently selected AI — when it changes, the editor takes focus. */
   selectedAiId?: string;
+  /** What the person has sent in the open conversation, oldest first: Up and
+   *  Down in the field step through it (utils/sentHistory). */
+  sentMessages?: string[];
 }
 
 export const ContentEditor = component$<ContentEditorProps>((props) => {
@@ -35,6 +39,8 @@ export const ContentEditor = component$<ContentEditorProps>((props) => {
   const contentEditableRef = useSignal<HTMLElement>();
   const hasContent = useSignal(false);
   const lastSyncedInput = useSignal(props.input.value);
+  // Up/Down through what was sent: where the stepping stands (null: not stepping).
+  const recall = useSignal<Recall | null>(null);
   // Tracks the last AI we focused for, so a real switch focuses but the initial
   // mount doesn't double-trigger with the mount-time focus.
   const lastFocusedAiId = useSignal<string | undefined>(undefined);
@@ -242,6 +248,32 @@ export const ContentEditor = component$<ContentEditorProps>((props) => {
       e.preventDefault();
       props.handleSubmit$();
       return;
+    }
+    // Up and Down step through what the person sent in this conversation;
+    // Down past the newest puts back what the field held. Any other use of
+    // the arrows (a draft of several lines, a held modifier, text being
+    // composed) is the caret's.
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing && !props.readOnlyReason) {
+      const step = stepSent(props.sentMessages ?? [], props.input.value, recall.value, e.key === 'ArrowUp' ? 'up' : 'down', isMultiLine.value);
+      if (step) {
+        e.preventDefault();
+        recall.value = step.recall;
+        props.input.value = step.text;
+        // The field is rewritten from the input (the sync task above); the
+        // caret then goes to the end of what is shown.
+        setTimeout(() => {
+          const el = contentEditableRef.value;
+          const sel = window.getSelection();
+          if (!el || !sel) return;
+          el.focus();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }, 0);
+        return;
+      }
     }
     if (e.key === 'Backspace' && props.selectedAction) {
       // No user text yet (only the ZWSP seed) → Backspace removes the action.
