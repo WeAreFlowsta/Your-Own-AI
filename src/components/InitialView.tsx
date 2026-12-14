@@ -110,15 +110,21 @@ export default component$<InitialViewProps>((props) => {
                 <span class="text-xs">{props.continueNote.then}</span>
               </span>
             ) : props.continueState === 'warming' ? (
-              <>
-                <span class="inline-block h-3 w-3 rounded-full border-2 border-[var(--border-subtle)] border-t-[var(--text-secondary)] animate-spin" />
+              // One run of text with the spinner inside it: when a long
+              // title wraps, the spinner stays beside the first word and is
+              // not left alone at the edge.
+              <span class="text-center">
+                <span class="mr-2 inline-block h-3 w-3 rounded-full border-2 border-[var(--border-subtle)] border-t-[var(--text-secondary)] align-[-1px] animate-spin" />
                 Your records are warming up - opening "{props.lastConversationTitle}" in a moment
-              </>
+              </span>
             ) : props.continueState === 'opening' ? (
-              <>
-                <span class="inline-block h-3 w-3 rounded-full border-2 border-[var(--border-subtle)] border-t-[var(--text-secondary)] animate-spin" />
+              // One run of text with the spinner inside it: when a long
+              // title wraps, the spinner stays beside the first word and is
+              // not left alone at the edge.
+              <span class="text-center">
+                <span class="mr-2 inline-block h-3 w-3 rounded-full border-2 border-[var(--border-subtle)] border-t-[var(--text-secondary)] align-[-1px] animate-spin" />
                 Opening "{props.lastConversationTitle}"..
-              </>
+              </span>
             ) : (
               <>&#8635; Continue: {props.lastConversationTitle}</>
             )}
