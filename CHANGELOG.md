@@ -3,6 +3,72 @@
 All notable changes to Your Own AI are documented here. The release workflow
 extracts the entry matching the pushed tag into the GitHub release notes.
 
+## [0.9.7] - 2026-12-14
+
+### Highlights
+- **The project in the header.** The header shows the project's name
+  alone. Its menu is the project at a glance: where it is, a button
+  that opens the folder in your file manager, its recent conversations
+  with the AI that took part, its memory, and Close project. (Projects)
+- **A server of your own that asks for an access key.** Settings,
+  Engines, Your own server asks for a key only when the server wants
+  one. (Your own server)
+- **Up and Down in the message field** step through what you sent in
+  the conversation. (Conversations)
+
+### Projects
+- **The project's name, and one menu for the rest.** The header no
+  longer repeats the folder's path and the permission choice. The menu
+  shows the path, Open folder, recent conversations (pick one to go on
+  with it), the rules file and skills the project brings, Project
+  memory and Close project.
+- **New project.** With no project open, the menu starts with a New
+  project button and lists recent projects by name. A line says what a
+  project is until you have made your first one.
+- **Simple stays Simple.** With the Simple view chosen, a working box no
+  longer shows as Detailed for a moment before it settles.
+- **A refused request is not sent again.** When an online provider
+  refuses a request itself, for example a file it cannot read, the turn
+  stops at the first refusal with the reason. Before, the same request
+  could be sent up to 15 times.
+
+### Your own server
+- **An access key.** If the server asks for a key, the app asks you for
+  it, keeps it on this computer and sends it with every call. A changed
+  key is replaced without disconnecting. Thanks to AlchemicalSpiralizer,
+  whose contribution showed the need and the shape of this.
+- **Which addresses the app connects to.** An https address is taken
+  anywhere. A plain http address is taken on this computer and on your
+  own network, and turned away across the internet, where what you send
+  could be read on the way. A server connected before this rule keeps
+  working, and its line says that it is not private.
+
+### Conversations
+- **Up and Down in the message field.** Up steps back through what you
+  sent in this conversation, Down steps forward, and Down past the
+  newest puts back what the field held.
+
+### How it looks
+- **The startup screen follows your theme.** It shows the app's own mark
+  in your highlight color, on a light or dark background as you chose.
+
+### Online models
+- **GPT-6.3 Astra is the built-in choice for hard, agent and plan
+  work** when the app has no newer catalog to go by.
+- **Pictures a tool returns reach the online model.** In a project, a
+  picture that came back from a tool is now passed on in the form each
+  provider takes. This one needed no update: it was fixed on our side.
+
+### Updates
+- **The updater starts on every Windows install.** On an install whose
+  folder Windows could not resolve (seen on a second drive), no update
+  was ever checked. If the updater still cannot start, the app says that
+  a newer version is out and where to get it.
+
+### Security
+- **Spreadsheet reader updated** (RUSTSEC-2026-0628: a crafted
+  spreadsheet could crash the reader or exhaust memory).
+
 ## [0.9.6] - 2026-12-10
 
 ### Highlights

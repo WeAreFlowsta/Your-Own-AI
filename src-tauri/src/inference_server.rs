@@ -1449,6 +1449,16 @@ fn stand_in_code(body: &[u8]) -> Option<String> {
     .then(|| code.to_string())
 }
 
+/// An online error body that says sending the same request again cannot
+/// help (`"retryable": false`: the provider refused the request itself).
+/// A body that does not say is left to the caller's own judgment.
+fn says_do_not_retry(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("error").and_then(|e| e.get("retryable")).and_then(Value::as_bool))
+        == Some(false)
+}
+
 /// `POST /v1/chat/completions` — resolve the AI, ensure its model is loaded,
 /// prepend the persona, and reverse-proxy to llama-server, streaming the
 /// response straight through.
@@ -1498,6 +1508,18 @@ mod stand_in_tests {
         }
         assert_eq!(stand_in_code(b"not json"), None);
         assert_eq!(stand_in_code(br#"{"error":"plain"}"#), None);
+    }
+
+    #[test]
+    fn only_a_body_that_says_so_stops_the_retries() {
+        use super::says_do_not_retry;
+        assert!(says_do_not_retry(br#"{"error":{"message":"The model's provider refused the request.","code":"provider_rejected","retryable":false,"upstream_status":400,"provider":"google"}}"#));
+        // Busy, timed out, erroring: sending again can help.
+        assert!(!says_do_not_retry(br#"{"error":{"message":"x","code":"provider_busy","retryable":true}}"#));
+        // A body that does not say, or is not ours, changes nothing.
+        assert!(!says_do_not_retry(br#"{"error":{"message":"x","code":"rate_limited"}}"#));
+        assert!(!says_do_not_retry(br#"{"error":"plain"}"#));
+        assert!(!says_do_not_retry(b"not json"));
     }
 }
 
@@ -2242,11 +2264,16 @@ async fn chat_completions(
                 Err(e) => return err(StatusCode::BAD_GATEWAY, &format!("upstream read: {e}"), "upstream_error"),
             };
             // The error goes back as it came, unless another model takes the step.
+            // A failure the service marks as not worth sending again (the
+            // provider refused the request itself) says so in the header the
+            // project program reads: it then stops at once and shows the
+            // cause, where it used to send the same request fifteen times.
             let as_it_came = |bytes: axum::body::Bytes| {
-                Response::builder()
-                    .status(status)
-                    .header(header::CONTENT_TYPE, content_type.clone())
-                    .body(Body::from(bytes))
+                let mut b = Response::builder().status(status).header(header::CONTENT_TYPE, content_type.clone());
+                if says_do_not_retry(&bytes) {
+                    b = b.header("x-should-retry", "false");
+                }
+                b.body(Body::from(bytes))
                     .unwrap_or_else(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e}"), "internal_error"))
             };
             let Some(code) = stand_in_code(&bytes).filter(|_| tried.len() < 2) else {
