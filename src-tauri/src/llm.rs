@@ -7949,8 +7949,8 @@ pub async fn stream_chat_completion(
     } else if external_model.is_some() {
         let base = crate::engine::external_engine_url(&app)
             .ok_or("external_engine_not_configured")?;
-        client
-            .post(format!("{}/v1/chat/completions", base))
+        let key = crate::engine::external_engine_key(&app);
+        crate::engine::with_external_key(client.post(format!("{}/v1/chat/completions", base)), key.as_deref())
             .header("Content-Type", "application/json")
             .json(&request_body)
             .send()
@@ -7975,6 +7975,15 @@ pub async fn stream_chat_completion(
         let error_text = response.text().await.unwrap_or_default();
         println!("[LLM] Error response status: {}", status);
         println!("[LLM] Error response body: {}", error_text);
+        // The person's own server turned the chat away over its access key:
+        // say that and where to put it right, and set the server aside so
+        // the next message is answered on this computer.
+        if external_model.is_some() {
+            if let Some(problem) = crate::engine::key_problem(status, crate::engine::external_engine_key(&app).is_some()) {
+                crate::engine::mark_external_failed();
+                return Err(crate::engine::key_problem_in_chat(problem));
+            }
+        }
         if online_model.is_some() {
             // Relay the proxy's structured error (code: entitlement_required /
             // allowance_exceeded / overage_settlement_failed / auth) so the

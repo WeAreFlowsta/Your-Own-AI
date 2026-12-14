@@ -709,9 +709,12 @@ pub async fn remove_cuda_engine(
 // ── External engine (connect-mode) ─────────────────────────────────────
 // The user can point YOAI at any OpenAI-compatible server they run
 // themselves (a llama.cpp on another box, a vLLM box, a Mac cluster).
-// Chat requests for `external:<id>` models post straight to it - no auth,
-// no billing, the user's own hardware. The URL is user-chosen by design;
-// chat content goes wherever they point it.
+// Chat requests for `external:<id>` models post straight to it - no
+// billing, the user's own hardware, and the server's access key when it
+// asks for one (another Your Own AI with External access on; a llama.cpp
+// or vLLM started with `--api-key`). The URL is user-chosen by design;
+// chat content goes wherever they point it. The need for a key was raised,
+// with a working change, by AlchemicalSpiralizer (pull request 5).
 
 const EXTERNAL_ENGINE_FILE: &str = "external-engine.json";
 
@@ -741,21 +744,130 @@ pub fn external_engine_url(app: &AppHandle) -> Option<String> {
         .map(String::from)
 }
 
+/// The access key saved for the person's own server, if any. It lives
+/// beside the address (as `lan-access.json` keeps this app's own External
+/// access key), goes to that server only, and is never logged and never
+/// returned to the window.
+pub fn external_engine_key(app: &AppHandle) -> Option<String> {
+    let raw = std::fs::read_to_string(external_engine_path(app)?).ok()?;
+    key_from(&serde_json::from_str::<serde_json::Value>(&raw).ok()?)
+}
+
+fn key_from(v: &serde_json::Value) -> Option<String> {
+    v["key"].as_str().map(str::trim).filter(|k| !k.is_empty()).map(String::from)
+}
+
+fn clean_key(key: Option<String>) -> Option<String> {
+    key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
+}
+
+/// The key, when there is one, the way an OpenAI-compatible server reads
+/// it: `Authorization: Bearer <key>`. Every request to the person's server
+/// goes through here.
+pub fn with_external_key(rb: reqwest::RequestBuilder, key: Option<&str>) -> reqwest::RequestBuilder {
+    match key {
+        Some(k) => rb.bearer_auth(k),
+        None => rb,
+    }
+}
+
+/// Why a server turned a request away, when the reason is the key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyProblem {
+    /// It asks for a key and none was given.
+    Needed,
+    /// It did not accept the key that was given.
+    Refused,
+}
+
+impl KeyProblem {
+    pub fn words(self) -> &'static str {
+        match self {
+            KeyProblem::Needed => "This server asks for an access key.",
+            KeyProblem::Refused => "This server did not accept the access key.",
+        }
+    }
+}
+
+/// A 401 or 403 is about the key: missing when none was sent, wrong when one was.
+pub fn key_problem(status: reqwest::StatusCode, sent_key: bool) -> Option<KeyProblem> {
+    (status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN)
+        .then_some(if sent_key { KeyProblem::Refused } else { KeyProblem::Needed })
+}
+
+/// What a chat is told when the person's server turns it away over the
+/// key: the cause and where to put it right.
+pub fn key_problem_in_chat(problem: KeyProblem) -> String {
+    match problem {
+        KeyProblem::Needed => "Your server asks for an access key. Enter it under Settings › Engines › Your own server.".to_string(),
+        KeyProblem::Refused => "Your server did not accept the access key. Enter the current one under Settings › Engines › Your own server.".to_string(),
+    }
+}
+
+/// An address on the person's own network (or this computer): a private or
+/// link-local range, the range Tailscale uses, or a name with no public
+/// suffix. A key goes over plain http only to such an address: anywhere
+/// else it would cross the internet readable by whoever carries it.
+fn on_own_network(base: &str) -> bool {
+    let rest = base.split_once("://").map(|(_, r)| r).unwrap_or(base);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        authority.rsplit_once(':').map(|(h, _)| h).unwrap_or(authority)
+    };
+    let host = host.to_ascii_lowercase();
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                let o = v4.octets();
+                v4.is_loopback() || v4.is_private() || v4.is_link_local() || (o[0] == 100 && (64..128).contains(&o[1]))
+            }
+            std::net::IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80,
+        };
+    }
+    !host.is_empty()
+        && (host == "localhost"
+            || !host.contains('.')
+            || [".local", ".lan", ".home", ".internal", ".home.arpa", ".ts.net"].iter().any(|s| host.ends_with(s)))
+}
+
+/// A key and a plain-http address outside the person's network do not go together.
+fn key_would_travel_in_the_open(base: &str, key: Option<&str>) -> bool {
+    key.is_some() && base.starts_with("http://") && !on_own_network(base)
+}
+
+const KEY_IN_THE_OPEN: &str = "An access key is only sent over http to an address on your own network. For a server elsewhere, use its https address.";
+
+/// A probe that failed: the words for the person, and the key trouble when that is the cause.
+struct ProbeFailure {
+    words: String,
+    key: Option<KeyProblem>,
+}
+
 /// Probe an OpenAI-compatible server: GET /v1/models, return its model ids.
-async fn probe_external(base: &str) -> Result<Vec<String>, String> {
-    let resp = reqwest::Client::new()
-        .get(format!("{}/v1/models", base))
+async fn probe_external(base: &str, key: Option<&str>) -> Result<Vec<String>, ProbeFailure> {
+    let plain = |words: String| ProbeFailure { words, key: None };
+    if key_would_travel_in_the_open(base, key) {
+        return Err(plain(KEY_IN_THE_OPEN.to_string()));
+    }
+    let resp = with_external_key(reqwest::Client::new().get(format!("{}/v1/models", base)), key)
         .timeout(std::time::Duration::from_secs(5))
         .send()
         .await
-        .map_err(|e| format!("unreachable: {}", e))?;
+        .map_err(|e| plain(format!("unreachable: {}", e)))?;
     if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
+        return Err(match key_problem(resp.status(), key.is_some()) {
+            Some(k) => ProbeFailure { words: k.words().to_string(), key: Some(k) },
+            None => plain(format!("HTTP {}", resp.status())),
+        });
     }
     let v: serde_json::Value = resp
         .json()
         .await
-        .map_err(|_| "not an OpenAI-compatible /v1/models response".to_string())?;
+        .map_err(|_| plain("not an OpenAI-compatible /v1/models response".to_string()))?;
     let models = v["data"]
         .as_array()
         .map(|a| {
@@ -791,10 +903,9 @@ fn scan_models(ids: &[String]) -> Vec<ExternalModelInfo> {
 /// responses carry exact `timings`; otherwise wall-clock over the usage
 /// counts. `None` when the server can't generate (still connectable - the
 /// speed just stays unknown).
-async fn bench_external(base: &str, model_id: &str) -> Option<f64> {
+async fn bench_external(base: &str, model_id: &str, key: Option<&str>) -> Option<f64> {
     let started = std::time::Instant::now();
-    let resp = reqwest::Client::new()
-        .post(format!("{}/v1/chat/completions", base))
+    let resp = with_external_key(reqwest::Client::new().post(format!("{}/v1/chat/completions", base)), key)
         .timeout(std::time::Duration::from_secs(60))
         .json(&serde_json::json!({
             "model": model_id,
@@ -830,33 +941,56 @@ pub struct ExternalEngineInfo {
     /// Measured generation speed from the connect-time bench, if any.
     pub tps: Option<f64>,
     pub error: Option<String>,
+    /// An access key is saved for this server. The key itself never goes to the window.
+    pub has_key: bool,
+    /// The server turned the request away over the key: the window then
+    /// shows the key field ("needed": none was sent; "refused": the saved
+    /// or typed one was not accepted).
+    pub key_problem: Option<KeyProblem>,
+}
+
+/// What the config file holds: the address, the key when there is one, and
+/// what routing reads without a network call.
+fn external_config(url: &str, key: Option<&str>, tps: Option<f64>, models: &[String], ctx: Option<u64>) -> String {
+    serde_json::json!({ "url": url, "key": key, "tps": tps, "models": models, "ctx": ctx }).to_string()
 }
 
 /// Connect an external engine: probe it, run the one-shot capability scan
 /// (registry match per model + a timed mini-generation for tokens/sec),
 /// and only save on success. The bench runs ONCE here, not on every status
 /// read - its result is cached in the config file.
+///
+/// A server that turns the probe away over the key is not an error to
+/// show and forget: the answer carries `key_problem`, nothing is saved,
+/// and the window asks for the key.
 #[tauri::command]
-pub async fn set_external_engine(app: AppHandle, url: String) -> Result<ExternalEngineInfo, String> {
+pub async fn set_external_engine(app: AppHandle, url: String, key: Option<String>) -> Result<ExternalEngineInfo, String> {
     let base = normalize_base_url(&url);
     if !base.starts_with("http://") && !base.starts_with("https://") {
         return Err("URL must start with http:// or https://".into());
     }
-    let models = probe_external(&base).await?;
+    let key = clean_key(key);
+    let models = match probe_external(&base, key.as_deref()).await {
+        Ok(m) => m,
+        Err(f) if f.key.is_some() => {
+            return Ok(ExternalEngineInfo {
+                url: None, healthy: false, ctx: None, models: vec![], models_info: vec![], tps: None,
+                error: Some(f.words), has_key: false, key_problem: f.key,
+            });
+        }
+        Err(f) => return Err(f.words),
+    };
     let tps = match models.first() {
-        Some(first) => bench_external(&base, first).await,
+        Some(first) => bench_external(&base, first, key.as_deref()).await,
         None => None,
     };
-    let ctx = probe_external_ctx(&base).await;
+    let ctx = probe_external_ctx(&base, key.as_deref()).await;
     let path = external_engine_path(&app).ok_or("no app data dir")?;
     // Models are cached alongside the url so ROUTING can consider the
     // server without a network probe per request; the status read
     // refreshes this cache whenever the server answers.
-    std::fs::write(
-        &path,
-        serde_json::json!({ "url": base, "tps": tps, "models": models, "ctx": ctx }).to_string(),
-    )
-    .map_err(|e| format!("could not save: {}", e))?;
+    std::fs::write(&path, external_config(&base, key.as_deref(), tps, &models, ctx))
+        .map_err(|e| format!("could not save: {}", e))?;
     log::info!(
         "[Engine] external engine connected: {} ({} models{}{})",
         base,
@@ -865,14 +999,39 @@ pub async fn set_external_engine(app: AppHandle, url: String) -> Result<External
         ctx.map(|c| format!(", {}k window", c / 1024)).unwrap_or_default()
     );
     let models_info = scan_models(&models);
-    Ok(ExternalEngineInfo { url: Some(base), healthy: true, ctx, models, models_info, tps, error: None })
+    Ok(ExternalEngineInfo { url: Some(base), healthy: true, ctx, models, models_info, tps, error: None, has_key: key.is_some(), key_problem: None })
+}
+
+/// A new key for the server that is already connected (its key changed, or
+/// it began to ask for one): tried first, and saved only when the server
+/// accepts it. An empty key removes the saved one the same way.
+#[tauri::command]
+pub async fn set_external_engine_key(app: AppHandle, key: Option<String>) -> Result<ExternalEngineInfo, String> {
+    let url = external_engine_url(&app).ok_or("No server is connected.")?;
+    let key = clean_key(key);
+    if let Err(f) = probe_external(&url, key.as_deref()).await {
+        if f.key.is_none() {
+            return Err(f.words);
+        }
+        // Not accepted: the saved key stays as it was, and the window says so.
+        return Ok(ExternalEngineInfo {
+            url: Some(url), healthy: false, ctx: external_ctx_cached(&app), models: vec![], models_info: vec![],
+            tps: stored_external_tps(&app), error: Some(f.words), has_key: external_engine_key(&app).is_some(), key_problem: f.key,
+        });
+    }
+    let (models, tps) = external_models_cached(&app);
+    let path = external_engine_path(&app).ok_or("no app data dir")?;
+    std::fs::write(&path, external_config(&url, key.as_deref(), tps, &models, external_ctx_cached(&app)))
+        .map_err(|e| format!("could not save: {}", e))?;
+    EXTERNAL_FAILED_AT.store(0, std::sync::atomic::Ordering::SeqCst);
+    log::info!("[Engine] your server's access key was {}", if key.is_some() { "saved" } else { "removed" });
+    Ok(external_engine_info(app).await)
 }
 
 /// The server's context window per slot, from llama.cpp's `/props`
 /// (`default_generation_settings.n_ctx`). Other engines say nothing.
-async fn probe_external_ctx(base: &str) -> Option<u64> {
-    let resp = reqwest::Client::new()
-        .get(format!("{}/props", base))
+async fn probe_external_ctx(base: &str, key: Option<&str>) -> Option<u64> {
+    let resp = with_external_key(reqwest::Client::new().get(format!("{}/props", base)), key)
         .timeout(std::time::Duration::from_secs(5))
         .send()
         .await
@@ -903,25 +1062,26 @@ fn stored_external_tps(app: &AppHandle) -> Option<f64> {
 pub async fn external_engine_info(app: AppHandle) -> ExternalEngineInfo {
     let Some(url) = external_engine_url(&app) else {
         return ExternalEngineInfo {
-            url: None, healthy: false, ctx: None, models: vec![], models_info: vec![], tps: None, error: None,
+            url: None, healthy: false, ctx: None, models: vec![], models_info: vec![], tps: None, error: None, has_key: false, key_problem: None,
         };
     };
     let tps = stored_external_tps(&app);
-    match probe_external(&url).await {
+    let key = external_engine_key(&app);
+    let has_key = key.is_some();
+    match probe_external(&url, key.as_deref()).await {
         Ok(models) => {
-            let ctx = probe_external_ctx(&url).await.or_else(|| external_ctx_cached(&app));
-            // Keep the routing cache current with what the server reports.
+            let ctx = probe_external_ctx(&url, key.as_deref()).await.or_else(|| external_ctx_cached(&app));
+            // Keep the routing cache current with what the server reports;
+            // the saved key stays with it.
             if let Some(p) = external_engine_path(&app) {
-                let _ = std::fs::write(
-                    &p,
-                    serde_json::json!({ "url": &url, "tps": tps, "models": &models, "ctx": ctx }).to_string(),
-                );
+                let _ = std::fs::write(&p, external_config(&url, key.as_deref(), tps, &models, ctx));
             }
             let models_info = scan_models(&models);
-            ExternalEngineInfo { url: Some(url), healthy: true, ctx, models, models_info, tps, error: None }
+            ExternalEngineInfo { url: Some(url), healthy: true, ctx, models, models_info, tps, error: None, has_key, key_problem: None }
         }
-        Err(e) => ExternalEngineInfo {
-            url: Some(url), healthy: false, ctx: external_ctx_cached(&app), models: vec![], models_info: vec![], tps, error: Some(e),
+        Err(f) => ExternalEngineInfo {
+            url: Some(url), healthy: false, ctx: external_ctx_cached(&app), models: vec![], models_info: vec![], tps,
+            error: Some(f.words), has_key, key_problem: f.key,
         },
     }
 }
@@ -957,8 +1117,11 @@ pub async fn external_reachable(app: &AppHandle) -> bool {
     if external_recently_failed() {
         return false;
     }
-    reqwest::Client::new()
-        .get(format!("{}/v1/models", url))
+    let key = external_engine_key(app);
+    if key_would_travel_in_the_open(&url, key.as_deref()) {
+        return false;
+    }
+    with_external_key(reqwest::Client::new().get(format!("{}/v1/models", url)), key.as_deref())
         .timeout(std::time::Duration::from_secs(2))
         .send()
         .await
@@ -997,6 +1160,67 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_saved_key_is_read_trimmed_and_an_empty_one_is_none() {
+        use serde_json::json;
+        assert_eq!(key_from(&json!({ "url": "http://h", "key": " yoai-abc " })).as_deref(), Some("yoai-abc"));
+        assert_eq!(key_from(&json!({ "url": "http://h", "key": "" })), None);
+        assert_eq!(key_from(&json!({ "url": "http://h", "key": null })), None);
+        // A config saved before keys existed has no key field.
+        assert_eq!(key_from(&json!({ "url": "http://h" })), None);
+        assert_eq!(clean_key(Some("  ".into())), None);
+        assert_eq!(clean_key(Some(" k ".into())).as_deref(), Some("k"));
+    }
+
+    #[test]
+    fn the_config_keeps_the_key_with_the_address_and_what_routing_reads() {
+        let saved: serde_json::Value = serde_json::from_str(&external_config("http://h:1", Some("k"), Some(12.5), &["m".to_string()], Some(4096))).unwrap();
+        assert_eq!(saved, serde_json::json!({ "url": "http://h:1", "key": "k", "tps": 12.5, "models": ["m"], "ctx": 4096 }));
+        let none: serde_json::Value = serde_json::from_str(&external_config("http://h:1", None, None, &[], None)).unwrap();
+        assert_eq!(key_from(&none), None);
+    }
+
+    #[test]
+    fn the_key_goes_as_a_bearer_header_and_no_key_sends_none() {
+        let c = reqwest::Client::new();
+        let with = with_external_key(c.get("http://h/v1/models"), Some("yoai-abc")).build().unwrap();
+        assert_eq!(with.headers().get(reqwest::header::AUTHORIZATION).unwrap(), "Bearer yoai-abc");
+        let without = with_external_key(c.get("http://h/v1/models"), None).build().unwrap();
+        assert!(without.headers().get(reqwest::header::AUTHORIZATION).is_none());
+    }
+
+    #[test]
+    fn a_refusal_says_whether_a_key_is_missing_or_wrong() {
+        use reqwest::StatusCode as S;
+        assert_eq!(key_problem(S::UNAUTHORIZED, false), Some(KeyProblem::Needed));
+        assert_eq!(key_problem(S::FORBIDDEN, false), Some(KeyProblem::Needed));
+        assert_eq!(key_problem(S::UNAUTHORIZED, true), Some(KeyProblem::Refused));
+        assert_eq!(key_problem(S::NOT_FOUND, true), None);
+        assert_eq!(key_problem(S::OK, false), None);
+        assert_eq!(serde_json::to_value(KeyProblem::Needed).unwrap(), "needed");
+        assert_eq!(serde_json::to_value(KeyProblem::Refused).unwrap(), "refused");
+        assert!(key_problem_in_chat(KeyProblem::Refused).contains("Settings › Engines › Your own server"));
+    }
+
+    #[test]
+    fn a_key_goes_over_plain_http_only_on_the_persons_own_network() {
+        for own in [
+            "http://192.168.1.20:8000", "http://10.0.0.5", "http://172.16.4.4:8080/v1", "http://127.0.0.1:8080", "http://localhost:8080",
+            "http://169.254.10.1", "http://100.101.102.103:11434", "http://[::1]:8080", "http://[fd12:3456::1]:8000", "http://[fe80::1]:8000",
+            "http://spark:8000", "http://spark.local:8000", "http://box.lan", "http://dgx.tail1234.ts.net:8000", "http://nas.home.arpa",
+        ] {
+            assert!(on_own_network(own), "{own} is on the person's own network");
+            assert!(!key_would_travel_in_the_open(own, Some("k")), "{own}");
+        }
+        for away in ["http://8.8.8.8:8000", "http://example.com:8000", "http://172.32.0.1", "http://100.128.0.1", "http://[2001:db8::1]:8000", "http://user@example.com"] {
+            assert!(!on_own_network(away), "{away} is not on the person's own network");
+            assert!(key_would_travel_in_the_open(away, Some("k")), "{away}");
+            // With no key there is nothing to protect, and https protects it anywhere.
+            assert!(!key_would_travel_in_the_open(away, None));
+            assert!(!key_would_travel_in_the_open(&away.replace("http://", "https://"), Some("k")));
+        }
+    }
 
     #[test]
     fn a_load_waits_for_the_engine_only_while_it_is_close() {

@@ -776,6 +776,7 @@ pub fn run() {
             engine::download_cuda_engine,
             engine::remove_cuda_engine,
             engine::set_external_engine,
+            engine::set_external_engine_key,
             engine::external_engine_info,
             engine::remove_external_engine,
             router::route_model,
