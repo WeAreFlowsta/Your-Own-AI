@@ -57,6 +57,8 @@ interface ChatInputBarProps {
   /** Open a folder for this conversation (Build agent). */
   onOpenFolder$?: QRL<(path: string) => void>;
   theme: 'light' | 'dark';
+  /** See ContentEditor: what Up and Down step through. */
+  sentMessages?: string[];
 }
 
 export const ChatInputBar = component$<ChatInputBarProps>(({
@@ -88,6 +90,7 @@ export const ChatInputBar = component$<ChatInputBarProps>(({
   onAttachFiles$,
   onOpenFolder$,
   theme,
+  sentMessages,
 }) => {
   // Settings > Appearance > "Model chip in chat" - default ON, an explicit
   // opt-out for people who want the Ask row bare. Reacts live to the
@@ -329,6 +332,7 @@ export const ChatInputBar = component$<ChatInputBarProps>(({
         <LiquidMetalBorder borderRadius="1.5rem" theme={theme}>
           <ContentEditor
             input={input}
+            sentMessages={sentMessages}
             handleSubmit$={handleSubmit$}
             isLoading={isLoading}
             currentPlaceholder={currentPlaceholder}

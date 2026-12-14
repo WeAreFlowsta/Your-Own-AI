@@ -9,6 +9,7 @@ import ConversationView from './ConversationView';
 import SelectionRemember from './SelectionRemember';
 import { ChatInputBar, type ReplyOffer } from './ChatInputBar';
 import { lastKnownEntitled } from '../utils/entitlement';
+import { sentTexts } from '../utils/sentHistory';
 import { Message, SelectedAiModel, ChatAction, AttachedFile, AttachedImage } from '../types';
 
 type SidePanelContent = { messageId: string; codeString: string; language: string; } | null;
@@ -355,6 +356,7 @@ export default component$<ChatContainerProps>((props) => {
           onToolsPermission$={props.onToolsPermission$}
           onToolsAction$={props.onToolsAction$}
           input={props.input}
+          sentMessages={sentTexts(messages)}
           handleSubmit$={props.handleSubmit$}
           isLoading={props.isLoading}
           aiSwitchLocked={props.aiSwitchLocked}
