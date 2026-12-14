@@ -7,6 +7,7 @@ mod memory_rows;          // typed, dated, sealed memory rows at scope anchors (
 #[cfg(test)]
 mod spawn_guard;          // no program start without the no-window flag (Windows consoles)
 mod project_identity;     // a folder's project id: git root commit / id file / path hash
+mod project_overview;     // a project at a glance for its menu: recent conversations and kept items, from what this computer holds
 mod memory_delete;        // what goes with a conversation, an AI, and all of memory
 mod memory_health;        // health turns are never given to an AI that answers off this computer
 mod machine;              // the whole-machine check every background job asks
@@ -742,6 +743,8 @@ pub fn run() {
             memory_slot::memory_grades,
             memory_slot::memory_helper_needed,
             project_identity::project_identity_for,
+            project_overview::project_overview,
+            project_overview::open_project_folder,
             tool_sessions::conversation_project_folder,
             project_identity::save_rules_as_agents_md,
             vault_escrow::vault_escrow_restore,

@@ -637,6 +637,25 @@ fn held(app: &tauri::AppHandle, key: &[u8; 32]) -> Vec<Item> {
     items(&crate::memory_rows::read_cache(app, key, SCOPE))
 }
 
+/// Every item as a project's overview reads it (`project_overview.rs`).
+/// Nothing when memory is not unlocked yet.
+pub(crate) fn kept_for_overview(app: &tauri::AppHandle) -> Vec<crate::project_overview::Kept> {
+    let Ok(key) = data_key(app) else { return Vec::new() };
+    held(app, &key)
+        .into_iter()
+        .map(|i| crate::project_overview::Kept {
+            project: match &i.meta.audience {
+                Audience::Project { project } => Some(project.clone()),
+                _ => None,
+            },
+            live: matches!(i.meta.state, ItemState::Current | ItemState::Open) && !i.row.deleted,
+            id: i.row.id,
+            text: i.row.text,
+            as_of: i.row.as_of,
+        })
+        .collect()
+}
+
 /// An item as the page sees it.
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]

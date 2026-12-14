@@ -2,6 +2,7 @@ import { MEMORY_SHARED_EVENT, type MemorySharedDetail } from "../../components/m
 import { LOOK_FURTHER } from "../../utils/openOffer";
 import { lastKnownEntitled } from "../../utils/entitlement";
 import { toggleAgentView } from "../../utils/agentView";
+import { RESUME_EVENT } from "../../utils/projectOverview";
 /**
  * Chat Page (Qwik City route) - Main conversation interface
  * Migrated from React ChatPage.tsx
@@ -1397,7 +1398,14 @@ export default component$(() => {
   });
 
   // eslint-disable-next-line qwik/no-use-visible-task
-  useVisibleTask$(() => {
+  useVisibleTask$(({ cleanup }) => {
+    // A conversation chosen in the project's menu while this page is open.
+    const onResume = (e: Event) => {
+      const target = (e as CustomEvent).detail as { hash?: string; agentKey?: string; title?: string } | undefined;
+      if (target?.hash && target?.agentKey) void resumeConversation({ hash: target.hash, agentKey: target.agentKey, title: target.title });
+    };
+    window.addEventListener(RESUME_EVENT, onResume);
+    cleanup(() => window.removeEventListener(RESUME_EVENT, onResume));
     try {
       if (sessionStorage.getItem("open-conversations")) {
         sessionStorage.removeItem("open-conversations");
@@ -2484,7 +2492,7 @@ export default component$(() => {
     }
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      const selected = await open({ directory: true, title: "Choose the project's folder" });
+      const selected = await open({ directory: true, title: "New project: choose its folder" });
       if (typeof selected === "string" && selected) openFolderGuarded(selected);
     } catch (err) {
       console.error("[ChatPage] Folder picker error:", err);
@@ -2694,9 +2702,7 @@ export default component$(() => {
           onCloseFolder$={handleCloseFolder}
           folderPendingPermission={agentState.mode === "tools" ? null : agentState.pendingPermissionId}
           folderLastFinishedAt={agentState.mode === "tools" ? null : agentState.lastFinishedAt}
-          permissionMode={agentState.permissionMode}
-          onSetPermissionMode$={setPermissionMode$}
-          autoPermissionsSupported={agentState.autoPermissionsSupported}
+          rulesFile={agentState.rulesFile?.name}
           buildInstalled={buildInstalled.value}
           recentFolders={recentFolders.value}
           onOpenFolder$={openFolderGuarded}
@@ -3666,7 +3672,7 @@ export default component$(() => {
           }
           try {
             const { open } = await import("@tauri-apps/plugin-dialog");
-            const selected = await open({ directory: true, title: "Choose the project's folder" });
+            const selected = await open({ directory: true, title: "New project: choose its folder" });
             if (typeof selected === "string" && selected) {
               rememberConversationFolder(ask.hash, selected);
               await openFolder$(selected);
