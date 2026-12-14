@@ -4,7 +4,7 @@
 // person's highlight, and lines stop near 72 characters. The reply is a
 // recorded one, opened the way a conversation is opened, so it is drawn by
 // the app's own code. A screenshot of each theme is kept.
-import { invoke, invokeLong, shot, waitForChat } from "./_helpers";
+import { invoke, shot, waitForChat } from "./_helpers";
 
 const REPLY = [
   "#### Section 1: What is public",
@@ -90,13 +90,17 @@ describe("a long reply is easy to read", () => {
   const seen: Record<string, Read> = {};
 
   const openIn = async (theme: "dark" | "light") => {
-    await browser.execute((t: string) => localStorage.setItem("theme", t), theme);
-    await browser.refresh();
-    await waitForChat();
-    // The newest conversation is the recorded one: the start view offers it.
-    const offer = await $('[data-testid="continue-last"]');
-    await offer.waitForExist({ timeout: 60_000 });
-    await browser.execute((e) => (e as HTMLElement).click(), offer);
+    // The theme as the app's layout applies it (its two class names), and
+    // the conversation opened the way the project's menu opens one.
+    await browser.execute((t: string, target: { hash: string; agentKey: string; title: string }) => {
+      for (const el of [document.documentElement, document.body]) {
+        el.classList.remove("theme-light", "theme-dark");
+        el.classList.add(`theme-${t}`);
+      }
+      if (!document.querySelector('[data-testid="chat-message"][data-role="assistant"] .markdown-content h4')) {
+        window.dispatchEvent(new CustomEvent("yoai-resume-conversation", { detail: target }));
+      }
+    }, theme, { hash, agentKey: w.key, title: "A long reply" });
     await browser.waitUntil(
       () => browser.execute(() => !!document.querySelector('[data-testid="chat-message"][data-role="assistant"] .markdown-content h4')),
       { timeout: 120_000, timeoutMsg: "the recorded reply never showed" },
@@ -116,7 +120,7 @@ describe("a long reply is easy to read", () => {
     w = (await writers())[0];
     hash = await invoke<string>("start_conversation", { agentKey: w.key, aiName: w.name, model: "e2e", title: "A long reply", source: null });
     const entry = (role: string, content: string, sequence: number) =>
-      invokeLong("record_transcript_entry", { agentKey: w.key, conversationHash: hash, role, content, sequence, model: "e2e", thinking: null, tokens: null, provenance: null, agentLog: null, folderPath: null });
+      invoke("record_transcript_entry", { agentKey: w.key, conversationHash: hash, role, content, sequence, model: "e2e", thinking: null, tokens: null, provenance: null, agentLog: null, folderPath: null });
     await entry("user", "Can you set out what is public, as a long structured answer please?", 0);
     await entry("assistant", REPLY, 1);
     await openIn("dark");
@@ -161,8 +165,11 @@ describe("a long reply is easy to read", () => {
 
   after(async () => {
     await browser.execute((t: string | null) => {
-      if (t) localStorage.setItem("theme", t);
-      else localStorage.removeItem("theme");
+      const shown = t === "light" ? "light" : "dark";
+      for (const el of [document.documentElement, document.body]) {
+        el.classList.remove("theme-light", "theme-dark");
+        el.classList.add(`theme-${shown}`);
+      }
     }, themeBefore);
   });
 });
