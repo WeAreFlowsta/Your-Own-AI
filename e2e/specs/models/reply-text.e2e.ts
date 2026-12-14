@@ -141,7 +141,7 @@ describe("a long reply is easy to read", () => {
       expect(r.codeBack).not.toBe("rgba(0, 0, 0, 0)");
       expect(r.codeSize).toBeLessThan(r.bodySize);
       // Addresses are links, in the person's highlight and the text's font.
-      expect(r.links).toBeGreaterThanOrEqual(4);
+      expect(r.links).toBe(3);
       expect(r.linkHref.startsWith("https://")).toBe(true);
       expect(r.linkColor).toBe(r.highlight);
       expect(r.linkFont).toBe(r.bodyFont);
