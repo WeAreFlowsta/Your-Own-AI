@@ -306,7 +306,10 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
     headline,
     showChanges,
   }) => {
-    const view = useSignal<AgentView>("detailed");
+    // Read the saved choice before the first paint: a box that began as
+    // Detailed and switched a moment later showed every row for an instant
+    // to a person who had chosen Simple (field, 2026-12-14).
+    const view = useSignal<AgentView>(() => getAgentView(surface));
     const openOutputs = useSignal<Record<string, boolean>>({});
     const openFamilies = useSignal<Record<string, boolean>>({});
     const openThoughts = useSignal<Record<string, boolean>>({});

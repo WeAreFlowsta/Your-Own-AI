@@ -48,7 +48,8 @@ const PANEL =
 
 export default component$<ProjectControlsProps>((props) => {
   const open = useSignal<"context" | "permissions" | null>(null);
-  const view = useSignal<AgentView>("detailed");
+  // The saved choice from the first paint, not Detailed and then a switch.
+  const view = useSignal<AgentView>(() => getAgentView("project"));
   /** The choice was changed while this session was open. */
   const changed = useSignal(false);
 
