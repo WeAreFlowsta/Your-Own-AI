@@ -199,8 +199,8 @@ describe("the controls under a project's composer", () => {
     await press("project-permission-auto");
     await browser.waitUntil(async () => (await mode()) === "auto", { timeout: 20_000, timeoutMsg: "the choice did not change" });
     expect((await (await $('[data-testid="project-permissions-panel"]')).getText())).toContain("Ordinary work in this folder runs without asking");
-    // The header shows the same choice.
-    await browser.waitUntil(async () => ((await (await $('[data-testid="project-pill"]')).getText()) || "").toLowerCase().includes("auto"), { timeout: 20_000, timeoutMsg: "the header did not show Auto" });
+    // The header's project name does not repeat the choice: it lives here.
+    expect(((await (await $('[data-testid="project-pill"]')).getText()) || "").toLowerCase()).not.toContain("auto");
     await press("project-permission-ask");
     await browser.waitUntil(async () => (await mode()) === "ask", { timeout: 20_000 });
     await browser.execute(() => (document.querySelector('[data-testid="project-controls"] > button[aria-label="Close"]') as HTMLElement | null)?.click());

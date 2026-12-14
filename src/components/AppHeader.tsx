@@ -25,14 +25,12 @@ import {
   LuBrain,
   LuDownload,
   LuCloud,
-  LuX,
-  LuRotateCw,
   LuPuzzle,
 } from "@qwikest/icons/lucide";
 
 import { ThemeContext, type AppTheme } from "../routes/layout";
 import type { ThemeChoice } from "../utils/appearance";
-import { PERMISSION_HINTS } from "../utils/projectContext";
+import { displayPath, leafName } from "../utils/projectOverview";
 import {
   fetchUsage,
   formatUsage,
@@ -42,6 +40,7 @@ import {
 } from "../utils/usagePrefs";
 
 import LiquidMetalButton from "./LiquidMetalButton";
+import ProjectMenu from "./ProjectMenu";
 import { Callout } from "./Callout";
 import logoLight from "../assets/logo-light.svg";
 import logo from "../assets/logo.svg";
@@ -93,14 +92,8 @@ interface AppHeaderProps {
   folderLastFinishedAt?: number | null;
   /** Close the workspace (the route confirms first if the agent is mid-task). */
   onCloseFolder$?: QRL<() => void>;
-  /** This project's permission mode (ask = default; auto = ordinary project
-   *  work runs unasked, every decision still recorded). */
-  permissionMode?: 'ask' | 'auto' | 'all';
-  /** Switch this project's permission mode (remembered for the folder). */
-  onSetPermissionMode$?: QRL<(mode: 'ask' | 'auto' | 'all') => void>;
-  /** Installed agent supports Auto (v0.2.0+); false disables the Auto
-   *  button and points at the update card in Settings > Components. */
-  autoPermissionsSupported?: boolean;
+  /** The rules file the project's AI reads, when it has one (shown in the project's menu). */
+  rulesFile?: string;
   /** Build is installed - the workspace slot only exists then. */
   buildInstalled?: boolean;
   /** Recent workspaces, most-recent-first, for the slot's menu. */
@@ -113,18 +106,6 @@ interface AppHeaderProps {
   onOpenConversations$?: QRL<() => void>;
 }
 
-/** Home-shortened path for the slot ("~/Projects/Website"). */
-function displayPath(p: string): string {
-  return p.replace(/^\/(home|Users)\/[^/]+/, '~');
-}
-
-/** The project's leaf name - how people think of it ("Website"). */
-function leafName(p: string): string {
-  return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
-}
-
-/** The agent rail's metal gradient - ties this menu to the same family. */
-const METAL_H = "linear-gradient(90deg, #cfd8dc 0%, #59c9ff 45%, #7e99a6 100%)";
 
 
 export default component$<AppHeaderProps>(
@@ -141,9 +122,7 @@ export default component$<AppHeaderProps>(
     folderPendingPermission = null,
     folderLastFinishedAt = null,
     onCloseFolder$,
-    permissionMode = 'ask',
-    onSetPermissionMode$,
-    autoPermissionsSupported = true,
+    rulesFile,
     buildInstalled = false,
     recentFolders = [],
     onOpenFolder$,
@@ -423,50 +402,12 @@ export default component$<AppHeaderProps>(
                             : 'done'}
                   </span>
                 )}
-                {/* Full path when there's room, keeping the leaf end when
-                    there isn't (rtl clip = ellipsis at the start). */}
-                <span
-                  dir="rtl"
-                  class="truncate max-w-[130px] sm:max-w-[240px] xl:max-w-[420px]"
-                >
-                  {'‎' + displayPath(folderPath)}
+                {/* The project's name. Where it is, what it brings and how to
+                    close it are in its menu: the path was the long part,
+                    and it was on screen twice once the menu opened. */}
+                <span class="truncate max-w-[130px] sm:max-w-[200px] xl:max-w-[260px] font-medium" data-testid="project-pill-name">
+                  {leafName(folderPath)}
                 </span>
-                {permissionMode !== 'ask' && (
-                  <span
-                    class="shrink-0 rounded-full border border-[var(--border-subtle)] px-1.5 text-[10px] uppercase tracking-wide text-[var(--text-muted)]"
-                    title={
-                      permissionMode === 'all'
-                        ? 'Approve everything: nothing asks; every action is in your records'
-                        : 'Auto permissions: ordinary work inside this folder runs without asking; every decision is in your records'
-                    }
-                  >
-                    {permissionMode === 'all' ? 'all' : 'auto'}
-                  </span>
-                )}
-                {projectSkills.value.length > 0 && (
-                  <span
-                    class="shrink-0 rounded-full border border-[var(--border-subtle)] px-1.5 text-[10px] text-[var(--text-secondary)]"
-                    title={`This project brings its own skills: ${projectSkills.value.join(', ')}`}
-                  >
-                    {projectSkills.value.length} skill{projectSkills.value.length === 1 ? '' : 's'}
-                  </span>
-                )}
-                {folderStatus === 'stopped' && (
-                  <span class="text-red-500 font-medium shrink-0">stopped</span>
-                )}
-                {onCloseFolder$ && (
-                  <button
-                    type="button"
-                    onClick$={(e) => {
-                      e.stopPropagation();
-                      onCloseFolder$();
-                    }}
-                    title="Close this project"
-                    class="ml-0.5 shrink-0 text-[var(--btn-secondary-text)] hover:text-[var(--text-primary)] leading-none"
-                  >
-                    &times;
-                  </button>
-                )}
                 {workspaceMenuOpen.value && (
                   <>
                     <span
@@ -476,134 +417,17 @@ export default component$<AppHeaderProps>(
                         workspaceMenuOpen.value = false;
                       }}
                     />
-                    <span
-                      class="absolute right-0 top-full mt-2 w-80 rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] shadow-lg z-50 overflow-hidden block cursor-default text-left"
-                      onClick$={(e) => e.stopPropagation()}
-                    >
-                      {/* Identity: the project as a thing - leaf name first,
-                          path second, status in words (the chip's dot alone
-                          explains nothing). */}
-                      <span class="block px-4 pt-3.5 pb-3">
-                        <span class="flex items-center gap-2.5">
-                          <LuFolderOpen class="h-5 w-5 shrink-0 opacity-70 text-[var(--text-secondary)]" />
-                          <span class="block min-w-0 flex-1">
-                            <span class="block truncate text-sm font-semibold text-[var(--text-primary)]">
-                              {leafName(folderPath)}
-                            </span>
-                            <span dir="rtl" class="block truncate text-[11px] text-[var(--text-muted)]">
-                              {'\u200e' + displayPath(folderPath)}
-                            </span>
-                          </span>
-                        </span>
-                        <span class="mt-2 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                          <span
-                            class={`w-2 h-2 rounded-full shrink-0 ${
-                              folderStatus === 'stopped'
-                                ? 'bg-red-500'
-                                : folderStatus === 'starting'
-                                  ? 'bg-orange-500 animate-pulse'
-                                  : folderStatus === 'working'
-                                    ? 'bg-green-500 animate-pulse'
-                                    : 'bg-green-500'
-                            }`}
-                          />
-                          <span>
-                            {folderStatus === 'stopped'
-                              ? 'Stopped - reopen to keep working'
-                              : folderStatus === 'starting'
-                                ? 'Starting up - ready in a few seconds'
-                                : folderStatus === 'working'
-                                  ? 'Working in this folder right now'
-                                  : 'Ready - your AI can read and change files here'}
-                          </span>
-                        </span>
-                        {folderStatus === 'stopped' && onOpenFolder$ && (
-                          <LiquidMetalButton
-                            class="mt-2.5 flex w-full items-center justify-center gap-1.5 px-3 py-1.5 text-xs"
-                            onClick$={() => {
-                              workspaceMenuOpen.value = false;
-                              onOpenFolder$(folderPath);
-                            }}
-                          >
-                            <LuRotateCw class="h-3.5 w-3.5" />
-                            Reopen project
-                          </LiquidMetalButton>
-                        )}
-                      </span>
-                      <span
-                        class="block h-[2px] opacity-60"
-                        style={{ background: METAL_H }}
-                      />
-                      {onSetPermissionMode$ && (
-                        <span class="block px-4 py-3 border-b border-[var(--border-subtle)]">
-                          <span class="block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1.5">
-                            Permissions
-                          </span>
-                          {autoPermissionsSupported ? (
-                            <>
-                              <span class="flex rounded-full border border-[var(--border-subtle)] overflow-hidden">
-                                {(['ask', 'auto', 'all'] as const).map((mode, i) => (
-                                  <button
-                                    key={mode}
-                                    type="button"
-                                    onClick$={() => onSetPermissionMode$(mode)}
-                                    class={`flex-1 py-1.5 text-xs ${i > 0 ? 'border-l border-[var(--border-subtle)]' : ''} ${
-                                      permissionMode === mode
-                                        ? 'bg-[var(--bg-dropdown-hover)] text-[var(--text-primary)] font-medium'
-                                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:bg-[var(--bg-dropdown-hover)] cursor-pointer'
-                                    }`}
-                                  >
-                                    {mode === 'ask' ? 'Ask' : mode === 'auto' ? 'Auto' : 'Everything'}
-                                  </button>
-                                ))}
-                              </span>
-                              {/* The ACTIVE mode's one-liner, always visible -
-                                  this used to hide in hover tooltips. */}
-                              <span class="block mt-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
-                                {PERMISSION_HINTS[permissionMode]}
-                              </span>
-                            </>
-                          ) : (
-                            <span class="block text-[11px] leading-snug text-[var(--text-muted)]">
-                              Ask is on. Auto needs a newer Your Own AI Build -
-                              update it in Settings &gt; Components, then reopen
-                              the project.
-                            </span>
-                          )}
-                        </span>
-                      )}
-                      <span class="grid grid-cols-2 gap-2 p-3">
-                        <button
-                          type="button"
-                          data-testid="open-project-memory"
-                          onClick$={() => {
-                            workspaceMenuOpen.value = false;
-                            // Memory opens on this project.
-                            void import("../utils/memoryProject").then(async ({ openProjectMemory }) => {
-                              await openProjectMemory(folderPath);
-                              await nav("/your-memory/");
-                            });
-                          }}
-                          class={`flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-3.5 text-xs text-[var(--text-dropdown)] hover:bg-[var(--bg-dropdown-hover)] active:scale-[0.98] cursor-pointer ${onCloseFolder$ ? '' : 'col-span-2'}`}
-                        >
-                          <LuBrain class="h-5 w-5 opacity-70" />
-                          Project memory
-                        </button>
-                        {onCloseFolder$ && (
-                          <button
-                            type="button"
-                            onClick$={() => {
-                              workspaceMenuOpen.value = false;
-                              onCloseFolder$();
-                            }}
-                            class="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-3.5 text-xs text-[var(--text-dropdown)] hover:bg-[var(--bg-dropdown-hover)] hover:text-red-500 hover:border-red-500/40 active:scale-[0.98] cursor-pointer"
-                          >
-                            <LuX class="h-5 w-5 opacity-70" />
-                            Close project
-                          </button>
-                        )}
-                      </span>
-                    </span>
+                    <ProjectMenu
+                      folderPath={folderPath}
+                      status={folderStatus}
+                      skills={projectSkills.value}
+                      rulesFile={rulesFile}
+                      onReopen$={onOpenFolder$}
+                      onClose$={onCloseFolder$}
+                      onDone$={$(() => {
+                        workspaceMenuOpen.value = false;
+                      })}
+                    />
                   </>
                 )}
               </span>
@@ -636,6 +460,7 @@ export default component$<AppHeaderProps>(
                     }
                   }}
                   variant="secondary"
+                  testId="projects-button"
                   class="flex items-center justify-center w-9 h-9 cursor-pointer relative"
                   title={
                     buildDownloading.value
@@ -654,65 +479,52 @@ export default component$<AppHeaderProps>(
                       class="fixed inset-0 z-[45]"
                       onClick$={() => (folderMenuOpen.value = false)}
                     />
-                    <span class="absolute right-0 top-full mt-2 w-[26rem] max-w-[92vw] rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] p-3 shadow-lg z-50 block">
-                      {/* The picker: one big deliberate act, recents beside it. */}
-                      <span class="grid grid-cols-2 gap-3 block">
-                        <button
-                          type="button"
-                          disabled={!buildReady.value}
-                          title={
-                            buildReady.value
-                              ? "Pick any folder on your computer"
-                              : "Download Your Own AI Build below to activate projects"
-                          }
-                          onClick$={() => {
-                            folderMenuOpen.value = false;
-                            onBrowseFolder$?.();
-                          }}
-                          class={`flex flex-col items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-6 text-sm text-[var(--text-dropdown)] ${
-                            buildReady.value
-                              ? "hover:bg-[var(--bg-dropdown-hover)] cursor-pointer"
-                              : "opacity-40 cursor-default"
-                          }`}
-                        >
-                          <LuFolderOpen class="h-8 w-8 opacity-80" />
-                          <span class="text-center leading-snug">
-                            Choose the
-                            <br />
-                            project's folder
-                          </span>
-                        </button>
-                        <span class="flex flex-col min-w-0 block">
-                          <span class="block px-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                            Recent projects
-                          </span>
-                          {buildReady.value && recentFolders.length > 0 ? (
-                            recentFolders.slice(0, 5).map((p) => (
-                              <button
-                                key={p}
-                                type="button"
-                                onClick$={() => {
-                                  folderMenuOpen.value = false;
-                                  onOpenFolder$?.(p);
-                                }}
-                                title={p}
-                                class="flex w-full items-center gap-2 px-2 py-1.5 rounded-lg text-sm text-[var(--text-dropdown)] hover:bg-[var(--bg-dropdown-hover)] min-w-0"
-                              >
-                                <LuFolderOpen class="h-3.5 w-3.5 shrink-0 opacity-50" />
-                                <span dir="rtl" class="truncate">
-                                  {'‎' + displayPath(p)}
-                                </span>
-                              </button>
-                            ))
-                          ) : (
-                            <span class="block px-2 py-1.5 text-xs text-[var(--text-muted)]">
-                              {buildReady.value
-                                ? "Projects you open will gather here."
-                                : "Your recent projects will appear here."}
-                            </span>
-                          )}
+                    <span class="absolute right-0 top-full mt-2 w-[22.5rem] max-w-[92vw] rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] p-3 shadow-lg z-50 block" data-testid="projects-menu">
+                      {/* Reopening is the common act, so the recent projects
+                          come first, each by its name with where it is
+                          beneath; choosing another folder is one button. */}
+                      {buildReady.value && recentFolders.length > 0 && (
+                        <span class="block pb-2" data-testid="recent-projects">
+                          <span class="block px-2 pb-1 text-[11px] text-[var(--text-muted)]">Recent projects</span>
+                          {recentFolders.slice(0, 5).map((p) => (
+                            <button
+                              key={p}
+                              type="button"
+                              data-testid="recent-project"
+                              onClick$={() => {
+                                folderMenuOpen.value = false;
+                                onOpenFolder$?.(p);
+                              }}
+                              title={p}
+                              class="block w-full px-2 py-1.5 rounded-lg text-left hover:bg-[var(--bg-dropdown-hover)] min-w-0 cursor-pointer border-none bg-transparent"
+                            >
+                              <span class="block truncate text-sm text-[var(--text-dropdown)]">{leafName(p)}</span>
+                              <span dir="rtl" class="block truncate text-left text-xs text-[var(--text-muted)]">
+                                {'\u200e' + displayPath(p)}
+                              </span>
+                            </button>
+                          ))}
                         </span>
-                      </span>
+                      )}
+                      <LiquidMetalButton
+                        variant="secondary"
+                        disabled={!buildReady.value}
+                        testId="choose-project-folder"
+                        title={
+                          buildReady.value
+                            ? "Pick any folder on your computer"
+                            : "Download Your Own AI Build below to activate projects"
+                        }
+                        class="flex w-full items-center justify-center gap-2 px-4 py-2 text-sm"
+                        onClick$={() => {
+                          if (!buildReady.value) return;
+                          folderMenuOpen.value = false;
+                          onBrowseFolder$?.();
+                        }}
+                      >
+                        <LuFolderOpen class="h-4 w-4" />
+                        Choose a folder…
+                      </LiquidMetalButton>
 
                       {/* Installed but behind the version this app ships:
                           the update lives HERE too - the folder menu is where
