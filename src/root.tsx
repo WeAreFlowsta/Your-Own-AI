@@ -5,6 +5,7 @@ import {
 } from "@builder.io/qwik-city";
 
 import "./index.css";
+import ThinkingMark from "./components/ThinkingMark";
 
 export default component$(() => {
   return (
@@ -32,8 +33,6 @@ export default component$(() => {
             })();
           `}
         />
-        {/* Loading overlay animation */}
-        <style dangerouslySetInnerHTML="@keyframes app-spin{to{transform:rotate(360deg)}}" />
       </head>
       <body lang="en" class="theme-dark" style="background-color:#000000">
         <div
@@ -41,10 +40,13 @@ export default component$(() => {
           style="position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:#000000;transition:opacity 0.3s ease"
         >
           <div style="display:flex;flex-direction:column;align-items:center">
-            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" style="animation:app-spin 1s linear infinite">
-              <circle cx="12" cy="12" r="10" stroke="#4e5cde" stroke-width="2.5" stroke-dasharray="31.4 31.4" stroke-linecap="round" />
-            </svg>
-            <div id="app-loading-text" style="margin-top:16px;color:#888;font-family:'Plus Jakarta Sans',system-ui,sans-serif;font-size:14px">
+            {/* The app's own mark, in the person's theme and highlight (the
+                one shown while an AI is created). The color here is what it
+                is drawn in for the instant before the stylesheet arrives. */}
+            <span style="display:flex;color:var(--highlight-solid,#38bdf8)">
+              <ThinkingMark size={48} kind="loading" />
+            </span>
+            <div id="app-loading-text" style="margin-top:16px;color:var(--text-secondary,#888);font-family:'Plus Jakarta Sans',system-ui,sans-serif;font-size:14px">
               Loading your AIs...
             </div>
             {/* Startup-failure escape hatch: if the app never finishes
@@ -53,18 +55,18 @@ export default component$(() => {
                 report WITHOUT reaching Settings. Pure vanilla + the global
                 Tauri API, so nothing about it depends on the frozen app. */}
             <div id="app-loading-help" style="display:none;margin-top:28px;max-width:340px;text-align:center;font-family:'Plus Jakarta Sans',system-ui,sans-serif">
-              <div style="color:#aaa;font-size:13px;line-height:1.5">
+              <div style="color:var(--text-secondary,#aaa);font-size:13px;line-height:1.5">
                 This is taking longer than usual. Some antivirus tools block
                 Your Own AI from starting. You can save a diagnostic report to
                 send to support - it works even when the app won't open.
               </div>
-              <button id="app-loading-diag-btn" style="margin-top:14px;padding:8px 18px;border:1px solid #4e5cde;border-radius:9px;background:transparent;color:#c7ccf5;font-size:13px;cursor:pointer">
+              <button id="app-loading-diag-btn" style="margin-top:14px;padding:8px 18px;border:1px solid var(--highlight-solid,#4e5cde);border-radius:9px;background:transparent;color:var(--text-primary,#c7ccf5);font-size:13px;cursor:pointer">
                 Save a diagnostic report
               </button>
-              <button id="app-loading-copy-btn" style="margin-top:10px;margin-left:8px;padding:8px 18px;border:1px solid #555;border-radius:9px;background:transparent;color:#aaa;font-size:13px;cursor:pointer">
+              <button id="app-loading-copy-btn" style="margin-top:10px;margin-left:8px;padding:8px 18px;border:1px solid var(--border-input,#555);border-radius:9px;background:transparent;color:var(--text-secondary,#aaa);font-size:13px;cursor:pointer">
                 Copy to clipboard
               </button>
-              <div id="app-loading-diag-result" style="margin-top:12px;color:#888;font-size:12px;line-height:1.5;word-break:break-all"></div>
+              <div id="app-loading-diag-result" style="margin-top:12px;color:var(--text-muted,#888);font-size:12px;line-height:1.5;word-break:break-all"></div>
             </div>
           </div>
         </div>

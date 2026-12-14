@@ -25,9 +25,11 @@ export default component$<{ size?: number; kind?: MarkKind; class?: string }>(({
       data-kind={kind}
       aria-hidden="true"
     >
-      <circle class="thinking-mark-dot" cx="12" cy="12" r="3.2" />
-      <circle class="thinking-mark-ring thinking-mark-ring-1" cx="12" cy="12" r="6.6" />
-      <circle class="thinking-mark-ring thinking-mark-ring-2" cx="12" cy="12" r="10.4" />
+      {/* The attributes are what the mark is before the stylesheet is
+          read (the startup screen); the stylesheet's rules outrank them. */}
+      <circle class="thinking-mark-dot" cx="12" cy="12" r="3.2" fill="currentColor" />
+      <circle class="thinking-mark-ring thinking-mark-ring-1" cx="12" cy="12" r="6.6" fill="none" stroke="currentColor" />
+      <circle class="thinking-mark-ring thinking-mark-ring-2" cx="12" cy="12" r="10.4" fill="none" stroke="currentColor" />
     </svg>
   );
 });
