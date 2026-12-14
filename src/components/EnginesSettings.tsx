@@ -31,6 +31,8 @@ interface ExternalEngineInfo {
   has_key?: boolean;
   /** The server turned the request away over the key: none sent, or not accepted. */
   key_problem?: "needed" | "refused" | null;
+  /** Plain http across the internet, on a server connected before such addresses were turned away. */
+  open?: boolean;
 }
 
 interface EngineStatus {
@@ -656,7 +658,7 @@ export default component$(() => {
                           external.value.tps ? ` · ~${Math.round(external.value.tps)} tok/s measured` : ""
                         }${
                           external.value.ctx ? ` · ${Math.round(external.value.ctx / 1024)}k window` : ""
-                        }${external.value.has_key ? " · access key saved" : ""}`
+                        }${external.value.has_key ? " · access key saved" : ""}${external.value.open ? " · not private (plain http)" : ""}`
                       : external.value.key_problem
                         ? `- ${external.value.error ?? "This server asks for an access key."}`
                         : `- unreachable${external.value.error ? ` (${external.value.error})` : ""}`}

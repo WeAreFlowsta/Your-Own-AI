@@ -2276,6 +2276,11 @@ async fn chat_completions(
                 "external_engine_not_configured",
             );
         };
+        // Nothing is sent to an address that is not private.
+        if let Some(words) = crate::engine::external_send_refusal(&app).await {
+            crate::engine::mark_external_failed();
+            return err(StatusCode::BAD_GATEWAY, &words, "external_engine_not_private");
+        }
         log::info!("[inference] {} served by your server for {}{}", body["model"], ai.name, if agent_mode { " (project work)" } else { "" });
         let key = crate::engine::external_engine_key(&app);
         external_key_sent = key.is_some();

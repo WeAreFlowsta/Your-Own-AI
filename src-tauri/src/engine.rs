@@ -805,41 +805,153 @@ pub fn key_problem_in_chat(problem: KeyProblem) -> String {
     }
 }
 
-/// An address on the person's own network (or this computer): a private or
-/// link-local range, the range Tailscale uses, or a name with no public
-/// suffix. A key goes over plain http only to such an address: anywhere
-/// else it would cross the internet readable by whoever carries it.
-fn on_own_network(base: &str) -> bool {
-    let rest = base.split_once("://").map(|(_, r)| r).unwrap_or(base);
+/// The host and port of a server address ("http://user@Host:8000/v1" →
+/// ("host", 8000)); the port is the scheme's own when none is written.
+fn host_and_port(base: &str) -> (String, u16) {
+    let (scheme, rest) = base.split_once("://").unwrap_or(("http", base));
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let authority = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
-    let host = if let Some(v6) = authority.strip_prefix('[') {
-        v6.split(']').next().unwrap_or("")
+    let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
+        let (h, after) = v6.split_once(']').unwrap_or((v6, ""));
+        (h, after.strip_prefix(':'))
     } else {
-        authority.rsplit_once(':').map(|(h, _)| h).unwrap_or(authority)
+        match authority.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        }
     };
-    let host = host.to_ascii_lowercase();
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        return match ip {
-            std::net::IpAddr::V4(v4) => {
-                let o = v4.octets();
-                v4.is_loopback() || v4.is_private() || v4.is_link_local() || (o[0] == 100 && (64..128).contains(&o[1]))
-            }
-            std::net::IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80,
-        };
+    let default = if scheme.eq_ignore_ascii_case("https") { 443 } else { 80 };
+    (host.to_ascii_lowercase(), port.and_then(|p| p.parse().ok()).unwrap_or(default))
+}
+
+/// An address on the person's own network (or this computer): a private or
+/// link-local range, or the range Tailscale uses.
+fn own_network_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || (o[0] == 100 && (64..128).contains(&o[1]))
+        }
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => own_network_ip(std::net::IpAddr::V4(v4)),
+            None => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80,
+        },
     }
-    !host.is_empty()
-        && (host == "localhost"
-            || !host.contains('.')
-            || [".local", ".lan", ".home", ".internal", ".home.arpa", ".ts.net"].iter().any(|s| host.ends_with(s)))
 }
 
-/// A key and a plain-http address outside the person's network do not go together.
-fn key_would_travel_in_the_open(base: &str, key: Option<&str>) -> bool {
-    key.is_some() && base.starts_with("http://") && !on_own_network(base)
+/// Read from the address as written, with no lookup: an own-network number,
+/// or a name with no public ending. `None` for any other name: where it
+/// leads is only known by looking it up.
+fn on_own_network_as_written(base: &str) -> Option<bool> {
+    let (host, _) = host_and_port(base);
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return Some(own_network_ip(ip));
+    }
+    if host.is_empty() {
+        return Some(false);
+    }
+    (host == "localhost"
+        || !host.contains('.')
+        || [".local", ".lan", ".home", ".internal", ".home.arpa", ".ts.net"].iter().any(|s| host.ends_with(s)))
+    .then_some(true)
 }
 
-const KEY_IN_THE_OPEN: &str = "An access key is only sent over http to an address on your own network. For a server elsewhere, use its https address.";
+/// A looked-up name is on the person's own network when every address it
+/// leads to is: one public address among them is enough to say no.
+fn all_on_own_network(found: &[std::net::IpAddr]) -> bool {
+    !found.is_empty() && found.iter().all(|ip| own_network_ip(*ip))
+}
+
+/// How what is sent to an address travels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    /// https, or plain http that stays on the person's own network.
+    Private,
+    /// Plain http across the internet: readable by whoever carries it.
+    Open,
+    /// Plain http to a name that leads nowhere just now.
+    NameNotFound,
+}
+
+/// Where an address leads. A name with a public ending is looked up, so
+/// "ai.example.com" that points at a machine at home is treated as the
+/// home address it is.
+async fn reach_of(base: &str, budget: std::time::Duration) -> Reach {
+    if !base.starts_with("http://") {
+        return Reach::Private;
+    }
+    if let Some(own) = on_own_network_as_written(base) {
+        return if own { Reach::Private } else { Reach::Open };
+    }
+    let (host, port) = host_and_port(base);
+    let looked_up = tokio::time::timeout(budget, tokio::net::lookup_host(format!("{host}:{port}")))
+        .await
+        .ok()
+        .and_then(|r| r.ok())
+        .map(|found| found.map(|a| a.ip()).collect::<Vec<std::net::IpAddr>>());
+    match looked_up {
+        Some(found) => {
+            if found.is_empty() {
+                Reach::NameNotFound
+            } else if all_on_own_network(&found) {
+                Reach::Private
+            } else {
+                Reach::Open
+            }
+        }
+        None => Reach::NameNotFound,
+    }
+}
+
+const NOT_PRIVATE: &str = "This address is not private: what you send to it can be read on the way. Use its https address.";
+const NAME_NOT_FOUND: &str = "unreachable: no address was found for that name";
+
+/// The rule for what goes to an address that is not private: nothing, with
+/// one exception. A server connected before this rule keeps working (the
+/// person's setup does not break on an update), and the card says it is
+/// not private. A key is never sent to one.
+fn may_send(reach: Reach, open_allowed: bool, has_key: bool) -> Result<(), &'static str> {
+    match reach {
+        Reach::Private => Ok(()),
+        Reach::Open if open_allowed && !has_key => Ok(()),
+        Reach::Open => Err(NOT_PRIVATE),
+        Reach::NameNotFound => Err(NAME_NOT_FOUND),
+    }
+}
+
+/// Whether the saved server may be used though its address is not private.
+/// A config written before the rule has no such field: that server was
+/// connected when any address was taken, so it is allowed.
+fn open_allowed_from(v: &serde_json::Value) -> bool {
+    v["open_allowed"].as_bool().unwrap_or(true)
+}
+
+fn saved_open_allowed(app: &AppHandle) -> bool {
+    external_engine_path(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .map(|v| open_allowed_from(&v))
+        .unwrap_or(false)
+}
+
+/// What is kept when the config is written again: the allowance stays only
+/// while the address is in fact not private, so a server on the person's
+/// own network never carries one.
+fn open_allowed_to_save(was: bool, reach: Reach) -> bool {
+    was && reach == Reach::Open
+}
+
+/// Before a chat goes to the saved server: the words to show when nothing
+/// may be sent to its address, `None` when it may.
+pub async fn external_send_refusal(app: &AppHandle) -> Option<String> {
+    let url = external_engine_url(app)?;
+    let reach = reach_of(&url, std::time::Duration::from_secs(3)).await;
+    match may_send(reach, saved_open_allowed(app), external_engine_key(app).is_some()) {
+        Ok(()) => None,
+        Err(w) if w == NOT_PRIVATE => Some("Your server's address is not private, so nothing was sent to it. Connect its https address under Settings › Engines › Your own server.".to_string()),
+        Err(_) => Some("Your server could not be found on the network.".to_string()),
+    }
+}
 
 /// A probe that failed: the words for the person, and the key trouble when that is the cause.
 struct ProbeFailure {
@@ -848,11 +960,10 @@ struct ProbeFailure {
 }
 
 /// Probe an OpenAI-compatible server: GET /v1/models, return its model ids.
-async fn probe_external(base: &str, key: Option<&str>) -> Result<Vec<String>, ProbeFailure> {
+async fn probe_external(base: &str, key: Option<&str>, open_allowed: bool) -> Result<Vec<String>, ProbeFailure> {
     let plain = |words: String| ProbeFailure { words, key: None };
-    if key_would_travel_in_the_open(base, key) {
-        return Err(plain(KEY_IN_THE_OPEN.to_string()));
-    }
+    let reach = reach_of(base, std::time::Duration::from_secs(3)).await;
+    may_send(reach, open_allowed, key.is_some()).map_err(|w| plain(w.to_string()))?;
     let resp = with_external_key(reqwest::Client::new().get(format!("{}/v1/models", base)), key)
         .timeout(std::time::Duration::from_secs(5))
         .send()
@@ -947,12 +1058,15 @@ pub struct ExternalEngineInfo {
     /// shows the key field ("needed": none was sent; "refused": the saved
     /// or typed one was not accepted).
     pub key_problem: Option<KeyProblem>,
+    /// Plain http across the internet, on a server connected before such
+    /// addresses were turned away: it works, and the card says so.
+    pub open: bool,
 }
 
 /// What the config file holds: the address, the key when there is one, and
 /// what routing reads without a network call.
-fn external_config(url: &str, key: Option<&str>, tps: Option<f64>, models: &[String], ctx: Option<u64>) -> String {
-    serde_json::json!({ "url": url, "key": key, "tps": tps, "models": models, "ctx": ctx }).to_string()
+fn external_config(url: &str, key: Option<&str>, tps: Option<f64>, models: &[String], ctx: Option<u64>, open_allowed: bool) -> String {
+    serde_json::json!({ "url": url, "key": key, "tps": tps, "models": models, "ctx": ctx, "open_allowed": open_allowed }).to_string()
 }
 
 /// Connect an external engine: probe it, run the one-shot capability scan
@@ -970,12 +1084,13 @@ pub async fn set_external_engine(app: AppHandle, url: String, key: Option<String
         return Err("URL must start with http:// or https://".into());
     }
     let key = clean_key(key);
-    let models = match probe_external(&base, key.as_deref()).await {
+    // A new connection is only made to a private address.
+    let models = match probe_external(&base, key.as_deref(), false).await {
         Ok(m) => m,
         Err(f) if f.key.is_some() => {
             return Ok(ExternalEngineInfo {
                 url: None, healthy: false, ctx: None, models: vec![], models_info: vec![], tps: None,
-                error: Some(f.words), has_key: false, key_problem: f.key,
+                error: Some(f.words), has_key: false, key_problem: f.key, open: false,
             });
         }
         Err(f) => return Err(f.words),
@@ -989,7 +1104,7 @@ pub async fn set_external_engine(app: AppHandle, url: String, key: Option<String
     // Models are cached alongside the url so ROUTING can consider the
     // server without a network probe per request; the status read
     // refreshes this cache whenever the server answers.
-    std::fs::write(&path, external_config(&base, key.as_deref(), tps, &models, ctx))
+    std::fs::write(&path, external_config(&base, key.as_deref(), tps, &models, ctx, false))
         .map_err(|e| format!("could not save: {}", e))?;
     log::info!(
         "[Engine] external engine connected: {} ({} models{}{})",
@@ -999,7 +1114,7 @@ pub async fn set_external_engine(app: AppHandle, url: String, key: Option<String
         ctx.map(|c| format!(", {}k window", c / 1024)).unwrap_or_default()
     );
     let models_info = scan_models(&models);
-    Ok(ExternalEngineInfo { url: Some(base), healthy: true, ctx, models, models_info, tps, error: None, has_key: key.is_some(), key_problem: None })
+    Ok(ExternalEngineInfo { url: Some(base), healthy: true, ctx, models, models_info, tps, error: None, has_key: key.is_some(), key_problem: None, open: false })
 }
 
 /// A new key for the server that is already connected (its key changed, or
@@ -1009,19 +1124,21 @@ pub async fn set_external_engine(app: AppHandle, url: String, key: Option<String
 pub async fn set_external_engine_key(app: AppHandle, key: Option<String>) -> Result<ExternalEngineInfo, String> {
     let url = external_engine_url(&app).ok_or("No server is connected.")?;
     let key = clean_key(key);
-    if let Err(f) = probe_external(&url, key.as_deref()).await {
+    let open_allowed = saved_open_allowed(&app);
+    if let Err(f) = probe_external(&url, key.as_deref(), open_allowed).await {
         if f.key.is_none() {
             return Err(f.words);
         }
         // Not accepted: the saved key stays as it was, and the window says so.
         return Ok(ExternalEngineInfo {
             url: Some(url), healthy: false, ctx: external_ctx_cached(&app), models: vec![], models_info: vec![],
-            tps: stored_external_tps(&app), error: Some(f.words), has_key: external_engine_key(&app).is_some(), key_problem: f.key,
+            tps: stored_external_tps(&app), error: Some(f.words), has_key: external_engine_key(&app).is_some(), key_problem: f.key, open: false,
         });
     }
     let (models, tps) = external_models_cached(&app);
     let path = external_engine_path(&app).ok_or("no app data dir")?;
-    std::fs::write(&path, external_config(&url, key.as_deref(), tps, &models, external_ctx_cached(&app)))
+    let reach = reach_of(&url, std::time::Duration::from_secs(3)).await;
+    std::fs::write(&path, external_config(&url, key.as_deref(), tps, &models, external_ctx_cached(&app), open_allowed_to_save(open_allowed, reach)))
         .map_err(|e| format!("could not save: {}", e))?;
     EXTERNAL_FAILED_AT.store(0, std::sync::atomic::Ordering::SeqCst);
     log::info!("[Engine] your server's access key was {}", if key.is_some() { "saved" } else { "removed" });
@@ -1062,26 +1179,28 @@ fn stored_external_tps(app: &AppHandle) -> Option<f64> {
 pub async fn external_engine_info(app: AppHandle) -> ExternalEngineInfo {
     let Some(url) = external_engine_url(&app) else {
         return ExternalEngineInfo {
-            url: None, healthy: false, ctx: None, models: vec![], models_info: vec![], tps: None, error: None, has_key: false, key_problem: None,
+            url: None, healthy: false, ctx: None, models: vec![], models_info: vec![], tps: None, error: None, has_key: false, key_problem: None, open: false,
         };
     };
     let tps = stored_external_tps(&app);
     let key = external_engine_key(&app);
     let has_key = key.is_some();
-    match probe_external(&url, key.as_deref()).await {
+    let open_allowed = saved_open_allowed(&app);
+    match probe_external(&url, key.as_deref(), open_allowed).await {
         Ok(models) => {
+            let open = open_allowed_to_save(open_allowed, reach_of(&url, std::time::Duration::from_secs(3)).await);
             let ctx = probe_external_ctx(&url, key.as_deref()).await.or_else(|| external_ctx_cached(&app));
             // Keep the routing cache current with what the server reports;
             // the saved key stays with it.
             if let Some(p) = external_engine_path(&app) {
-                let _ = std::fs::write(&p, external_config(&url, key.as_deref(), tps, &models, ctx));
+                let _ = std::fs::write(&p, external_config(&url, key.as_deref(), tps, &models, ctx, open));
             }
             let models_info = scan_models(&models);
-            ExternalEngineInfo { url: Some(url), healthy: true, ctx, models, models_info, tps, error: None, has_key, key_problem: None }
+            ExternalEngineInfo { url: Some(url), healthy: true, ctx, models, models_info, tps, error: None, has_key, key_problem: None, open }
         }
         Err(f) => ExternalEngineInfo {
             url: Some(url), healthy: false, ctx: external_ctx_cached(&app), models: vec![], models_info: vec![], tps,
-            error: Some(f.words), has_key, key_problem: f.key,
+            error: Some(f.words), has_key, key_problem: f.key, open: false,
         },
     }
 }
@@ -1118,7 +1237,9 @@ pub async fn external_reachable(app: &AppHandle) -> bool {
         return false;
     }
     let key = external_engine_key(app);
-    if key_would_travel_in_the_open(&url, key.as_deref()) {
+    // The lookup shares the two seconds routing allows for this check.
+    let reach = reach_of(&url, std::time::Duration::from_millis(1_000)).await;
+    if may_send(reach, saved_open_allowed(app), key.is_some()).is_err() {
         return false;
     }
     with_external_key(reqwest::Client::new().get(format!("{}/v1/models", url)), key.as_deref())
@@ -1175,9 +1296,9 @@ mod tests {
 
     #[test]
     fn the_config_keeps_the_key_with_the_address_and_what_routing_reads() {
-        let saved: serde_json::Value = serde_json::from_str(&external_config("http://h:1", Some("k"), Some(12.5), &["m".to_string()], Some(4096))).unwrap();
-        assert_eq!(saved, serde_json::json!({ "url": "http://h:1", "key": "k", "tps": 12.5, "models": ["m"], "ctx": 4096 }));
-        let none: serde_json::Value = serde_json::from_str(&external_config("http://h:1", None, None, &[], None)).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&external_config("http://h:1", Some("k"), Some(12.5), &["m".to_string()], Some(4096), false)).unwrap();
+        assert_eq!(saved, serde_json::json!({ "url": "http://h:1", "key": "k", "tps": 12.5, "models": ["m"], "ctx": 4096, "open_allowed": false }));
+        let none: serde_json::Value = serde_json::from_str(&external_config("http://h:1", None, None, &[], None, false)).unwrap();
         assert_eq!(key_from(&none), None);
     }
 
@@ -1204,22 +1325,83 @@ mod tests {
     }
 
     #[test]
-    fn a_key_goes_over_plain_http_only_on_the_persons_own_network() {
+    fn an_address_as_written_is_own_network_away_or_a_name_to_look_up() {
         for own in [
             "http://192.168.1.20:8000", "http://10.0.0.5", "http://172.16.4.4:8080/v1", "http://127.0.0.1:8080", "http://localhost:8080",
             "http://169.254.10.1", "http://100.101.102.103:11434", "http://[::1]:8080", "http://[fd12:3456::1]:8000", "http://[fe80::1]:8000",
             "http://spark:8000", "http://spark.local:8000", "http://box.lan", "http://dgx.tail1234.ts.net:8000", "http://nas.home.arpa",
+            "http://[::ffff:192.168.1.20]:8000",
         ] {
-            assert!(on_own_network(own), "{own} is on the person's own network");
-            assert!(!key_would_travel_in_the_open(own, Some("k")), "{own}");
+            assert_eq!(on_own_network_as_written(own), Some(true), "{own} is on the person's own network");
         }
-        for away in ["http://8.8.8.8:8000", "http://example.com:8000", "http://172.32.0.1", "http://100.128.0.1", "http://[2001:db8::1]:8000", "http://user@example.com"] {
-            assert!(!on_own_network(away), "{away} is not on the person's own network");
-            assert!(key_would_travel_in_the_open(away, Some("k")), "{away}");
-            // With no key there is nothing to protect, and https protects it anywhere.
-            assert!(!key_would_travel_in_the_open(away, None));
-            assert!(!key_would_travel_in_the_open(&away.replace("http://", "https://"), Some("k")));
+        for away in ["http://8.8.8.8:8000", "http://172.32.0.1", "http://100.128.0.1", "http://[2001:db8::1]:8000", "http://[::ffff:8.8.8.8]:8000", "http://"] {
+            assert_eq!(on_own_network_as_written(away), Some(false), "{away} is not on the person's own network");
         }
+        // A name with a public ending says nothing by itself: it is looked up.
+        for name in ["http://example.com:8000", "http://user@ai.example.com", "http://box.localdomain"] {
+            assert_eq!(on_own_network_as_written(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_host_and_port_are_read_from_any_form_of_address() {
+        assert_eq!(host_and_port("http://Spark.Example.com:8000/v1"), ("spark.example.com".to_string(), 8000));
+        assert_eq!(host_and_port("http://user:pw@example.com/v1?x=1"), ("example.com".to_string(), 80));
+        assert_eq!(host_and_port("https://example.com"), ("example.com".to_string(), 443));
+        assert_eq!(host_and_port("http://[fd12::1]:8000"), ("fd12::1".to_string(), 8000));
+        assert_eq!(host_and_port("http://[::1]"), ("::1".to_string(), 80));
+    }
+
+    #[test]
+    fn a_looked_up_name_is_own_network_only_when_every_address_is() {
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        assert!(all_on_own_network(&[ip("192.168.1.20")]));
+        assert!(all_on_own_network(&[ip("192.168.1.20"), ip("fd12::1")]));
+        assert!(!all_on_own_network(&[ip("192.168.1.20"), ip("8.8.8.8")]));
+        assert!(!all_on_own_network(&[ip("8.8.8.8")]));
+        assert!(!all_on_own_network(&[]));
+    }
+
+    #[tokio::test]
+    async fn https_is_private_anywhere_and_plain_http_only_at_home() {
+        let t = std::time::Duration::from_secs(1);
+        assert_eq!(reach_of("https://example.com", t).await, Reach::Private);
+        assert_eq!(reach_of("http://192.168.1.20:8000", t).await, Reach::Private);
+        assert_eq!(reach_of("http://spark.local:8000", t).await, Reach::Private);
+        assert_eq!(reach_of("http://8.8.8.8:8000", t).await, Reach::Open);
+        // A name that leads nowhere is neither: nothing is sent to it.
+        assert_eq!(reach_of("http://no-such-host.invalid:8000", t).await, Reach::NameNotFound);
+    }
+
+    #[test]
+    fn nothing_goes_to_an_address_that_is_not_private_except_from_a_setup_older_than_the_rule() {
+        // Private: with or without a key, whatever the config says.
+        for (allowed, key) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert_eq!(may_send(Reach::Private, allowed, key), Ok(()));
+        }
+        // Not private: a new connection is turned away, key or no key.
+        assert_eq!(may_send(Reach::Open, false, false), Err(NOT_PRIVATE));
+        assert_eq!(may_send(Reach::Open, false, true), Err(NOT_PRIVATE));
+        // A server connected before the rule keeps working, but never with a key.
+        assert_eq!(may_send(Reach::Open, true, false), Ok(()));
+        assert_eq!(may_send(Reach::Open, true, true), Err(NOT_PRIVATE));
+        assert_eq!(may_send(Reach::NameNotFound, true, false), Err(NAME_NOT_FOUND));
+    }
+
+    #[test]
+    fn only_a_config_older_than_the_rule_is_allowed_an_open_address() {
+        use serde_json::json;
+        // Written before the rule: no field.
+        assert!(open_allowed_from(&json!({ "url": "http://example.com:8000", "tps": 12.5, "models": ["m"], "ctx": 4096 })));
+        // Written since: what it says. A new connection always says no.
+        let new: serde_json::Value = serde_json::from_str(&external_config("http://h:1", None, None, &[], None, false)).unwrap();
+        assert!(!open_allowed_from(&new));
+        // Kept on a rewrite only while the address is in fact not private.
+        assert!(open_allowed_to_save(true, Reach::Open));
+        assert!(!open_allowed_to_save(true, Reach::Private));
+        assert!(!open_allowed_to_save(false, Reach::Open));
+        let kept: serde_json::Value = serde_json::from_str(&external_config("http://h:1", None, None, &[], None, true)).unwrap();
+        assert!(open_allowed_from(&kept));
     }
 
     #[test]
