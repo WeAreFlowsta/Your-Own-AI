@@ -80,6 +80,20 @@ describe("the project in the header and its menu", () => {
   it("shows the project's name in the header, not its path, and nothing to close it by accident", async function () {
     if (!haveHelper) this.skip();
     this.timeout(300_000);
+    // Before any project: the button that starts one, named for what it
+    // starts, and (only until a first project exists) what a project is.
+    await (await $('[data-testid="projects-button"]')).waitForDisplayed({ timeout: 30_000 });
+    await press("projects-button");
+    await (await $('[data-testid="projects-menu"]')).waitForDisplayed({ timeout: 10_000 });
+    expect(((await text("choose-project-folder")) ?? "").trim()).toBe("New project");
+    const none = !(await exists('[data-testid="recent-project"]'));
+    console.log(`e2e: project menu | before any project: ${none ? "no recent projects" : "recent projects listed"}`);
+    expect(await exists('[data-testid="projects-what"]')).toBe(none);
+    if (none) expect(await text("projects-what")).toBe("A project is a folder your AI works in with you.");
+    await shot("project-menu-0-before");
+    await press("projects-button");
+    await browser.waitUntil(async () => !(await exists('[data-testid="projects-menu"]')), { timeout: 10_000, timeoutMsg: "the projects menu never closed" });
+
     await browser.waitUntil(async () => browser.execute(() => typeof (window as any).__yoaiOpenFolder === "function"), { timeout: 30_000 });
     await browser.execute((p: string) => (window as any).__yoaiOpenFolder(p), FOLDER);
     await browser.waitUntil(sessionUp, { timeout: 120_000, timeoutMsg: "the project session never came up" });
@@ -197,7 +211,14 @@ describe("the project in the header and its menu", () => {
     const lines = first.split("\n").map((l) => l.trim()).filter(Boolean);
     expect(lines[0]).toBe(LEAF);
     expect(lines[1]).toContain(`for-the-menu/${LEAF}`);
-    expect(((await text("choose-project-folder")) ?? "").trim()).toBe("Choose a folder…");
+    expect(((await text("choose-project-folder")) ?? "").trim()).toBe("New project");
+    // The button stands first, the recent ones under it; with a recent project there, no line of explanation.
+    const order = await browser.execute(() => {
+      const top = (id: string) => (document.querySelector(`[data-testid="${id}"]`) as HTMLElement).getBoundingClientRect().top;
+      return top("choose-project-folder") < top("recent-projects");
+    });
+    expect(order).toBe(true);
+    expect(await exists('[data-testid="projects-what"]')).toBe(false);
     await shot("project-menu-3-recent");
 
     // A recent project opens again from its row.

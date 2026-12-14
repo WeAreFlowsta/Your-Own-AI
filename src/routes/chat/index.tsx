@@ -2492,7 +2492,7 @@ export default component$(() => {
     }
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      const selected = await open({ directory: true, title: "Choose the project's folder" });
+      const selected = await open({ directory: true, title: "New project: choose its folder" });
       if (typeof selected === "string" && selected) openFolderGuarded(selected);
     } catch (err) {
       console.error("[ChatPage] Folder picker error:", err);
@@ -3672,7 +3672,7 @@ export default component$(() => {
           }
           try {
             const { open } = await import("@tauri-apps/plugin-dialog");
-            const selected = await open({ directory: true, title: "Choose the project's folder" });
+            const selected = await open({ directory: true, title: "New project: choose its folder" });
             if (typeof selected === "string" && selected) {
               rememberConversationFolder(ask.hash, selected);
               await openFolder$(selected);

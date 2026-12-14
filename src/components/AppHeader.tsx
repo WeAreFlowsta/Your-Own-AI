@@ -21,6 +21,7 @@ import {
   LuCheck,
   LuBot,
   LuFolderOpen,
+  LuFolderPlus,
   LuMessagesSquare,
   LuBrain,
   LuDownload,
@@ -480,11 +481,36 @@ export default component$<AppHeaderProps>(
                       onClick$={() => (folderMenuOpen.value = false)}
                     />
                     <span class="absolute right-0 top-full mt-2 w-[26rem] max-w-[94vw] rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] p-4 shadow-xl z-50 block" data-testid="projects-menu">
-                      {/* Reopening is the common act, so the recent projects
-                          come first, each by its name with where it is
-                          beneath; choosing another folder is the one button. */}
+                      {/* Starting a project is the one button, named for
+                          what it starts (the system's own window then asks
+                          for the folder). Until a first project exists, one
+                          line says what a project is; after that the recent
+                          ones say it, each by its name with where it is. */}
+                      <LiquidMetalButton
+                        disabled={!buildReady.value}
+                        testId="choose-project-folder"
+                        title={
+                          buildReady.value
+                            ? "Choose the folder your AI will work in with you"
+                            : "Download Your Own AI Build below to activate projects"
+                        }
+                        class="flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm"
+                        onClick$={() => {
+                          if (!buildReady.value) return;
+                          folderMenuOpen.value = false;
+                          onBrowseFolder$?.();
+                        }}
+                      >
+                        <LuFolderPlus class="h-4 w-4" />
+                        New project
+                      </LiquidMetalButton>
+                      {buildReady.value && recentFolders.length === 0 && (
+                        <span class="block px-2 pt-3 text-center text-xs text-[var(--text-muted)]" data-testid="projects-what">
+                          A project is a folder your AI works in with you.
+                        </span>
+                      )}
                       {buildReady.value && recentFolders.length > 0 && (
-                        <span class="block pb-3" data-testid="recent-projects">
+                        <span class="block pt-4" data-testid="recent-projects">
                           <span class="block px-2 pb-2 text-sm font-semibold text-[var(--text-primary)]">Recent projects</span>
                           {recentFolders.slice(0, 5).map((p) => (
                             <button
@@ -511,24 +537,6 @@ export default component$<AppHeaderProps>(
                           ))}
                         </span>
                       )}
-                      <LiquidMetalButton
-                        disabled={!buildReady.value}
-                        testId="choose-project-folder"
-                        title={
-                          buildReady.value
-                            ? "Pick any folder on your computer"
-                            : "Download Your Own AI Build below to activate projects"
-                        }
-                        class="flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm"
-                        onClick$={() => {
-                          if (!buildReady.value) return;
-                          folderMenuOpen.value = false;
-                          onBrowseFolder$?.();
-                        }}
-                      >
-                        <LuFolderOpen class="h-4 w-4" />
-                        Choose a folder…
-                      </LiquidMetalButton>
 
                       {/* Installed but behind the version this app ships:
                           the update lives HERE too - the folder menu is where
