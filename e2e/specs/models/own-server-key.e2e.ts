@@ -10,6 +10,7 @@
 // The need for a key was raised, with a working change and this test's
 // design, by AlchemicalSpiralizer (pull request 5).
 import http from "node:http";
+import dns from "node:dns/promises";
 import { shot, waitForChat, invoke, invokeLong, scrollTo } from "./_helpers";
 
 const PORT = 18571;
@@ -47,7 +48,7 @@ function startStandIn() {
       json(404, { error: { message: "not found" } });
     });
   });
-  return new Promise<void>((done) => server!.listen(PORT, "127.0.0.1", done));
+  return new Promise<void>((done) => server!.listen(PORT, "::", done));
 }
 
 type Info = { url: string | null; healthy: boolean; models: string[]; error: string | null; has_key?: boolean; key_problem?: string | null };
@@ -211,5 +212,38 @@ describe("your own server with an access key", () => {
     await until("a keyless server did not connect", async () => (await text("own-server-status"))?.includes("1 model") ?? false, 90_000);
     expect(await text("own-server-status")).not.toContain("access key saved");
     expect(seen.every((c) => c.bearer === "")).toBe(true);
+  });
+
+  it("turns away a plain http address across the internet, with or without a key", async () => {
+    await click("own-server-disconnect");
+    await until("did not disconnect", async () => shown("own-server-url"), 10_000);
+    seen.length = 0;
+    const words = "This address is not private: what you send to it can be read on the way. Use its https address.";
+    // An address set aside for documentation: the answer comes before anything is sent.
+    await fill("own-server-url", "http://203.0.113.5:8000");
+    await click("own-server-connect");
+    await until("a public http address was not turned away", async () => (await text("own-server-error")) === words, 20_000);
+    expect((await info()).url).toBe(null);
+    expect(await shown("own-server-key")).toBe(false);
+    await shot("own-server-key-7-not-private");
+    // The same with a key, through the command the window calls.
+    const withKey = await invokeLong("set_external_engine", { url: "http://203.0.113.5:8000", key: FIRST_KEY }).then(() => "", (e) => String(e?.message ?? e));
+    expect(withKey).toContain(words);
+    expect((await info()).url).toBe(null);
+    expect(seen.length).toBe(0);
+  });
+
+  it("takes a name with a public ending that leads to this computer as the home address it is", async function () {
+    // Needs a name the system resolves to this computer that the app cannot
+    // judge as written; most Linux hosts files carry this one.
+    const name = "localhost.localdomain";
+    const found = await dns.lookup(name, { all: true }).catch(() => []);
+    if (!found.length || !found.every((a) => a.address === "::1" || a.address.startsWith("127."))) return this.skip();
+    seen.length = 0;
+    await fill("own-server-url", `http://${name}:${PORT}`);
+    await click("own-server-connect");
+    await until("a name that leads home did not connect", async () => (await text("own-server-status"))?.includes("1 model") ?? false, 90_000);
+    expect(await text("own-server-status")).not.toContain("not private");
+    expect(seen.length).toBeGreaterThan(0);
   });
 });
