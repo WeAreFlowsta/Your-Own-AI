@@ -6,6 +6,7 @@
  */
 
 import { UserDefinedAI, LengthDisposition } from '../types';
+import { withDeletedAi } from './deletedAis';
 import { Store } from '@tauri-apps/plugin-store';
 import { getDefaultPersonalities, getArchetypeById, RETIRED_ARCHETYPE_IDS } from '../data/bundled-archetypes';
 import { MISSION_CORE } from '../data/missionCore';
@@ -48,6 +49,8 @@ export function migrateAiDisposition(ai: UserDefinedAI): UserDefinedAI {
 
 const STORE_PATH = 'ai-data.json';
 const CUSTOM_AIS_KEY = 'custom-ais';
+/** Where the AIs deleted on any of the person's devices are noted (utils/deletedAis). */
+const DELETED_AIS_KEY = 'deleted-ais';
 const SYNC_STATUS_KEY = 'sync-status';
 const DEFAULTS_SEEDED_KEY = 'defaults-seeded';
 
@@ -495,6 +498,12 @@ export async function deleteLocalCustomAi(id: string): Promise<boolean> {
       return false;
     }
     
+    // The delete is recorded before the AI goes, in the same save: a list
+    // without the AI and without the record would have it handed back by
+    // the next device that still holds it.
+    const gone = existingAis.find(ai => ai.id === id);
+    const founding = gone?.foundingKey || gone?.agentPubKey || '';
+    if (founding) await store.set(DELETED_AIS_KEY, withDeletedAi(await store.get(DELETED_AIS_KEY), founding, Date.now()));
     await store.set(CUSTOM_AIS_KEY, filteredAis);
     await store.save();
     noteAiConfigsChanged();

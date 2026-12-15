@@ -92,7 +92,7 @@ export default component$<DeleteAiModalProps>(({
               <p class="text-sm font-semibold text-red-600 dark:text-red-400">Delete permanently</p>
               <p class="text-xs text-[var(--text-muted)] mt-0.5">
                 <span data-testid="delete-ai-words">
-                  Erase {aiName} and its conversations. {keptWords}This can't be undone.
+                  Erase {aiName} and its conversations, on this computer and on your other devices when they next connect. {keptWords}This can't be undone.
                 </span>
               </p>
             </div>

@@ -655,6 +655,33 @@ export function useAiDataActions() {
     }
   });
 
+  // An AI this device runs was deleted on another of the person's devices
+  // (config_sync.rs names it each round until it is gone): erase it here the
+  // way a delete here does - its records, what it kept, its picture.
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(async ({ cleanup }) => {
+    const { listen } = await import("@tauri-apps/api/event");
+    let busy = false;
+    const un = await listen<{ ids?: string[] }>("ais-deleted-elsewhere", async (e) => {
+      if (busy) return;
+      busy = true;
+      try {
+        for (const id of e.payload?.ids ?? []) {
+          if (!state.userDefinedAis.some((a) => a.id === id)) continue;
+          try {
+            await purgeCustomAi(id);
+            console.log(`[AiDataContext] ${id.slice(0, 8)} was deleted on another device: erased here`);
+          } catch (err) {
+            console.warn("[AiDataContext] an AI deleted on another device could not be erased here:", err);
+          }
+        }
+      } finally {
+        busy = false;
+      }
+    });
+    cleanup(() => un());
+  });
+
   // AI configs arrived from another of the person's devices (config_sync.rs):
   // reload the list, give any AI new here its own agent, and say so.
   // eslint-disable-next-line qwik/no-use-visible-task

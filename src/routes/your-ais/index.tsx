@@ -842,7 +842,7 @@ export default component$(() => {
         isOpen={!!archivedToPurge.value}
         variant="danger"
         title={`Permanently delete ${archivedToPurge.value?.name ?? "this AI"}?`}
-        message={`This erases ${archivedToPurge.value?.name ?? "this AI"}'s conversations. ${aiKeptWords(archivedToPurge.value?.name ?? "It", purgeKept.value)}It can't be undone.`}
+        message={`This erases ${archivedToPurge.value?.name ?? "this AI"}'s conversations, on this computer and on your other devices when they next connect. ${aiKeptWords(archivedToPurge.value?.name ?? "It", purgeKept.value)}It can't be undone.`}
         confirmLabel="Delete permanently"
         busy={!!archivedToPurge.value && deletingAiId.value === archivedToPurge.value?.id}
         onConfirm$={doPurgeArchivedAi}

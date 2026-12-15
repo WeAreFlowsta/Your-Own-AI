@@ -159,6 +159,8 @@ describe("deleting memory", () => {
     await press(`[data-ai-id="${who.id}"] [title="Delete AI"]`);
     await browser.waitUntil(async () => (await textOf('[data-testid="delete-ai-words"]')).includes(`${who.name} kept 1 memory item, for ${who.name} only. It will be deleted.`), { timeout: 30_000, timeoutMsg: "the dialog did not say what happens to what the AI kept" });
     console.log(`e2e: the dialog: ${JSON.stringify((await textOf('[data-testid="delete-ai-words"]')).replace(/\s+/g, " "))}`);
+    // The dialog says where the delete reaches.
+    expect(await textOf('[data-testid="delete-ai-words"]')).toContain("on your other devices when they next connect");
     await shot("memory-delete-ai-dialog");
     await press('[data-testid="delete-ai-purge"]');
     await browser.waitUntil(
@@ -170,6 +172,17 @@ describe("deleting memory", () => {
         }, who.id)) as boolean,
       { timeout: 180_000, interval: 2_000, timeoutMsg: "the AI was not deleted" },
     );
+    // The delete is on record under the key every device knows the AI by,
+    // so the other devices remove it and none hands it back (before
+    // 2026-12-15 no record was left, and a deleted AI returned at the
+    // next sync from any device that still had it).
+    const noted = (await browser.execute(async () => {
+      const t = (window as any).__TAURI__;
+      const store = await t.store.load(await t.core.invoke("profile_store_path", { name: "ai-data.json" }));
+      return ((await store.get("deleted-ais")) || []) as { founding: string; at: number }[];
+    })) as { founding: string; at: number }[];
+    console.log(`e2e: deletes on record: ${noted.length}`);
+    expect(noted.map((d) => d.founding)).toContain(who.founding);
     // Its own item is gone; the one kept from its conversation stays and says where its source went.
     await browser.waitUntil(async () => !(await live()).some((i) => i.id === only.id), { timeout: 60_000, timeoutMsg: "the item for the AI alone was not deleted with it" });
     let stays: (Item & { item: { source_gone?: { with?: string } } }) | undefined;
