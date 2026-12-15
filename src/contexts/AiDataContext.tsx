@@ -5,6 +5,7 @@
  * Actions are provided via useAiDataActions() hook.
  */
 
+import { pictureAddress } from "../utils/aiPictures";
 import {
   createContextId,
   useContext,
@@ -355,10 +356,7 @@ export const AiDataProvider = component$(() => {
       const newUrls: Record<string, string> = {};
       for (const ai of state.userDefinedAis) {
         try {
-          const thumbnailData = await readAiThumbnail(ai);
-          const uint8Array = new Uint8Array(thumbnailData);
-          const blob = new Blob([uint8Array], { type: "image/jpeg" });
-          newUrls[ai.id] = URL.createObjectURL(blob);
+          newUrls[ai.id] = pictureAddress(ai.id, await readAiThumbnail(ai));
         } catch {
           // No custom thumbnail, will use archetype default
         }
@@ -668,13 +666,11 @@ export function useAiDataActions() {
         const urls: Record<string, string> = {};
         for (const ai of state.userDefinedAis) {
           try {
-            const data = await readAiThumbnail(ai);
-            urls[ai.id] = URL.createObjectURL(new Blob([new Uint8Array(data)], { type: "image/jpeg" }));
+            urls[ai.id] = pictureAddress(ai.id, await readAiThumbnail(ai));
           } catch { /* the archetype default */ }
         }
-        for (const old of Object.values(state.thumbnailObjectUrls)) {
-          if (old.startsWith("blob:")) URL.revokeObjectURL(old);
-        }
+        // No address is taken away: messages on screen show from the ones
+        // they were given (utils/aiPictures).
         state.thumbnailObjectUrls = urls;
       };
       try {
@@ -742,16 +738,9 @@ export function useAiDataActions() {
   const refreshThumbnail = $(async (aiId: string) => {
     try {
       const thumbnailData = await invoke<number[]>("get_ai_thumbnail", { aiId });
-      const uint8Array = new Uint8Array(thumbnailData);
-      const blob = new Blob([uint8Array], { type: "image/jpeg" });
-      // Revoke old URL to avoid memory leaks
-      const oldUrl = state.thumbnailObjectUrls[aiId];
-      if (oldUrl && oldUrl.startsWith("blob:")) {
-        URL.revokeObjectURL(oldUrl);
-      }
       state.thumbnailObjectUrls = {
         ...state.thumbnailObjectUrls,
-        [aiId]: URL.createObjectURL(blob),
+        [aiId]: pictureAddress(aiId, thumbnailData),
       };
     } catch {
       // No custom thumbnail on disk — remove from map if it was there
