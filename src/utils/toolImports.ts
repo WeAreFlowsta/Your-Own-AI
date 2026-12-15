@@ -21,6 +21,8 @@ export interface ToolChoice {
   aiName: string;
   onlyPerson: boolean;
   foldersOff: string[];
+  /** Bring the tool's notes for each project into that project's memory too. */
+  memory: boolean;
 }
 
 export interface ToolStatus {
@@ -35,6 +37,8 @@ export interface ToolStatus {
   /** Sessions with something still to bring in. */
   behind: number;
   running: boolean;
+  /** The notes the tool keeps for its projects; 0 for a tool that keeps none per project. */
+  notes: number;
 }
 
 const NAMES: Record<string, string> = {
@@ -46,6 +50,13 @@ const NAMES: Record<string, string> = {
 
 export function toolName(tool: string): string {
   return NAMES[tool] ?? tool;
+}
+
+/** The tool an item or a change came from, when it was brought in from
+ *  a tool's notes (`import:<tool>`); otherwise "". */
+export function broughtInFrom(by: string | null | undefined): string {
+  const s = String(by ?? "");
+  return s.startsWith("import:") ? toolName(s.slice(7)) : "";
 }
 
 const count = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;

@@ -185,7 +185,7 @@ export interface MapAi {
  *  AIs everything, marked when not every AI has it. A skill no AI has is
  *  not on the map. */
 export function givenGroups(
-  folders: { folder_id: string; documents: number; meta: { path: string; ai_ids: string[] } }[],
+  folders: { folder_id: string; documents: number; meta: { path: string; ai_ids: string[]; label?: string | null } }[],
   skills: { name: string; description: string }[],
   ais: MapAi[],
   viewAi: string | null,
@@ -196,7 +196,7 @@ export function givenGroups(
   const out: MapGroup[] = [];
   for (const f of folders) {
     if (viewAi && !f.meta.ai_ids.includes(viewAi)) continue;
-    const name = f.meta.path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || f.meta.path;
+    const name = f.meta.label || f.meta.path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || f.meta.path;
     out.push({ ...base, id: `folder:${f.folder_id}`, kind: "folder", name, documents: f.documents, audience: reach(f.meta.ai_ids), detail: f.meta.path, who: names(f.meta.ai_ids) });
   }
   for (const s of skills) {

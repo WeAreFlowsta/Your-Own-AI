@@ -58,6 +58,10 @@ pub struct ToolChoice {
     /// the program's store.
     #[serde(default)]
     pub folders_off: Vec<String>,
+    /// Bring the program's notes for each project into that project's
+    /// memory too (`tool_memory`). Off until the person switches it on.
+    #[serde(default)]
+    pub memory: bool,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
@@ -115,6 +119,9 @@ pub struct ToolStatus {
     pub behind: usize,
     /// A pass is at work now.
     pub running: bool,
+    /// The notes the program keeps for its projects (`tool_memory`): none
+    /// for a program that keeps no notes per project.
+    pub notes: usize,
 }
 
 /// Where a program keeps its sessions, when it is on this computer.
@@ -156,7 +163,8 @@ fn status_of(app: &AppHandle, profile_root: &Path, choice: ToolChoice) -> ToolSt
     }
     folders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     let running = RUNNING.lock().map(|g| g.as_deref() == Some(tool.as_str())).unwrap_or(false);
-    ToolStatus { tool, found: !all.is_empty(), sessions: all.len(), folders, choice, taken, messages, behind, running }
+    let notes = root_of(app, &tool).map_or(0, |root| crate::tool_memory::count_notes(&tool, &root, &choice.folders_off));
+    ToolStatus { tool, found: !all.is_empty(), sessions: all.len(), folders, choice, taken, messages, behind, running, notes }
 }
 
 /// Every program Your Own AI can bring sessions in from, with where each
@@ -193,6 +201,32 @@ pub fn tool_import_set(app: AppHandle, choice: ToolChoice) -> Result<Vec<ToolSta
     save_choices(&profile_root, &choices)?;
     WAKE.notify_one();
     tool_import_status(app)
+}
+
+/// The project folders the other programs have worked in, for the list of
+/// projects: only from a program the person brings sessions in from (or
+/// has), only folders that are on this computer now, each once, by name.
+/// Nothing is written into a folder to list it.
+#[tauri::command]
+pub fn tool_projects(app: AppHandle) -> Vec<String> {
+    let Ok(profile_root) = crate::profile::root(&app) else { return Vec::new() };
+    let statuses: Vec<ToolStatus> = load_choices(&profile_root).tools.into_iter().filter(|c| stores::TOOLS.contains(&c.tool.as_str())).map(|c| status_of(&app, &profile_root, c)).collect();
+    listed_projects(&statuses, &|folder| Path::new(folder).is_dir())
+}
+
+/// The folders to list from where the programs stand. `here` says whether
+/// a folder is on this computer.
+fn listed_projects(statuses: &[ToolStatus], here: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for status in statuses.iter().filter(|s| s.choice.mode != "off" || s.taken > 0) {
+        for folder in status.folders.iter().filter(|f| f.on).filter_map(|f| f.folder.as_deref()) {
+            if !out.iter().any(|o| o == folder) && here(folder) {
+                out.push(folder.to_string());
+            }
+        }
+    }
+    out.sort_by_key(|f| sessions::folder_name(f).to_lowercase());
+    out
 }
 
 /// One pass over a program's sessions. `wait_for_quiet`: leave a session
@@ -259,6 +293,12 @@ pub fn start(app: &AppHandle) {
                     set_running(Some(&choice.tool));
                     let once = choice.mode == "once";
                     let level = pass(&app, choice, !once).await;
+                    // The program's notes for each project, when asked for.
+                    if choice.memory {
+                        if let Some(root) = root_of(&app, &choice.tool) {
+                            crate::tool_memory::pass(&app, choice, &root).await;
+                        }
+                    }
                     set_running(None);
                     crate::machine::done(JOB);
                     if once && level {
@@ -287,10 +327,36 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("yoai-tool-import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(load_choices(&dir), Choices::default());
-        let choice = ToolChoice { tool: stores::CLAUDE_CODE.into(), mode: "realtime".into(), ai_id: "an-ai".into(), ai_name: "Reeves".into(), only_person: true, folders_off: vec!["-work-client".into()] };
+        let choice = ToolChoice { tool: stores::CLAUDE_CODE.into(), mode: "realtime".into(), ai_id: "an-ai".into(), ai_name: "Reeves".into(), only_person: true, folders_off: vec!["-work-client".into()], memory: true };
         save_choices(&dir, &Choices { tools: vec![choice.clone()] }).unwrap();
         assert_eq!(load_choices(&dir).tools, vec![choice]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_project_list_takes_folders_here_from_programs_in_use_each_once() {
+        let folder = |key: &str, folder: Option<&str>, on: bool| ToolFolder { key: key.into(), folder: folder.map(String::from), name: key.into(), sessions: 1, on };
+        let status = |tool: &str, mode: &str, taken: usize, folders: Vec<ToolFolder>| ToolStatus {
+            tool: tool.into(),
+            found: true,
+            sessions: folders.len(),
+            folders,
+            choice: ToolChoice { tool: tool.into(), mode: mode.into(), ..Default::default() },
+            taken,
+            messages: 0,
+            behind: 0,
+            running: false,
+            notes: 0,
+        };
+        let statuses = vec![
+            status(stores::CLAUDE_CODE, "realtime", 0, vec![folder("a", Some("/work/Zebra"), true), folder("b", Some("/work/bakery"), true), folder("c", Some("/work/left-out"), false), folder("d", None, true), folder("e", Some("/work/gone"), true)]),
+            // Brought in once before: still listed.
+            status(stores::CODEX, "off", 3, vec![folder("", Some("/work/bakery"), true), folder("", Some("/work/codex-only"), true)]),
+            // Never brought in: its folders are not read into the list.
+            status(stores::CURSOR, "off", 0, vec![folder("", Some("/work/never"), true)]),
+        ];
+        let here = |f: &str| f != "/work/gone";
+        assert_eq!(listed_projects(&statuses, &here), vec!["/work/bakery", "/work/codex-only", "/work/Zebra"]);
     }
 
     #[test]

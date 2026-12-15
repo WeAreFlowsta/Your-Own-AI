@@ -1,6 +1,7 @@
 import { component$, useSignal, useVisibleTask$, $ } from '@builder.io/qwik';
 import type { KeptItem } from '../../utils/memoryKeep';
 import { dayOf } from '../../utils/memoryKeep';
+import { broughtInFrom } from '../../utils/toolImports';
 import { TidyingLine } from './TidyingLine';
 import { CatchingUpLine } from './CatchingUpLine';
 import { MemoryQuestions } from './MemoryQuestions';
@@ -23,15 +24,17 @@ const PAGE = 20;
 /** What happened, in the row's first words. */
 function happened(c: Change, who: string): string {
   const mine = c.by === 'person';
+  const tool = broughtInFrom(c.by);
   switch (c.what) {
     case 'kept':
+      if (tool) return c.items.length > 1 ? `Brought in from ${tool}: ${c.items.length.toLocaleString('en-US')} notes` : `Brought in from ${tool}`;
       return mine ? 'Kept by you' : c.by === 'search' ? 'From your notes: this line answered a question' : `Kept by ${who}, not confirmed`;
     case 'note_changed':
       return 'Your note changed. What memory uses from it was read again';
     case 'replaced':
       return 'Replaced';
     case 'closed':
-      return 'Closed';
+      return tool ? `Closed: its note in ${tool} is gone` : 'Closed';
     case 'forgotten':
       return 'Forgotten';
     case 'confirmed':

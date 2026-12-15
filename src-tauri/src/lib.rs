@@ -25,6 +25,7 @@ mod conversation_import;  // bring-your-history: parse + archive exported chats
 mod tool_sessions;  // another program's sessions, taken into an AI's conversations and kept level
 mod tool_import;    // which programs' sessions are brought in: once, or by realtime sync
 mod tool_stores;    // where other programs keep their sessions, and how each is read
+mod tool_memory;    // another program's notes for a project, brought into that project's memory and kept level
 mod persona_greeting; // a personality's greeting line, given only when greeted
 mod memory_fixture;       // dev builds: a file of made-up conversations written as ordinary records
 mod memory_prompt;        // everything memory adds to a request, built in one place
@@ -1024,6 +1025,7 @@ pub fn run() {
             tool_sessions::tool_session_take_dev,
             tool_import::tool_import_status,
             tool_import::tool_import_set,
+            tool_import::tool_projects,
             conversation_import::import_adopt_status,
             commands_holochain::delete_conversation,
             conversation_import::import_archive_delete,

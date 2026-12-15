@@ -92,6 +92,10 @@ pub struct FolderMeta {
     /// "logseq" | "obsidian" | None - only names the notes app for the UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// A name to show in place of the folder's own, for a folder whose
+    /// own name says nothing (another program's notes for a project).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -276,13 +280,32 @@ pub(super) fn add_folder(conn: &Connection, key: &[u8; 32], path: &str, ai_id: &
         return Ok(folder_id);
     }
     let folder_id = new_folder_id();
-    let meta = FolderMeta { path: path.to_string(), ai_ids: vec![ai_id.to_string()], kind };
+    let meta = FolderMeta { path: path.to_string(), ai_ids: vec![ai_id.to_string()], kind, label: None };
     let json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
     conn.execute(
         "INSERT INTO folders (folder_id, path_hash, added_at, meta_enc) VALUES (?1, ?2, ?3, ?4)",
         params![folder_id, ph, now_secs(), enc(key, &json)?],
     )
     .map_err(|e| e.to_string())?;
+    Ok(folder_id)
+}
+
+/// Keep a folder in sync for an AI on the app's own account, under a name
+/// to show (another program's notes for a project, `tool_memory`). The
+/// same folder asked for again only gains the AI and the name.
+pub(crate) fn keep_folder_named(app: &AppHandle, key: &[u8; 32], path: &str, ai_id: &str, label: &str) -> Result<String, String> {
+    if !Path::new(path).is_dir() {
+        return Err("that folder is not on this computer".into());
+    }
+    let conn = open(app)?;
+    let folder_id = add_folder(&conn, key, path, ai_id, None)?;
+    let blob: Vec<u8> = conn.query_row("SELECT meta_enc FROM folders WHERE folder_id = ?1", params![folder_id], |r| r.get(0)).map_err(|e| e.to_string())?;
+    let mut meta = read_folder(key, &blob).ok_or("the folder's record could not be read")?;
+    if meta.label.as_deref() != Some(label) {
+        meta.label = Some(label.to_string());
+        let json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
+        conn.execute("UPDATE folders SET meta_enc = ?2 WHERE folder_id = ?1", params![folder_id, enc(key, &json)?]).map_err(|e| e.to_string())?;
+    }
     Ok(folder_id)
 }
 

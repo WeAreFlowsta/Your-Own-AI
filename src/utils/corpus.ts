@@ -187,7 +187,7 @@ export interface SyncedFolder {
   added_at: number;
   last_scan_at: number | null;
   documents: number;
-  meta: { path: string; ai_ids: string[]; kind?: string | null };
+  meta: { path: string; ai_ids: string[]; kind?: string | null; /** A name to show in place of the folder's own. */ label?: string | null };
   /** False when the folder cannot be read right now (drive away, renamed). */
   reachable: boolean;
 }
