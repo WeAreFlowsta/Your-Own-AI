@@ -1239,8 +1239,8 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
     {
       key: 'coding',
       job: 'project work',
-      title: 'Codes with you',
-      blurb: 'The strongest project agent that fits this machine.',
+      title: 'Projects and code',
+      blurb: 'The strongest model for project work that fits this machine.',
       // 'agentic' = the agent mode drives it (a unit test holds the catalog
       // to the agent gate); a coding model it does not drive is no pick here.
       pick: pickFor(f => f.capabilities.includes('agentic'), 'agent'),
