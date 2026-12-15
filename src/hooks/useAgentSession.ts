@@ -19,7 +19,7 @@ import { hearInstruction, setOpenProject } from "../utils/ruleOffers";
 import { skillNameFromPath } from "../utils/skills";
 import { maskText } from "../utils/secretMask";
 import { invoke } from "@tauri-apps/api/core";
-import { describeAction, subjectOfLabel, errorOf } from "../utils/actionLabels";
+import { describeAction, subjectOfLabel, errorOf, tooLargeToRead } from "../utils/actionLabels";
 import { MCP_PRESETS } from "../utils/mcp";
 import { summaryOf } from "../utils/agentSummary";
 import { uiLog } from "../utils/uiLog";
@@ -2147,8 +2147,13 @@ export function useAgentSession(props: UseAgentSessionProps) {
         const printed = !!(out.output ?? "").trim();
         const commandFailed = (exitCode !== undefined && exitCode !== 0 && !printed) || timedOut || !!signal;
         const exitNoted = exitCode !== undefined && exitCode !== 0 && !commandFailed ? exitCode : undefined;
-        const status = refused || commandFailed ? "failed" : update.status;
-        const error = refused
+        // A read too large for one call: the tool said how much fits and the
+        // AI reads a part. Shown on the row, not as a failed step (12-15:
+        // 3 of 48 steps in one run were red for this, each with "Try again").
+        const saidWhy = errorOf(update);
+        const tooLarge = !refused && !commandFailed && tooLargeToRead(saidWhy ?? out.output) ? (saidWhy ?? out.output)!.slice(0, 600) : undefined;
+        const status = refused || commandFailed ? "failed" : tooLarge ? "completed" : update.status;
+        const error = tooLarge ? undefined : refused
           ? out.output!.slice(0, 500)
           : commandFailed
             ? [
@@ -2226,6 +2231,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
                 liveLine: finished ? undefined : prev.liveLine,
                 error: error ?? prev.error,
                 exitCode: exitNoted ?? prev.exitCode,
+                tooLarge: tooLarge ?? prev.tooLarge,
                 memoryScope: human.memoryScope ?? prev.memoryScope,
                 memoryOwner: prev.memoryOwner ?? (human.memoryScope === "ai" ? props.selectedAi.value.id : undefined),
               },
@@ -2255,6 +2261,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
                 endedAt: finished ? Date.now() : undefined,
                 error,
                 exitCode: exitNoted,
+                tooLarge,
                 memoryScope: human.memoryScope,
                 memoryOwner: human.memoryScope === "ai" ? props.selectedAi.value.id : undefined,
                 ...out,

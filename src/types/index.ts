@@ -336,6 +336,10 @@ export interface AgentAction {
    *  command of a chain failing, `git status` outside a repo): shown on
    *  the row, not a failed step. */
   exitCode?: number;
+  /** A read the tool turned away for size, in the tool's own words (how
+   *  much there was, how much fits): the AI was told to read a smaller
+   *  part and carries on, so the row says so and is not a failed step. */
+  tooLarge?: string;
   /** A remember step: whose memory it went into, and for "ai" which AI. */
   memoryScope?: 'person' | 'ai' | 'project';
   memoryOwner?: string;

@@ -1035,7 +1035,7 @@ const ActionRow = component$<ActionRowProps>(({ action: a, open, onToggle$, work
   const live = a.liveLine !== undefined && (working || still);
   const line = a.liveLine ?? waitLine ?? (!working && (a.taskId || a.icon === "helper") ? a.lastLine : undefined);
   const hasDiff = !!a.diff?.lines?.length;
-  const hasOutput = !!a.output || hasDiff || (failed && !!a.error) || !!a.detail;
+  const hasOutput = !!a.output || hasDiff || (failed && !!a.error) || !!a.detail || !!a.tooLarge;
   const label = a.status === "completed" && !still && a.labelDone ? a.labelDone : a.label;
   const icon = a.icon ?? iconForKind(a.kind);
   const isFile = icon === "read" || icon === "edit" || icon === "delete";
@@ -1088,6 +1088,9 @@ const ActionRow = component$<ActionRowProps>(({ action: a, open, onToggle$, work
           ) : null}
           {!failed && a.exitCode !== undefined && (
             <span class="shrink-0 text-xs text-amber-600 dark:text-amber-400" title="The last command in this step exited with this code; what it printed is above it" data-testid="step-exit-code">exit {a.exitCode}</span>
+          )}
+          {!failed && a.tooLarge && (
+            <span class="shrink-0 text-xs text-[var(--text-muted)]" title="The AI was told how much fits in one read and reads it in parts" data-testid="step-too-large">too large to read at once</span>
           )}
           {failed && (
             <span class="shrink-0 text-xs text-red-500 dark:text-red-400">{elapsed ? `Failed after ${elapsed}` : "Failed"}</span>
@@ -1184,6 +1187,11 @@ const ActionRow = component$<ActionRowProps>(({ action: a, open, onToggle$, work
                 </button>
               )}
             </div>
+          )}
+          {!failed && a.tooLarge && !a.output && (
+            <pre class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-main)] px-2.5 py-2 font-mono text-xs text-[var(--text-secondary)]">
+              {a.tooLarge}
+            </pre>
           )}
           {failed && a.error && (
             <pre class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-md border border-red-500/30 bg-[var(--bg-main)] px-2.5 py-2 font-mono text-xs text-[var(--text-secondary)]">
