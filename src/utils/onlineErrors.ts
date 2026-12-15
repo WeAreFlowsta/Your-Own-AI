@@ -42,6 +42,9 @@ const PROVIDER_ERROR_TEXT: Record<string, string> = {
   unknown_model: "This model isn't in the online catalog any more. Pick another model.",
   provider_rejected: "The model's provider refused this request. Try rephrasing it, or pick another model.",
   provider_stream_failed: "The model stopped partway through the reply. Try again.",
+  // The model's allowance for one reply went on thinking and none was left
+  // for the answer (the proxy reports it and does not charge for it).
+  provider_empty_reply: "The model used its whole reply thinking and wrote no answer. Try again, or pick another model.",
   stream_error: "The reply stopped partway through. Try again.",
   rate_limited: "Too many requests in a minute. Wait a moment, then try again.",
   online_error: "The online model couldn't answer. Try again.",
