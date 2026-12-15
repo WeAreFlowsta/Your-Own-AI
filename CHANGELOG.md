@@ -53,6 +53,13 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   sent in this conversation, Down steps forward, and Down past the
   newest puts back what the field held.
 
+### Your AIs
+- **A deleted AI stays deleted on every device.** Deleting an AI on one
+  of your devices now removes it, and its conversations, from your
+  other devices when they next connect. Before, another device that
+  still had the AI could bring it back. An AI deleted before this
+  version, and brought back that way, needs deleting once more.
+
 ### How it looks
 - **The startup screen follows your theme.** It shows the app's own mark
   in your highlight color, on a light or dark background as you chose.

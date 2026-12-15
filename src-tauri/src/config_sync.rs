@@ -69,6 +69,65 @@ pub(crate) fn sibling_ai_map(sibling: &[serde_json::Value], local: &[serde_json:
         .collect()
 }
 
+/// The store key holding the AIs deleted on any of the person's devices:
+/// `[{ founding, at }]`. It rides in `ai-data.json`, so it reaches the other
+/// devices with the AI list.
+pub(crate) const DELETED_AIS_KEY: &str = "deleted-ais";
+
+/// The founding keys in a `deleted-ais` list, with when each was deleted.
+/// Anything that is not a real key (empty, short) is left out: a delete is
+/// never acted on from a malformed entry.
+pub(crate) fn deleted_foundings(list: &serde_json::Value) -> Vec<(String, u64)> {
+    let parsed;
+    let items = match list {
+        serde_json::Value::Array(a) => a,
+        serde_json::Value::String(raw) => {
+            parsed = serde_json::from_str::<Vec<serde_json::Value>>(raw).unwrap_or_default();
+            &parsed
+        }
+        _ => return Vec::new(),
+    };
+    items
+        .iter()
+        .filter_map(|d| {
+            let founding = d["founding"].as_str().filter(|f| f.len() >= 32)?;
+            Some((founding.to_string(), d["at"].as_u64().unwrap_or(0)))
+        })
+        .collect()
+}
+
+/// What a round does about deleted AIs, once every device has been read.
+/// An AI that only just arrived here (no agent of its own yet) is dropped
+/// from the list; an AI this device runs is named for the front end, which
+/// erases it the way a delete here does. Returns (the list, how many were
+/// dropped, the ids to erase).
+pub(crate) fn apply_deleted(
+    local: Vec<serde_json::Value>,
+    deleted: &std::collections::HashMap<String, u64>,
+) -> (Vec<serde_json::Value>, u32, Vec<String>) {
+    let mut dropped = 0u32;
+    let mut erase = Vec::new();
+    let kept = local
+        .into_iter()
+        .filter(|l| {
+            let Some(founding) = founding_of(l) else { return true };
+            if !deleted.contains_key(&founding) {
+                return true;
+            }
+            if l["agentPubKey"].as_str().map(|a| !a.is_empty()).unwrap_or(false) {
+                if let Some(id) = l["id"].as_str() {
+                    erase.push(id.to_string());
+                }
+                true
+            } else {
+                dropped += 1;
+                false
+            }
+        })
+        .collect();
+    (kept, dropped, erase)
+}
+
 fn founding_of(ai: &serde_json::Value) -> Option<String> {
     ai["foundingKey"]
         .as_str()
@@ -995,6 +1054,11 @@ pub(crate) async fn sync_from_siblings(app: &tauri::AppHandle, force: bool) -> R
         _ => Vec::new(),
     };
     let (mut total_updated, mut total_added) = (0u32, 0u32);
+    // The AIs deleted on any device: the ones noted here, and below the
+    // ones each other device has noted.
+    let mut deleted: std::collections::HashMap<String, u64> =
+        store.get(DELETED_AIS_KEY).map(|v| deleted_foundings(&v)).unwrap_or_default().into_iter().collect();
+    let deleted_before = deleted.len();
     let thumb_dir = crate::profile::root(app).map_err(|e| e.to_string())?.join("thumbnails");
     // Every sibling AI's picture by founding key, first device first.
     let mut sibling_pictures: std::collections::HashMap<String, String> = std::collections::HashMap::new();
@@ -1055,7 +1119,16 @@ pub(crate) async fn sync_from_siblings(app: &tauri::AppHandle, force: bool) -> R
             }
         }
         let Some(manifest) = (if manifest_newer { manifest.or(fast) } else { fast.or(manifest) }) else { continue };
-        let sibling = ai_list(&manifest);
+        // What that device deleted is read before its list: a device that
+        // deleted its last AI has an empty list and still has this to say.
+        for (founding, at) in deleted_foundings(&manifest["ai_configs"]["data"][DELETED_AIS_KEY]) {
+            deleted.entry(founding).or_insert(at);
+        }
+        // A deleted AI is not taken from a device that still lists it.
+        let sibling: Vec<serde_json::Value> = ai_list(&manifest)
+            .into_iter()
+            .filter(|s| founding_of(s).map(|f| !deleted.contains_key(&f)).unwrap_or(true))
+            .collect();
         if sibling.is_empty() {
             continue;
         }
@@ -1117,6 +1190,26 @@ pub(crate) async fn sync_from_siblings(app: &tauri::AppHandle, force: bool) -> R
                 }
             }
         }
+    }
+    // Deletes, now that every device has been read (a device read early in
+    // the round may have handed over an AI a later one says was deleted).
+    let (kept, dropped, erase) = apply_deleted(local, &deleted);
+    local = kept;
+    total_added = total_added.saturating_sub(dropped);
+    if deleted.len() != deleted_before {
+        let mut list: Vec<(&String, &u64)> = deleted.iter().collect();
+        list.sort_by_key(|(_, at)| **at);
+        let list: Vec<serde_json::Value> = list.into_iter().rev().take(500).rev().map(|(f, at)| serde_json::json!({ "founding": f, "at": at })).collect();
+        store.set(DELETED_AIS_KEY, serde_json::json!(list));
+        if dropped > 0 {
+            store.set("custom-ais", serde_json::json!(local));
+        }
+        store.save().map_err(|e| e.to_string())?;
+        log::info!("[config-sync] {} AI delete(s) learned from the other devices", deleted.len() - deleted_before);
+    }
+    if !erase.is_empty() {
+        log::info!("[config-sync] {} AI(s) here were deleted on another device: erasing them here", erase.len());
+        let _ = app.emit("ais-deleted-elsewhere", serde_json::json!({ "ids": erase }));
     }
     // An AI here with no picture at all takes the one its other devices
     // have: whatever step lost or never wrote it, the pictures converge.
@@ -1498,6 +1591,58 @@ pub fn start_config_sync_rounds(app: &tauri::AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    // A delete is carried between the person's devices: an AI deleted on
+    // one is never taken back from another, and a device that still runs
+    // it is told to erase it. Before 2026-12-15 a delete left no record,
+    // and the next sync added the AI back from any device that had it
+    // (seven came back at one start).
+    const KEY_A: &str = "uhCAk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const KEY_B: &str = "uhCAk_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    #[test]
+    fn a_deleted_list_is_read_in_both_stored_forms_and_skips_what_is_not_a_key() {
+        use super::deleted_foundings;
+        let list = serde_json::json!([{ "founding": KEY_A, "at": 5 }, { "founding": "", "at": 6 }, { "founding": "short" }, { "at": 7 }, "junk"]);
+        assert_eq!(deleted_foundings(&list), vec![(KEY_A.to_string(), 5)]);
+        let as_text = serde_json::json!(list.to_string());
+        assert_eq!(deleted_foundings(&as_text), vec![(KEY_A.to_string(), 5)]);
+        assert!(deleted_foundings(&serde_json::Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_deleted_ai_that_only_just_arrived_is_dropped_and_one_this_device_runs_is_named() {
+        use super::apply_deleted;
+        let deleted: std::collections::HashMap<String, u64> = [(KEY_A.to_string(), 1)].into_iter().collect();
+        let local = vec![
+            // Arrived from another device this round: no agent of its own yet.
+            serde_json::json!({ "id": KEY_A, "foundingKey": KEY_A, "name": "Luna" }),
+            // Not deleted anywhere.
+            serde_json::json!({ "id": "dev-1", "agentPubKey": KEY_B, "name": "Reeves" }),
+        ];
+        let (kept, dropped, erase) = apply_deleted(local, &deleted);
+        assert_eq!(dropped, 1);
+        assert!(erase.is_empty());
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0]["name"], "Reeves");
+
+        // The same AI, run by this device under its own agent: it stays in
+        // the list for the front end to erase (records, memory, picture).
+        let local = vec![serde_json::json!({ "id": "dev-2", "agentPubKey": KEY_B, "foundingKey": KEY_A, "name": "Luna" })];
+        let (kept, dropped, erase) = apply_deleted(local, &deleted);
+        assert_eq!((kept.len(), dropped), (1, 0));
+        assert_eq!(erase, vec!["dev-2".to_string()]);
+
+        // An AI founded here (no founding key of its own): known by its agent.
+        let own = vec![serde_json::json!({ "id": "dev-3", "agentPubKey": KEY_A, "name": "Luna" })];
+        assert_eq!(apply_deleted(own, &deleted).2, vec!["dev-3".to_string()]);
+
+        // Nothing deleted: nothing changes.
+        let none = std::collections::HashMap::new();
+        let local = vec![serde_json::json!({ "id": KEY_A, "foundingKey": KEY_A })];
+        let (kept, dropped, erase) = apply_deleted(local, &none);
+        assert_eq!((kept.len(), dropped, erase.len()), (1, 0, 0));
+    }
+
     #[test]
     fn the_newer_copy_of_a_siblings_ais_wins() {
         use super::manifest_newer;
