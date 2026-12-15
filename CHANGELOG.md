@@ -58,6 +58,10 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   in your highlight color, on a light or dark background as you chose.
 
 ### Online models
+- **A long wait says it is a long wait.** When an online model has
+  sent nothing for half a minute, the working line reads "Still
+  thinking. A large request can take a minute or two." in place of
+  "no reply yet".
 - **GPT-6.3 Astra is the built-in choice for hard, agent and plan
   work** when the app has no newer catalog to go by.
 - **Pictures a tool returns reach the online model.** In a project, a
