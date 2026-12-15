@@ -31,6 +31,11 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   refuses a request itself, for example a file it cannot read, the turn
   stops at the first refusal with the reason. Before, the same request
   could be sent up to 15 times.
+- **A file too large to read at once is not shown as a failure.** When
+  the AI asks for more of a file than one read can return, it is told
+  how much fits and reads it in parts. That step used to show in red
+  as "Failed" with a Try again button; it now says "too large to read
+  at once" and carries on.
 
 ### Your own server
 - **An access key.** If the server asks for a key, the app asks you for

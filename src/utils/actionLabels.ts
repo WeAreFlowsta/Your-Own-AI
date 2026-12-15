@@ -421,6 +421,13 @@ export function subjectOfLabel(label: string): string {
   return label.replace(/^(Running|Ran|Starting|Started|Reading|Read|Editing|Edited|Writing|Wrote) /, "").replace(/^a helper: /, "the helper: ");
 }
 
+/** A read turned away because the file or range is larger than one read
+ *  may return. The tool tells the AI how much fits and the AI reads a part,
+ *  so this is not a failed step, and trying it again gives the same answer. */
+export function tooLargeToRead(text: string | undefined): boolean {
+  return !!text && /exceeds (the )?maximum allowed tokens/i.test(text);
+}
+
 /** The error text of a failed call, from what the agent returned. */
 export function errorOf(update: any): string | undefined {
   if (update?.status !== "failed") return undefined;
