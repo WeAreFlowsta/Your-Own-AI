@@ -37,6 +37,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   as "Failed" with a Try again button; it now says "too large to read
   at once" and carries on.
 
+- **One model call fewer on every project turn.** After each reply
+  the helper asked the model for a summary of the turn that the app
+  never showed. That call is now off.
 - **Projects helper 0.5.0.** How much of a file the AI can read in one
   go now follows the model: a model with a large context window reads
   large files whole, and a small one is told how many lines fit. The
