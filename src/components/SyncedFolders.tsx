@@ -153,7 +153,7 @@ export const SyncedFolders = component$<SyncedFoldersProps>((props) => {
         >
           <LuFolderSync class="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
           <div class="min-w-0 flex-1">
-            <p class="truncate text-[var(--text-primary)]" title={f.meta.path}>{leaf(f.meta.path)}</p>
+            <p class="truncate text-[var(--text-primary)]" title={f.meta.path}>{f.meta.label || leaf(f.meta.path)}</p>
             <p class="text-xs text-[var(--text-muted)]">
               {f.reachable
                 ? `${f.documents} document${f.documents === 1 ? '' : 's'} - ${when(f.last_scan_at)}`

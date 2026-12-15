@@ -184,6 +184,24 @@ export default component$(() => {
                         </span>
                       </label>
 
+                      {t.notes > 0 && (
+                        <label class="flex items-start gap-2 text-sm text-[var(--text-primary)]">
+                          <input
+                            type="checkbox"
+                            class="mt-1"
+                            data-testid={`tool-import-memory-${tool}`}
+                            checked={choice.memory}
+                            onChange$={() => set({ ...picked, memory: !choice.memory })}
+                          />
+                          <span>
+                            Project memory too
+                            <span class="block text-xs text-[var(--text-muted)]">
+                              {toolName(tool)} keeps {t.notes === 1 ? "1 note" : `${t.notes.toLocaleString("en-US")} notes`} about your projects. Each becomes an item in that project's memory here, for every AI that works in the project, and follows the note when it changes there.
+                            </span>
+                          </span>
+                        </label>
+                      )}
+
                       {t.folders.length > 0 && (
                         <div>
                           <p class="text-sm text-[var(--text-primary)]">Projects</p>

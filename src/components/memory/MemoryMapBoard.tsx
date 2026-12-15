@@ -13,6 +13,7 @@ import { PLACE_OPENS_PAST, ago, audienceWords, countWords, findFolderNotes, give
 import type { MapHandle } from '../../utils/memoryMapDraw';
 import type { KeptItem } from '../../utils/memoryKeep';
 import { dayOf } from '../../utils/memoryKeep';
+import { broughtInFrom } from '../../utils/toolImports';
 import { NoteRow } from './NoteRow';
 
 interface Ai {
@@ -983,6 +984,7 @@ const SubjectItems = component$<{ subject: MapSubject; subjects: MapSubject[]; a
                 {dayOf(i.asOf)}
                 {i.item.state === 'open' ? ' · open' : ''}
                 {writtenByAnAi(i) ? (i.item.confirmed ? ' · confirmed by you' : ' · written by an AI, not confirmed') : ''}
+                {broughtInFrom((i.item.source as { why?: string } | null | undefined)?.why) ? ` · from ${broughtInFrom((i.item.source as { why?: string } | null | undefined)?.why)}` : ''}
                 {i.item.audience?.kind === 'ai' ? ` · only for ${props.ais.find((a) => a.founding === (i.item.audience as { ai: string }).ai)?.name ?? 'one AI'}` : ''}
                 {i.item.audience?.kind === 'project' ? ' · for one project' : ''}
                 {i.item.audience?.kind === 'local_ais' ? ' · only for AIs on your devices' : ''}

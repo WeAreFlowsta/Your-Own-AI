@@ -62,6 +62,24 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   sent in this conversation, Down steps forward, and Down past the
   newest puts back what the field held.
 
+### Imports
+- **Project memory from Claude Code.** Add-ons, Imports, Claude Code,
+  Options has a new switch, "Project memory too", off until you turn
+  it on. With it on, each note Claude Code keeps about a project
+  becomes an item in that project's memory here, for every AI that
+  works in the project: the whole note when it is short, its own
+  one-line summary when it is long. The whole notes are also kept as
+  documents of the AI the sessions go to, so their full text is found
+  when a question touches it. A note edited in Claude Code changes its
+  item, a note deleted there closes it, and an item you corrected or
+  forgot here stays as you left it. Claude Code's folder is only ever
+  read. Codex keeps its memories per person and OpenCode keeps none of
+  its own, so there is nothing per project to bring from them.
+- **Projects from your other tools are in the project list.** A folder
+  that Claude Code, Codex, Cursor or OpenCode has worked in shows in
+  the header's project menu once you bring that tool's sessions in,
+  when the folder is on this computer.
+
 ### Your AIs
 - **A deleted AI stays deleted on every device.** Deleting an AI on one
   of your devices now removes it, and its conversations, from your

@@ -150,6 +150,9 @@ export default component$<AppHeaderProps>(
     });
     // The workspace slot's recents menu.
     const folderMenuOpen = useSignal(false);
+    /** Project folders the person's other tools have worked in (Add-ons,
+     *  Imports), read when the menu opens: listed after the recent ones. */
+    const toolFolders = useSignal<string[]>([]);
     const workspaceMenuOpen = useSignal(false);
     // Skills the open project folder carries itself (.claude/.agents/.grok
     // skills dirs) - shown on the pill so a repo's own know-how is visible.
@@ -296,6 +299,9 @@ export default component$<AppHeaderProps>(
     const toggleMenu = $(() => {
       menuOpen.value = !menuOpen.value;
     });
+
+    // Folders from the other tools that are not among the recent ones shown.
+    const otherFolders = toolFolders.value.filter((p) => !recentFolders.slice(0, 5).includes(p));
 
     return (
       <>
@@ -455,6 +461,7 @@ export default component$<AppHeaderProps>(
                         buildUpdateAvailable.value = s.installed && s.update_available;
                         buildInstalledVersion.value = s.installed_version;
                         buildPinnedVersion.value = s.pinned_version.replace(/^v/, "");
+                        toolFolders.value = await invoke<string[]>("tool_projects").catch(() => []);
                       } catch {
                         buildReady.value = buildInstalled;
                       }
@@ -504,15 +511,15 @@ export default component$<AppHeaderProps>(
                         <LuFolderPlus class="h-4 w-4" />
                         New project
                       </LiquidMetalButton>
-                      {buildReady.value && recentFolders.length === 0 && (
+                      {buildReady.value && recentFolders.length === 0 && otherFolders.length === 0 && (
                         <span class="block px-2 pt-3 text-center text-xs text-[var(--text-muted)]" data-testid="projects-what">
                           A project is a folder your AI works in with you.
                         </span>
                       )}
-                      {buildReady.value && recentFolders.length > 0 && (
-                        <span class="block pt-4" data-testid="recent-projects">
-                          <span class="block px-2 pb-2 text-sm font-semibold text-[var(--text-primary)]">Recent projects</span>
-                          {recentFolders.slice(0, 5).map((p) => (
+                      {buildReady.value && recentFolders.length + otherFolders.length > 0 && (
+                        <span class="block max-h-[22rem] overflow-y-auto pt-4" data-testid="recent-projects">
+                          <span class="block px-2 pb-2 text-sm font-semibold text-[var(--text-primary)]">{recentFolders.length > 0 ? 'Recent projects' : 'Projects'}</span>
+                          {[...recentFolders.slice(0, 5), ...otherFolders].map((p) => (
                             <button
                               key={p}
                               type="button"
