@@ -37,6 +37,12 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   as "Failed" with a Try again button; it now says "too large to read
   at once" and carries on.
 
+- **Projects helper 0.5.0.** How much of a file the AI can read in one
+  go now follows the model: a model with a large context window reads
+  large files whole, and a small one is told how many lines fit. The
+  helper's own dependencies are refreshed, which closes 23 known
+  advisories in them.
+
 ### Your own server
 - **An access key.** If the server asks for a key, the app asks you for
   it, keeps it on this computer and sends it with every call. A changed

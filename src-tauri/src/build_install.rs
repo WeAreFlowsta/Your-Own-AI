@@ -16,24 +16,24 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Pinned release: the app version and the agent it installs move together
 /// (same discipline as the engine downloads).
-const BUILD_RELEASE_TAG: &str = "v0.4.4";
+const BUILD_RELEASE_TAG: &str = "v0.5.0";
 /// The SHA-256 of each platform's archive at that release, by its label.
 /// The download is checked against it before anything is unpacked, so a
 /// file that is not the one this app was built for is never installed.
 /// They move with the tag.
 const BUILD_ARCHIVE_SHA256: &[(&str, &str)] = &[
-    ("linux-x86_64", "4b1f7230e59fb85d8a288ae19ff01ada9ce7a8dad28f54729a091013f7a56ec8"),
-    ("macos-arm64", "72a83bc262463c1a41aafbf56caefe358798bf774081a87adce1c7b86945f887"),
-    ("macos-x86_64", "de8a7d7be96613990beaa92f84f2b5c386a561fa27a81c898d1590a9289491fd"),
-    ("windows-x86_64", "c3e0bca601a57c32c748007e7405f21df366557cca7b35bdf24a8953f23cb37b"),
+    ("linux-x86_64", "c0afdf1b1aa5426a299ec360cab3af9eab05d450b34f370c328332a78e5a7882"),
+    ("macos-arm64", "4b3c7b621cd9e7c77c50bfa8e335ae6667b1247d58266c8b6f84f97be5ac1949"),
+    ("macos-x86_64", "b7160c45d6a80b213724a3069419acab44d972b140d95a7222102ae8621d885a"),
+    ("windows-x86_64", "3d630d97fd79f6685e2d9ff8ab3093461a81b052e1726a6cb1ab31762183368e"),
 ];
 /// Whether the pinned release's Windows and macOS builds are signed. It
 /// moves with the tag. Until it is true, the app does not install the
 /// helper by itself for the first time on those two systems (a program
 /// fetched and started for everyone should be a signed one); a helper the
 /// person installed is still replaced by itself, and the buttons work.
-/// v0.4.4 is the first signed release (Authenticode; Developer ID with
-/// notarization), checked in its build's log.
+/// v0.4.4 was the first signed release (Authenticode; Developer ID with
+/// notarization); v0.5.0 is signed the same way, checked in its build's log.
 const BUILD_IS_SIGNED: bool = true;
 
 /// May the app install the helper for the first time with nobody asking?
