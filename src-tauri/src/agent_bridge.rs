@@ -414,19 +414,26 @@ fn ensure_agent_model_entry(
     // on the AI's web switch. Written at every session open.
     let _ = web_allowed;
     let features_header = "[features]";
-    let features = format!("{features_header}\nweb_fetch = false\n");
+    // The helper's summary of each turn is OFF: it is a second model call
+    // after every reply, for a line this app never shows (its titles are
+    // its own). The same switch covers the helper's title refresh.
+    let features = format!("{features_header}\nweb_fetch = false\nturn_summary = false\n");
     let content = if let Some(start) = content.find(features_header) {
         let after = &content[start + features_header.len()..];
         let end = after
             .find("\n[")
             .map(|i| start + features_header.len() + i + 1)
             .unwrap_or(content.len());
-        // Keep any other feature keys the user set; only web_fetch is ours.
+        // Keep any other feature keys the user set; web_fetch and
+        // turn_summary are ours.
         let block = &content[start..end];
         let kept: Vec<&str> = block
             .lines()
             .skip(1)
-            .filter(|l| !l.trim_start().starts_with("web_fetch"))
+            .filter(|l| {
+                let l = l.trim_start();
+                !l.starts_with("web_fetch") && !l.starts_with("turn_summary")
+            })
             .collect();
         let rebuilt = if kept.is_empty() {
             features
