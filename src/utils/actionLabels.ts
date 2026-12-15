@@ -447,3 +447,18 @@ export function errorOf(update: any): string | undefined {
   const text = texts.join("\n").trim();
   return text ? text.slice(-500) : "The step failed without saying why.";
 }
+
+/** The working line while a turn waits on a model that has sent nothing.
+ *  Up to 15 seconds: the status as it is. From 15: "Waiting on X - no reply
+ *  yet". Past 30 on an online model: it says a long wait is a long wait,
+ *  because a model that thinks before it answers can be silent for a
+ *  minute or two on a large request and "no reply yet" reads as a fault.
+ *  The person's own server keeps the earlier line: its wait is theirs to
+ *  judge. `waitingOn` is empty for a model on this computer. */
+export function waitingLine(status: string, waitingOn: string | undefined, stillSecs: number): string {
+  if (status !== "Thinking" || !waitingOn || stillSecs < 15) return status;
+  if (waitingOn !== "your server" && stillSecs >= 30) {
+    return "Still thinking. A large request can take a minute or two.";
+  }
+  return `Waiting on ${waitingOn} - no reply yet`;
+}

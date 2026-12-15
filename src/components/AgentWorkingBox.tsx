@@ -26,6 +26,7 @@ import { AgentPermissionCard } from "./AgentPermissionCard";
 import { AgentDiffBlock } from "./AgentDiffBlock";
 import { ActionIcon, formatElapsed, iconForKind } from "./ActionIcon";
 import { renderMarkdown } from "../utils/renderMarkdown";
+import { waitingLine } from "../utils/actionLabels";
 import { summaryOf } from "../utils/agentSummary";
 import {
   AGENT_VIEW_EVENT,
@@ -508,18 +509,7 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
       const s = Math.floor((now.value - lastChangeAt.value) / 1000);
       return s >= 6 ? s : 0;
     });
-    const shownStatus = useComputed$(() => {
-      if (status.value === "Thinking" && waitingOn && stillSecs.value >= 15) {
-        // An online model that thinks before it answers can be silent for
-        // a minute or two on a large request: past half a minute the line
-        // says so, in place of words that read as a fault.
-        if (waitingOn !== "your server" && stillSecs.value >= 30) {
-          return "Still thinking. A large request can take a minute or two.";
-        }
-        return `Waiting on ${waitingOn} - no reply yet`;
-      }
-      return status.value;
-    });
+    const shownStatus = useComputed$(() => waitingLine(status.value, waitingOn, stillSecs.value));
 
     /** When the turn began: the earliest recorded time in the log. */
     const startedAt = useComputed$(() => {
