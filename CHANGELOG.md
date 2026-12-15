@@ -115,6 +115,12 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   again. Before, the app kept asking with the old sign-in and still
   showed you as signed in.
 
+### Offline models
+- **One unreadable file no longer hides every model.** A model file the
+  app cannot read (for example a link to a drive that is not plugged in)
+  made the whole models folder read as empty. It is now passed over and
+  the rest are listed.
+
 ### Updates
 - **The updater starts on every Windows install.** On an install whose
   folder Windows could not resolve (seen on a second drive), no update

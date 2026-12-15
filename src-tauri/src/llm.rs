@@ -5838,13 +5838,22 @@ pub async fn list_local_models(
         .map_err(|e| format!("Failed to read models directory: {}", e))?;
     
     for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
+        // One entry that cannot be read is passed over, never the whole
+        // folder: a link to a model on a drive that is not plugged in (or a
+        // file removed while the folder is read) made this fail, and the app
+        // then held no model at all beside good ones (12-16).
+        let Ok(entry) = entry else { continue };
         let path = entry.path();
         
         // Only include .gguf files
         if path.extension().and_then(|s| s.to_str()) == Some("gguf") {
-            let metadata = std::fs::metadata(&path)
-                .map_err(|e| format!("Failed to get file metadata: {}", e))?;
+            let metadata = match std::fs::metadata(&path) {
+                Ok(m) => m,
+                Err(e) => {
+                    log::warn!("[LLM] models folder: {} cannot be read ({e}) - passed over", path.file_name().and_then(|s| s.to_str()).unwrap_or("an entry"));
+                    continue;
+                }
+            };
             
             let size_bytes = metadata.len();
             
