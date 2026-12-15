@@ -83,30 +83,44 @@ export function unindentProse(text: string): string {
 export function renderMarkdown(text: string): string {
   let html = marked.parse(unindentProse(stripTurnMarkers(text))) as string;
   // Add styled classes to elements
+  // One left edge for a reply's text: a list's numbers and marks hang in
+  // the margin, so a wrapped line returns under the words and not under
+  // the number. All six heading levels are drawn as headings (a model
+  // often writes its sections at level 4). Structure comes from size and
+  // space; bold is one step up, not two.
   html = html
     .replace(/<p>/g, '<p class="mb-3 last:mb-0">')
-    .replace(
-      /<ol>/g,
-      '<ol class="list-decimal list-inside my-2 ml-4 space-y-1">',
-    )
-    .replace(/<ul>/g, '<ul class="list-disc list-inside my-2 ml-4 space-y-1">')
-    .replace(/<li>/g, '<li class="py-1">')
-    .replace(/<strong>/g, '<strong class="font-bold">')
-    .replace(/<h1>/g, '<h1 class="text-xl font-semibold my-3">')
-    .replace(/<h2>/g, '<h2 class="text-lg font-semibold my-3">')
-    .replace(/<h3>/g, '<h3 class="text-base font-semibold my-3">')
+    .replace(/<ol>/g, '<ol class="list-decimal list-outside my-3 pl-6 space-y-1">')
+    .replace(/<ol start=/g, '<ol class="list-decimal list-outside my-3 pl-6 space-y-1" start=')
+    .replace(/<ul>/g, '<ul class="list-disc list-outside my-3 pl-6 space-y-1">')
+    .replace(/<li>/g, '<li class="py-0.5 pl-1">')
+    .replace(/<strong>/g, '<strong class="font-semibold text-[var(--text-primary)]">')
+    .replace(/<h1>/g, '<h1 class="text-2xl font-semibold mt-6 mb-3 first:mt-0 text-[var(--text-primary)]">')
+    .replace(/<h2>/g, '<h2 class="text-xl font-semibold mt-6 mb-2 first:mt-0 text-[var(--text-primary)]">')
+    .replace(/<h3>/g, '<h3 class="text-lg font-semibold mt-5 mb-2 first:mt-0 text-[var(--text-primary)]">')
+    .replace(/<h4>/g, '<h4 class="text-base font-semibold mt-5 mb-2 first:mt-0 text-[var(--text-primary)]">')
+    .replace(/<h5>/g, '<h5 class="text-sm font-semibold mt-4 mb-1 first:mt-0 text-[var(--text-primary)]">')
+    .replace(/<h6>/g, '<h6 class="text-sm font-semibold mt-4 mb-1 first:mt-0 text-[var(--text-secondary)]">')
     .replace(
       /<table>/g,
       '<table class="w-full my-4 text-sm border-collapse">',
     )
     .replace(
       /<tr>/g,
-      '<tr class="border-b border-[var(--border-subtle)]">',
+      '<tr class="border-b border-[var(--border-reply)]">',
     )
     .replace(
       /<th>/g,
-      '<th class="p-2 font-semibold text-left border-b-2 border-[var(--border-primary)]">',
+      '<th class="p-2 font-semibold text-left text-[var(--text-primary)] border-b-2 border-[var(--border-reply)]">',
     )
-    .replace(/<td>/g, '<td class="p-2 align-top">');
+    .replace(/<td>/g, '<td class="p-2 align-top">')
+    // Words in code marks inside a sentence: a small label on a soft
+    // ground. (A block of code keeps its own look: it is inside <pre>.)
+    .replace(/<pre><code>/g, '<pre><code class="hljs">')
+    .replace(/<code>/g, '<code class="reply-code">')
+    // An address a model put in code marks is an address: it is a link,
+    // in the text's own font.
+    .replace(/<code class="reply-code">(https?:\/\/[^\s<"]+)<\/code>/g, '<a href="$1">$1</a>')
+    .replace(/<a href=/g, '<a class="reply-link" target="_blank" rel="noopener noreferrer" href=');
   return html;
 }

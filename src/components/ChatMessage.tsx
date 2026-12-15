@@ -6,6 +6,7 @@ import {
   type QRL,
   type Signal,
   $, useStore } from '@builder.io/qwik';
+import { installReplyLinks } from '../utils/replyLinks';
 import 'highlight.js/styles/vs2015.css';
 import { anchorTop, moveList } from '../utils/viewFollow';
 import { renderMarkdown } from '../utils/renderMarkdown';
@@ -817,7 +818,7 @@ const ActionBar = component$<ActionBarProps>((props) => {
       )}
 
       {openSection.value === 'tokens' && hasTokens && (
-        <div class="px-4 pb-4 -mt-2 text-[var(--text-primary)] whitespace-pre-wrap text-base leading-relaxed tracking-normal font-light">
+        <div class="px-4 pb-4 -mt-2 text-[var(--text-primary)] whitespace-pre-wrap text-base leading-relaxed tracking-normal font-normal">
           <div class={`pt-4 grid ${props.message.tokens?.tokens_per_second ? (props.message.tokens?.prompt_per_second ? 'grid-cols-5' : 'grid-cols-4') : 'grid-cols-3'} gap-2 text-center`}>
             <div>
               <div class="font-semibold text-base">{props.message.tokens?.prompt_tokens}</div>
@@ -864,7 +865,7 @@ const ActionBar = component$<ActionBarProps>((props) => {
         // into paragraphs, and pre-wrap preserved the source newlines ON TOP
         // of the paragraph margins - every gap doubled.
         <div
-          class="px-4 pb-4 -mt-2 text-[var(--text-secondary)] text-xs leading-relaxed font-light opacity-80"
+          class="px-4 pb-4 -mt-2 text-[var(--text-secondary)] text-xs leading-relaxed font-normal opacity-80"
           role="region"
           aria-live="polite"
         >
@@ -874,7 +875,7 @@ const ActionBar = component$<ActionBarProps>((props) => {
 
       {openSection.value === 'sources' &&
         (hasSources || hasWebNote || hasGrounded || hasLibrary || props.message.groundingPending || props.message.groundingNote) && (
-        <div class="px-4 pb-4 -mt-2 text-[var(--text-primary)] text-base leading-relaxed tracking-normal font-light">
+        <div class="px-4 pb-4 -mt-2 text-[var(--text-primary)] text-base leading-relaxed tracking-normal font-normal">
           <div class="pt-4 space-y-4">
             {/* Verify-sources outcome lives here, where located quotes would
                 appear - not in the button strip. */}
@@ -1124,6 +1125,7 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
   // Inject style override for markdown list items (replaces useEffect with empty deps)
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(() => {
+    installReplyLinks();
     const styleId = 'chat-message-list-style-override';
     let styleElement = document.getElementById(styleId);
 
@@ -1471,7 +1473,7 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
         data-remember-seq={props.message.content && props.turnAiId && typeof props.message.sequence === 'number' ? String(props.message.sequence) : undefined}
       >
       <div class="flex justify-end items-start gap-2 w-full">
-        <div class="bg-[var(--bg-user-message)] chat-bubble-border text-[var(--text-primary)] text-sm mt-1 py-1.5 px-4 leading-loose tracking-wide font-light max-w-[calc(100%)] rounded-2xl">
+        <div class="bg-[var(--bg-user-message)] chat-bubble-border text-[var(--text-primary)] text-base mt-1 py-1.5 px-4 leading-relaxed tracking-normal font-normal max-w-[calc(100%)] rounded-2xl">
           {images && images.length > 0 && (
             <div class="flex flex-wrap gap-2 justify-end pt-1.5 pb-1">
               {images.map((src, i) => (
@@ -1644,7 +1646,7 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                       renders fine - it just completes as chunks arrive. */}
                   <div
                     ref={thinkingPreviewRef}
-                    class="flex-grow overflow-y-auto px-3 pb-3 scrollbar-none leading-relaxed font-light text-[var(--text-secondary)] text-xs opacity-80 markdown-content thinking-markdown"
+                    class="flex-grow overflow-y-auto px-3 pb-3 scrollbar-none leading-relaxed font-normal text-[var(--text-secondary)] text-xs opacity-80 markdown-content thinking-markdown"
                     dangerouslySetInnerHTML={renderMarkdown(props.message.thinking || '')}
                   />
                 </div>
@@ -1724,7 +1726,7 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                 <div
                   // Agent turns speak unboxed - the two registers (words vs
                   // work) carry the hierarchy, not a card background.
-                  class={`markdown-content ${props.message.agentTurn ? '' : 'bg-[var(--bg-assistant-message)]'} p-2 pr-2 pb-2 pt-2 pl-0 md:pl-10 lg:pl-10 rounded-lg text-[var(--text-primary)] text-base leading-relaxed ${props.message.thinking ? 'mt-2' : ''}`}
+                  class={`markdown-content reply-text ${props.message.agentTurn ? '' : 'bg-[var(--bg-assistant-message)]'} p-2 pr-2 pb-2 pt-2 pl-0 md:pl-10 lg:pl-10 rounded-lg text-base leading-relaxed ${props.message.thinking ? 'mt-2' : ''}`}
                   dangerouslySetInnerHTML={renderedHtml}
                   // The inline code chip lives in the rendered HTML: handle
                   // its click here by delegation. Desktop toggles the side
