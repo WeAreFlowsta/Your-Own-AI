@@ -3,7 +3,7 @@
 All notable changes to Your Own AI are documented here. The release workflow
 extracts the entry matching the pushed tag into the GitHub release notes.
 
-## [0.9.7] - 2026-12-14
+## [0.9.7] - 2026-12-16
 
 ### Highlights
 - **The project in the header.** The header shows the project's name
@@ -15,6 +15,10 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   one. (Your own server)
 - **Up and Down in the message field** step through what you sent in
   the conversation. (Conversations)
+- **Project memory from Claude Code.** The notes Claude Code keeps
+  about a project can become that project's memory here, and follow
+  the notes as they change. (Imports)
+- **A deleted AI stays deleted on every device.** (Your AIs)
 
 ### Projects
 - **A project your model has no room for says so plainly.** When the
@@ -42,7 +46,6 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   how much fits and reads it in parts. That step used to show in red
   as "Failed" with a Try again button; it now says "too large to read
   at once" and carries on.
-
 - **One model call fewer on every project turn.** After each reply
   the helper asked the model for a summary of the turn that the app
   never showed. That call is now off.
@@ -96,6 +99,16 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 ### How it looks
 - **The startup screen follows your theme.** It shows the app's own mark
   in your highlight color, on a light or dark background as you chose.
+- **Long replies are easier to read.** Every heading level is drawn as
+  a heading, numbered lists line up on one edge, words in code marks
+  read as labels, addresses are links in your highlight color, and
+  lines stop at a comfortable width. The dark theme's text is a little
+  softer.
+- **An AI's picture keeps showing in a conversation.** A conversation
+  opened just after the app started could show a broken picture a
+  minute later.
+- **A reply that was all thinking and no answer says so in plain
+  words.**
 
 ### Online models
 - **A long wait says it is a long wait.** When an online model has
