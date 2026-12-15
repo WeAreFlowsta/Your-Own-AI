@@ -101,10 +101,10 @@ pub async fn agent_room(app: AppHandle) -> Result<Option<NoRoom>, String> {
     let mut bigger = None;
     if let Some(best) = crate::router::agent_local_pick(&app, "code", "balanced").await {
         if !best.eq_ignore_ascii_case(&model) {
-            if let Some(rung) = crate::llm::rung_for_window(&app, &best, AGENT_ROOM).await {
-                if !below_floor(rung) {
-                    bigger = Some(best);
-                }
+            // The smallest window that starts a session, not the full room:
+            // a model that holds 16k here runs the project, short of room.
+            if crate::llm::rung_for_window(&app, &best, AGENT_FLOOR).await.is_some() {
+                bigger = Some(best);
             }
         }
     }

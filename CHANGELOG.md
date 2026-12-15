@@ -17,6 +17,12 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   the conversation. (Conversations)
 
 ### Projects
+- **A project your model has no room for says so plainly.** When the
+  offline model in use cannot hold a project on this computer, the turn
+  is not sent and says why, with a button for a model on this computer
+  that can run it, or the way to one. Before, the engine's own error was
+  shown in red. On Auto, project work also passes over a model that has
+  no room here when another one does.
 - **The project's name, and one menu for the rest.** The header no
   longer repeats the folder's path and the permission choice. The menu
   shows the path, Open folder, recent conversations (pick one to go on

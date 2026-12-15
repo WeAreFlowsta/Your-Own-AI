@@ -919,6 +919,19 @@ async fn pick_offline_detail(app: &AppHandle, task: &str, lean: &str, agent_only
         // did not make, or the wrong tool too often) gives way when another
         // is there.
         all = crate::project_tasks::able_ones(all, |f| crate::project_tasks::of(app, &f.name));
+        // A model this computer cannot give the window a session starts on
+        // gives way when another can hold it (12-15: a model at 8k was sent
+        // a project's first request and the engine refused it).
+        let mut holds = Vec::new();
+        for f in &all {
+            if crate::llm::rung_for_window(app, &f.name, crate::agent_bridge::AGENT_FLOOR).await.is_some() {
+                holds.push(f.clone());
+            }
+        }
+        if !holds.is_empty() && holds.len() < all.len() {
+            log::info!("[router] project work: {} of {} models set aside (no room here to start a session)", all.len() - holds.len(), all.len());
+            all = holds;
+        }
     }
     if all.is_empty() {
         return Err("No offline models downloaded".to_string());
