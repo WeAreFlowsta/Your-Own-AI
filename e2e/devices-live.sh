@@ -175,6 +175,33 @@ done
 e2e/no-fork-check.sh "$A" "$B" || { echo "FAIL: a conductor reported a fork or a moved chain head (above)" >&2; exit 1; }
 echo "== all four phases passed; profiles kept at $ROOT"
 
+# DEVICES_DELETE=1: an AI deleted on A goes from B (specs/devices/deleted.e2e.ts,
+# phases g and h). Only with both devices on this build: an earlier release
+# keeps no list of deletes. A deletes the renamed AI and backs up; V2 takes
+# A's new manifest; B, started next, must lose the AI and note the delete.
+if [ "${DEVICES_DELETE:-}" = 1 ] && [ "$A_TREE" = "$(pwd)" ] && [ "$B_TREE" = "$(pwd)" ]; then
+  export DELETED_FILE="$LOGS/deleted-founding"
+  G_START="$(date +%s)"
+  echo "== phase g: device A deletes '$DEVICES_NAME' and backs up (Vault $P1)"
+  YOAI_E2E_HOME="$A" YOAI_VAULT_PORT="$P1" DELETED_PHASE=g node e2e/run.mjs models --spec e2e/specs/devices/deleted.e2e.ts
+  gone || { echo "device A did not stop after phase g"; exit 1; }
+  last_written="$(sed -E 's/\x1b\[[0-9;]*m//g' "$A"/.local/share/com.solar.yourowai/logs/*.log 2>/dev/null | grep "manifest written" | tail -1 | sed -E 's/^\[([0-9-]+)\]\[([0-9:]+)\].*/\1 \2/' || true)"
+  if [ -n "$last_written" ]; then G_AT="$(( $(date -u -d "$last_written" +%s) - 5 ))"; [ "$G_AT" -ge "$G_START" ] && G_START="$G_AT"; fi
+  newest=0
+  for _ in $(seq 1 150); do
+    dev "$P2" '{"op":"round"}' >/dev/null || true
+    held="$(dev "$P2" "{\"op\":\"backups\",\"client_id\":\"$CID\"}" || true)"
+    newest="$(printf '%s' "$held" | python3 -c 'import sys,json; h=[x for x in json.load(sys.stdin).get("held",[]) if x.get("label")=="manifest" and x.get("from")]; print(max([x.get("created_at",0) for x in h] or [0]))' 2>/dev/null || echo 0)"
+    [ "${newest:-0}" -ge "$G_START" ] && break
+    sleep 4
+  done
+  [ "${newest:-0}" -ge "$G_START" ] || { echo "V2 never received A's manifest from after the delete (newest copy $newest < $G_START)"; exit 1; }
+  echo "== phase h: device B, which still has the AI, starts on Vault $P2"
+  YOAI_E2E_LONG=1 YOAI_E2E_HOME="$B" YOAI_VAULT_PORT="$P2" DELETED_PHASE=h node e2e/run.mjs models --spec e2e/specs/devices/deleted.e2e.ts
+  gone || true
+  echo "== the AI deleted on A is gone from B, and B keeps the delete on record"
+fi
+
 # DEVICES_TWINS=1: the household whose two computers each hold both copies of
 # a starter (linked before a joining device's starters folded into the
 # identity's). With both apps stopped, each stored list is given what such
