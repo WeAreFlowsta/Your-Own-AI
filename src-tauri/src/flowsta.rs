@@ -1802,6 +1802,68 @@ pub(crate) async fn drop_identity_if_revoked_now(app: &tauri::AppHandle) -> bool
     }
 }
 
+/// When the last sign-in refresh failed for a passing reason, and how long
+/// the next try waits.
+static REFRESH_FAILED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+const REFRESH_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// What follows a refused refresh. `revoked` means the person unlinked this
+/// device on their account page: signing in again by itself would undo
+/// that, so the device signs out and says so. Any other refusal is a
+/// sign-in that ran out: with the Vault open on the same identity and this
+/// app's connection in place, the Vault signs a fresh challenge and the
+/// call carries on; otherwise the device signs out, and the screens that
+/// guide a signed-out person take over.
+fn refresh_refused<'a>(
+    app: &'a tauri::AppHandle,
+    refused: &'a str,
+    code: &'a str,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send + 'a>> {
+    Box::pin(async move {
+        static RENEWING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        // One renewal at a time; a caller that arrives meanwhile does not
+        // wait behind a Vault dialog.
+        let Ok(_one) = RENEWING.try_lock() else {
+            return Err("auth_required".to_string());
+        };
+        let store = app.store(crate::profile::store_path(app, AUTH_STORE)).map_err(|e| e.to_string())?;
+        // Another caller already dealt with this token.
+        let current = store.get("refresh_token").and_then(|v| v.as_str().map(String::from));
+        if current.as_deref() != Some(refused) {
+            return match (
+                store.get("access_token").and_then(|v| v.as_str().map(String::from)),
+                store.get("expires_at").and_then(|v| v.as_u64()).unwrap_or(0),
+            ) {
+                (Some(access), until) if now_secs() < until => Ok(access),
+                _ => Err("auth_required".to_string()),
+            };
+        }
+        let linked = store.get("link_done").and_then(|v| v.as_bool()).unwrap_or(false)
+            && stored_link_key(app).is_some();
+        if code != "revoked" && linked {
+            let vault = find_vault().await;
+            if vault.port.is_some() && vault.unlocked {
+                log::info!("[flowsta] sign-in ran out - renewing through the Vault");
+                if flowsta_sign_in(app.clone()).await.is_ok() {
+                    if let Some(access) = store.get("access_token").and_then(|v| v.as_str().map(String::from)) {
+                        return Ok(access);
+                    }
+                }
+            }
+        }
+        log::info!("[flowsta] sign-in refresh refused ({}) - signing this device out", code);
+        for key in ["access_token", "refresh_token", "agent_pub_key", "did", "expires_at",
+                    "display_name", "web_username", "profile_picture"] {
+            store.delete(key);
+        }
+        let _ = store.save();
+        use tauri::Emitter;
+        let reason = if code == "revoked" { "unlinked" } else { "ended" };
+        let _ = app.emit("flowsta-session-changed", serde_json::json!({ "reason": reason }));
+        Err("auth_required".to_string())
+    })
+}
+
 /// Valid access token for llm.rs's online branch (refreshes if stale).
 pub async fn get_access_token(app: &tauri::AppHandle) -> Result<String, String> {
     // Refuse to hand out a token minted for a different identity than the one
@@ -1827,15 +1889,36 @@ pub async fn get_access_token(app: &tauri::AppHandle) -> Result<String, String> 
         .get("refresh_token")
         .and_then(|v| v.as_str().map(String::from))
         .ok_or("auth_required")?;
-    let tokens: serde_json::Value = http()
+    // A try that failed for a passing reason (proxy unreachable, a 5xx) is
+    // not repeated by every caller at once: the session read, the models
+    // list's timer and each chat all come through here.
+    if let Some(at) = *REFRESH_FAILED_AT.lock().unwrap_or_else(|e| e.into_inner()) {
+        if at.elapsed() < REFRESH_RETRY_AFTER {
+            return Err("proxy unreachable: sign-in refresh failed a moment ago".to_string());
+        }
+    }
+    let failed = |why: String| {
+        *REFRESH_FAILED_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        why
+    };
+    let resp = http()
         .post(format!("{}/auth/vault/refresh", proxy_url()))
         .json(&serde_json::json!({ "refresh_token": refresh }))
         .send()
         .await
-        .map_err(|e| format!("proxy unreachable: {}", e))?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| failed(format!("proxy unreachable: {}", e)))?;
+    let status = resp.status();
+    let tokens: serde_json::Value = resp.json().await.unwrap_or_default();
+    // Refused: this refresh token will never be accepted, so it is never
+    // posted again. The sign-in is renewed through the Vault or it ends.
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        let code = tokens["error"]["code"].as_str().unwrap_or("invalid_refresh").to_string();
+        return refresh_refused(app, &refresh, &code).await;
+    }
+    if !status.is_success() {
+        return Err(failed(format!("proxy unreachable: sign-in refresh answered {}", status)));
+    }
+    *REFRESH_FAILED_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let access = tokens["access_token"]
         .as_str()
         .ok_or("auth_required")?

@@ -58,6 +58,13 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Pictures a tool returns reach the online model.** In a project, a
   picture that came back from a tool is now passed on in the form each
   provider takes. This one needed no update: it was fixed on our side.
+- **A sign-in that has run out renews by itself.** With Flowsta Vault
+  open, the app signs in again through the Vault with nothing to
+  click. With the Vault closed, the app shows you as signed out and
+  the chat's Sign in button leads to the sign-in steps. A device you
+  unlinked on your account page stays signed out until you sign in
+  again. Before, the app kept asking with the old sign-in and still
+  showed you as signed in.
 
 ### Updates
 - **The updater starts on every Windows install.** On an install whose

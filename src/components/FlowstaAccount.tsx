@@ -410,6 +410,8 @@ export default component$<FlowstaAccountProps>((props) => {
       // Told, not inferred: a Disconnect in the Vault (on this device or
       // another) says so here instead of the card quietly going signed-out.
       if (ev.payload?.reason === "revoked") error.value = "Your Vault disconnected Your Own AI. Sign in again to continue.";
+      if (ev.payload?.reason === "unlinked") error.value = "This device was unlinked from your account. Sign in again to continue.";
+      if (ev.payload?.reason === "ended") error.value = "Your sign-in ended. Sign in again to continue.";
       if (!busy.value) void refresh();
     });
     cleanup(() => unlistenSession());
