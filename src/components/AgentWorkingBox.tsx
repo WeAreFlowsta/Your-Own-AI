@@ -757,7 +757,7 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
               // away is ours, not a reason for a plan.
               const door = el.id.startsWith("hint-small-coder");
               return (
-                <div key={el.id} class="flex flex-col gap-1 py-1 text-sm leading-snug text-[var(--text-secondary)]">
+                <div key={el.id} data-notice={el.id} class="flex flex-col gap-1 py-1 text-sm leading-snug text-[var(--text-secondary)]">
                   <div class="flex items-start gap-2">
                     <LuInfo class="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span class="min-w-0 break-words">{el.text}</span>

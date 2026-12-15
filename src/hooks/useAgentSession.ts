@@ -19,7 +19,7 @@ import { hearInstruction, setOpenProject } from "../utils/ruleOffers";
 import { skillNameFromPath } from "../utils/skills";
 import { maskText } from "../utils/secretMask";
 import { invoke } from "@tauri-apps/api/core";
-import { describeAction, subjectOfLabel, errorOf, tooLargeToRead } from "../utils/actionLabels";
+import { describeAction, subjectOfLabel, errorOf, tooLargeToRead, noRoomWords, refusedForRoom, type NoRoom } from "../utils/actionLabels";
 import { MCP_PRESETS } from "../utils/mcp";
 import { summaryOf } from "../utils/agentSummary";
 import { uiLog } from "../utils/uiLog";
@@ -360,6 +360,33 @@ function actionOutput(update: any): { output?: string; outputLines?: number } {
     output: text.length > 4000 ? text.slice(0, 4000) + "\n..." : text,
     outputLines,
   };
+}
+
+/** A project turn that had no room to start: the reason goes in the turn
+ *  (never as an error), the way up on the line above the message field
+ *  unless the person asked not to be offered it for this AI. */
+function sayNoRoom(props: { chatState: { messages: Message[] }; selectedAi: { value: { id?: string } } }, id: string | null, short: NoRoom) {
+  if (!id) return;
+  let entitled = false;
+  let off = false;
+  try {
+    entitled = lastKnownEntitled() === "yes";
+    off = localStorage.getItem(`project-offer-off:${props.selectedAi.value.id}`) === "1";
+  } catch {
+    /* unknown = no plan, offer shown */
+  }
+  const { reason, offer } = noRoomWords(short, entitled);
+  props.chatState.messages = props.chatState.messages.map((m) =>
+    m.id === id
+      ? {
+          ...m,
+          isLoading: false,
+          error: undefined,
+          agentLog: [...(m.agentLog ?? []).filter((i) => i.id !== "hint-no-room"), { id: "hint-no-room", type: "notice" as const, text: reason }],
+          projectOffer: off ? undefined : { text: offer, bigger: short.bigger ?? undefined, plan: entitled },
+        }
+      : m,
+  );
 }
 
 export function useAgentSession(props: UseAgentSessionProps) {
@@ -871,6 +898,29 @@ export function useAgentSession(props: UseAgentSessionProps) {
     // of it, it would be read as words for the AI. What waits to ride the
     // first prompt keeps waiting for it.
     const command = isProgramCommand(text);
+    // A model on this computer whose window cannot hold a project's first
+    // request: nothing is sent (the engine would refuse it, and the person
+    // saw its error in red, 12-15). The turn says why, and the line above
+    // the message field carries the way up.
+    if (!command && state.mode === "project") {
+      let short: NoRoom | null = null;
+      try {
+        short = ((await invokeTauri("agent_room")) as NoRoom | null) ?? null;
+      } catch {
+        short = null;
+      }
+      if (short) {
+        const id = turnId.value;
+        uiLog(`[send] agent: not sent, no room (${short.model} holds ${short.window}; a model here that can: ${short.bigger ?? "none"})`);
+        sayNoRoom(props, id, short);
+        state.status = "ready";
+        state.liveStatus = "";
+        props.chatState.isLoading = false;
+        turnId.value = null;
+        if (id) dropTurn(id);
+        return;
+      }
+    }
     if (!command && digestPending.value) {
       digestPending.value = false;
       // Exclude the just-asked question + its loading bubble (appended by
@@ -2920,6 +2970,19 @@ export function useAgentSession(props: UseAgentSessionProps) {
       if (id) {
         if (empty) dropTurn(id);
         else endTurn(id, outcome);
+      }
+      // The engine refused the request for room after all (the window was
+      // sized before the load and the card gave less): the same words as
+      // a turn that was never sent, in place of the engine's error.
+      if (id && state.mode === "project" && (refusedForRoom(errorText) || /API error/i.test(errorText ?? ""))) {
+        const refused = refusedForRoom(errorText);
+        invokeTauri("agent_room")
+          .then((short) => {
+            const s = short as NoRoom | null;
+            if (s) sayNoRoom(props, id, s);
+            else if (refused) uiLog("[rail] the engine refused a request for room, and the window reads large enough");
+          })
+          .catch(() => {});
       }
       // The way up, said once the turn is over on the line above the
       // composer (one door): which model on this computer does

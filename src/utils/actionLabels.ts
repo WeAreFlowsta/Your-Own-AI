@@ -462,3 +462,38 @@ export function waitingLine(status: string, waitingOn: string | undefined, still
   }
   return `Waiting on ${waitingOn} - no reply yet`;
 }
+
+/** What the bridge answers when the offline model serving a project cannot
+ *  hold the project's first request (`agent_room`). */
+export interface NoRoom {
+  window: number;
+  model: string;
+  bigger?: string | null;
+}
+
+/** A model file's name as a person reads it. */
+export function modelLabel(file: string): string {
+  return file.replace(/\.gguf$/i, "").replace(/-Q\d[^-]*$/i, "");
+}
+
+/** The words for a project turn that was not sent because the model's
+ *  window cannot hold it: why (said in the turn), and the way up (the line
+ *  above the message field, with its buttons). */
+export function noRoomWords(short: NoRoom, entitled: boolean): { reason: string; offer: string } {
+  const k = Math.max(1, Math.round(short.window / 1024));
+  const reason = `This was not sent. ${modelLabel(short.model)} holds about ${k}k tokens at a time on this computer, and a project's own instructions take more than that before your question is read.`;
+  const online = entitled
+    ? " Your plan's online models can too."
+    : " Online models can too. They are an optional paid service, and everything offline stays free.";
+  const offer = short.bigger
+    ? `${modelLabel(short.bigger)} on this computer can run this project.${online}`
+    : `A model marked "Agentic" on the Offline Models page can run projects, if this computer can hold one.${online}`;
+  return { reason, offer };
+}
+
+/** An engine's refusal of a request larger than the model's window, as the
+ *  helper passes it on. */
+export function refusedForRoom(text: string | undefined): boolean {
+  return !!text && /exceeds the available context size/i.test(text);
+}
+

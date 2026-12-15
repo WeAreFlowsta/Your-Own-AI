@@ -2242,6 +2242,9 @@ export interface ModelGrades {
 export type GradeKey = Exclude<keyof ModelGrades, 'known' | 'everyday' | 'keeps'>;
 /** Everyday scores this close are not a difference (Rust `everyday::CLOSE`). */
 export const EVERYDAY_CLOSE = 3;
+/** The agent grade from which a model is taken to drive project tools
+ *  (Rust: the small-coder notice in agent_bridge.rs says so below it). */
+export const PROJECT_ABLE = 6;
 export interface CatalogPick { family: ModelFamily; variant: ModelVariant }
 
 /** A mixture-of-experts artifact: its experts (most of the file) can live in
@@ -2369,7 +2372,7 @@ export function gradeOf(v: ModelVariant, modes: CatalogModes | null, grade: Grad
  *      own questions and on answers from memory), close scores counting as
  *      equal;
  *   3. a tie: a family the catalog recommends first; for general use, the
- *      higher score on our own question set where it tells the two apart; an oversized model, the smaller; at first launch, the smaller
+ *      higher score on our own question set where it tells the two apart; at first launch, then the one graded able for project work; an oversized model, the smaller; at first launch, the smaller
  *      model with the quicker measured first reply, then the smaller
  *      download (the wait before the first word); otherwise the given
  *      category order, then the newer release, then the larger file.
@@ -2417,6 +2420,13 @@ export function rankPicks(
       // Our own question set, where both were run and it tells them apart.
       const qa = MEASURED_QUALITY[a.variant.filename], qb = MEASURED_QUALITY[b.variant.filename];
       if (qa !== undefined && qb !== undefined && Math.abs(qa - qb) >= 3) return qb - qa;
+    }
+    if (grade === 'overall' && opts.firstLaunch) {
+      // Otherwise equal: the one graded able to drive a project's tools
+      // (the bar the bridge uses, model_caps::agent_caps >= 6), so the
+      // first model a person gets can open a folder where one fits.
+      const pa = gradeOf(a.variant, modes, 'agent') >= PROJECT_ABLE, pb = gradeOf(b.variant, modes, 'agent') >= PROJECT_ABLE;
+      if (pa !== pb) return pa ? -1 : 1;
     }
     if (opts.firstLaunch) {
       // The quicker first reply, where both were measured (more than a second apart).
