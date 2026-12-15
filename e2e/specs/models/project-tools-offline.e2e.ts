@@ -13,7 +13,7 @@
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { invoke, invokeLong, waitForChat, ask, lastReply, resetAiModels } from "./_helpers";
+import { invoke, invokeLong, waitForChat, ask, lastReply, resetAiModels, shot } from "./_helpers";
 
 const RUN = Date.now().toString(36);
 const PROFILE = process.env.YOAI_E2E_HOME ?? resolve(import.meta.dirname ?? ".", "../../profile");
@@ -68,7 +68,7 @@ describe("project work on the offline models here", () => {
     if (!process.env.YOAI_E2E_LONG || !haveHelper) this.skip();
     this.timeout(models.length * (EACH_MS + 600_000) + 600_000);
     expect(models.length).toBeGreaterThan(0);
-    const results: { model: string; outcome: string; calls: number; failed: number; secs: number; offer: string }[] = [];
+    const results: { model: string; outcome: string; calls: number; failed: number; secs: number; offer: string; noRoom?: string; engineError?: boolean }[] = [];
     for (const model of models) {
       await browser.execute(async () => { await (window as any).__yoaiCloseFolder?.(); }).catch(() => {});
       await invoke("stop_build_agent").catch(() => {});
@@ -109,11 +109,21 @@ describe("project work on the offline models here", () => {
       const right = WORDS.every((w) => said.includes(w));
       const offer = await browser.execute(() => ((document.querySelector('[data-testid="project-offer"]') as HTMLElement | null)?.innerText ?? "").replace(/\s+/g, " ").trim());
       const tools = toolCallsSince(from);
-      const outcome = right ? "answered right" : state === "done" ? "ended without the answer" : "still going at the limit";
-      results.push({ model, outcome, ...tools, secs: Math.round((Date.now() - from) / 1000), offer: offer.slice(0, 160) });
+      // A model whose window cannot hold a project here: the turn is not
+      // sent and says why in the app's words; the engine's own refusal
+      // ("API error ...", in red) is never what the person reads.
+      const noRoom = await browser.execute(() => ((document.querySelector('[data-notice="hint-no-room"]') as HTMLElement | null)?.innerText ?? "").replace(/\s+/g, " ").trim());
+      const engineError = await browser.execute(() => /API error|exceeds the available context/i.test(document.body.innerText));
+      if (noRoom) await shot(`project-tools-offline-no-room`);
+      const outcome = right ? "answered right" : noRoom ? "not sent: no room on this computer" : state === "done" ? "ended without the answer" : "still going at the limit";
+      results.push({ model, outcome, ...tools, secs: Math.round((Date.now() - from) / 1000), offer: offer.slice(0, 160), noRoom: noRoom.slice(0, 200), engineError });
       console.log(`e2e: offline project tools | ${model} | ${outcome} in ${results[results.length - 1].secs} s | ${tools.calls} tool call(s), ${tools.failed} failed | the way up: ${offer ? JSON.stringify(offer.slice(0, 160)) : "not shown"}`);
     }
     console.log(`e2e: offline project tools | results: ${JSON.stringify(results)}`);
+    // The engine's refusal is never shown, and a turn that was not sent called no tool.
+    expect(results.filter((r) => r.engineError).map((r) => r.model)).toEqual([]);
+    expect(results.filter((r) => r.noRoom && r.calls > 0).map((r) => r.model)).toEqual([]);
+    for (const r of results.filter((x) => x.noRoom)) console.log(`e2e: offline project tools | ${r.model} | said: ${JSON.stringify(r.noRoom)}`);
     // A model either does the work, or the person is shown the way up.
     expect(results.filter((r) => r.outcome !== "answered right" && !r.offer).map((r) => `${r.model}: ${r.outcome}`)).toEqual([]);
   });

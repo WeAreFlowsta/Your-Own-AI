@@ -50,6 +50,67 @@ pub static AGENT_WINDOW: AtomicU64 = AtomicU64::new(0);
 /// the project is unusable. Clamped to the model's trained context by the
 /// loader; a fine-tune pin still wins.
 pub const AGENT_ROOM: u64 = 32_768;
+/// Below this window a locally served session cannot start at all: the
+/// harness's own instructions and tool list are sent whole with the first
+/// question (measured 12-15 on helper 0.5.0 with no added tools: 8,477 to
+/// 8,658 tokens), so on an 8k window the engine refuses the request before
+/// the question is read and the person saw the engine's own error in red.
+/// The next window up (16k) starts, short of room.
+pub const AGENT_FLOOR: u64 = 12_288;
+/// The offline model the open session's turns are served by, when the
+/// session is a local one (set with AGENT_WINDOW).
+static AGENT_SERVING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// A locally served session whose window cannot hold a project's first
+/// request: what the person is told in place of sending it.
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct NoRoom {
+    /// The window the serving model gets on this computer, in tokens.
+    pub window: u64,
+    /// The offline model the session is served by.
+    pub model: String,
+    /// Another model on this computer that holds a project here, if any.
+    pub bigger: Option<String>,
+}
+
+/// Whether a window is too small for a session to start (pure).
+pub(crate) fn below_floor(local_window: u64) -> bool {
+    local_window > 0 && local_window < AGENT_FLOOR
+}
+
+/// Asked before each project turn is sent: Some when the open session is
+/// served on this computer by a model whose window cannot hold the first
+/// request. Reads the window the model really holds when it is the loaded
+/// one (a sizing made before the load can be generous: 12-15 a session was
+/// told 32k and the card gave 8k).
+#[tauri::command]
+pub async fn agent_room(app: AppHandle) -> Result<Option<NoRoom>, String> {
+    let told = AGENT_WINDOW.load(Ordering::SeqCst);
+    if told == 0 {
+        return Ok(None);
+    }
+    let Some(model) = AGENT_SERVING.lock().map_err(|e| e.to_string())?.clone() else { return Ok(None) };
+    let llm = app.state::<crate::llm::LLMState>();
+    let loaded = llm.first().current_model.lock().await.clone();
+    let window = if loaded.as_deref() == Some(model.as_str()) { crate::llm::current_ctx_size() as u64 } else { told };
+    if !below_floor(window) {
+        return Ok(None);
+    }
+    // A model already here that the machine gives a project's room.
+    let mut bigger = None;
+    if let Some(best) = crate::router::agent_local_pick(&app, "code", "balanced").await {
+        if !best.eq_ignore_ascii_case(&model) {
+            if let Some(rung) = crate::llm::rung_for_window(&app, &best, AGENT_ROOM).await {
+                if !below_floor(rung) {
+                    bigger = Some(best);
+                }
+            }
+        }
+    }
+    log::info!("[agent] no room to start: '{model}' holds {window} tokens (a session needs {AGENT_FLOOR}); a model here that can: {bigger:?}");
+    Ok(Some(NoRoom { window, model, bigger }))
+}
 /// Built-in tools removed from every session before the model sees them.
 /// The tool schemas are the bulk of what a turn costs before any work
 /// (09-23: 36.6 KB of schemas, ~9k tokens, of a 14k baseline); these five
@@ -833,7 +894,7 @@ pub async fn start_build_agent(
                         if (have as u64) < AGENT_ROOM { Some(have) } else { None }
                     }
                 };
-                if let Some(ctx) = short {
+                if let Some(ctx) = short.filter(|c| !below_floor(*c as u64)) {
                     let pinned = room
                         .as_ref()
                         .ok()
@@ -891,6 +952,14 @@ pub async fn start_build_agent(
             return Ok(());
         }
         AGENT_WINDOW.store(if local_window { agent_ctx } else { 0 }, Ordering::SeqCst);
+        let serving_now = if local_window {
+            crate::router::local_agent_serving_model(&app_handle, ai_model.as_deref().unwrap_or("")).await
+        } else {
+            None
+        };
+        if let Ok(mut serving) = AGENT_SERVING.lock() {
+            *serving = serving_now;
+        }
         let device_workers = crate::router::device_subagents_enabled(&app_handle).await;
         // The web is this AI's own switch (Edit AI > Web access, on unless
         // turned off) - "offline only" is about which models answer, not
@@ -1630,6 +1699,9 @@ pub async fn set_agent_permission_mode(
 pub async fn stop_build_agent(state: State<'_, AgentBridgeState>) -> Result<(), String> {
     *state.session_id.lock().await = None;
     AGENT_WINDOW.store(0, Ordering::SeqCst);
+    if let Ok(mut serving) = AGENT_SERVING.lock() {
+        *serving = None;
+    }
     *state.folder.lock().await = None;
     // The workspace is the override's scope - closing it ends the session
     // pick a user accepted from an overload offer.
@@ -1788,6 +1860,18 @@ mod context_tests {
         assert_eq!((c.percent, c.compacts_at, c.compactions), (50, AUTO_COMPACT_AT, 0));
         let over = json!({ "result": { "context": { "used": 40000, "total": 32768 } } });
         assert_eq!(context_from_reply(&over).unwrap().percent, 100);
+    }
+
+    #[test]
+    fn a_window_that_cannot_hold_the_first_request_is_below_the_floor() {
+        // The measured first request (8,658 tokens) does not fit 8k and fits 16k.
+        assert!(below_floor(4_096));
+        assert!(below_floor(8_192));
+        assert!(!below_floor(16_384));
+        assert!(!below_floor(AGENT_ROOM));
+        // No local window (an online session, or none open): nothing to say.
+        assert!(!below_floor(0));
+        assert!(AGENT_FLOOR > 8_658 + 1_024 && AGENT_FLOOR < 16_384);
     }
 
     #[test]
