@@ -10,6 +10,11 @@
 # own memory scope: `systemd-run --user --scope -q -p MemoryMax=4G`), so a
 # Vault conductor that grows fails the run, not the desktop.
 # DEVICES_TWINS=1: after the four phases, the doubled-starters phases e and f.
+# DEVICES_VAULT_MOVES=1: the first Vault is made as installs were before every
+# device had a key of its own (it runs as its identity's key), and gives
+# itself one, unasked, once nobody has used it for two minutes: after phase
+# b the run waits for that, so phases c and d show both devices still
+# syncing (records on the rendezvous, backups through the Vaults) afterward.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 cd "$HERE/.."
@@ -72,7 +77,9 @@ trap 'killtests; sleep 2; killtests' EXIT
 # The Vault's debug test binary (a target clean removes it): build it when missing.
 [ -x "$VAULT/src-tauri/target/debug/flowsta-vault" ] || { echo "== building the Vault test binary"; (cd "$VAULT" && scripts/build-test-binary.sh > "$LOGS/vault-test-build.log" 2>&1) || { echo "Vault test build failed"; tail -20 "$LOGS/vault-test-build.log"; exit 1; }; }
 rm -rf "$HOME/.local/share/flowsta-vault-md-e" "$HOME/.local/share/flowsta-vault-md-f"
-(cd "$VAULT" && ${DEVICES_VAULT_WRAP:-} dbus-run-session -- scripts/run-test-instance.sh md-e > "$LOGS/md-e.log" 2>&1 &)
+v1_env=()
+[ "${DEVICES_VAULT_MOVES:-}" = 1 ] && v1_env=(VAULT_TEST_FIRST_AS_IDENTITY_KEY=moves VAULT_TEST_QUIET_MOVE_AFTER_SECS=60 VAULT_TEST_QUIET_MOVE_HELD=1)
+(cd "$VAULT" && env "${v1_env[@]}" ${DEVICES_VAULT_WRAP:-} dbus-run-session -- scripts/run-test-instance.sh md-e > "$LOGS/md-e.log" 2>&1 &)
 P1="$(waitnew)" || { echo "md-e never answered"; exit 1; }
 (cd "$VAULT" && ${DEVICES_VAULT_WRAP:-} dbus-run-session -- scripts/run-test-instance.sh md-f > "$LOGS/md-f.log" 2>&1 &)
 P2="$(waitnew "$P1")" || { echo "md-f never answered"; exit 1; }
@@ -134,6 +141,22 @@ done
 echo "== V2 holds A's manifest"
 echo "== phase b: device B signs in fresh on Vault $P2"
 (cd "$B_TREE" && YOAI_E2E_HOME="$B" YOAI_VAULT_PORT="$P2" DEVICES_PHASE=b node e2e/run.mjs models --spec e2e/specs/devices/devices.e2e.ts)
+if [ "${DEVICES_VAULT_MOVES:-}" = 1 ]; then
+  # Held until here: the app was linked, backed up and read on the second
+  # device while its Vault still ran as the identity's key.
+  dev "$P1" '{"op":"status"}' | grep -q '"own_conductor_key":false' || { echo "FAIL: Vault $P1 was not on its identity's key through phases a and b"; exit 1; }
+  dev "$P1" '{"op":"quiet-move","hold":false}' >/dev/null
+  echo "== waiting for Vault $P1 to give itself a key of its own (nothing is asked of it meanwhile)"
+  own() { dev "$P1" '{"op":"status"}' | python3 -c 'import sys,json; d=json.load(sys.stdin); print("yes" if d.get("own_conductor_key") is True and (d.get("conductor") or {}).get("status")=="ready" else "no")' 2>/dev/null || echo no; }
+  moved=no
+  for _ in $(seq 1 60); do moved="$(own)"; [ "$moved" = yes ] && break; sleep 20; done
+  [ "$moved" = yes ] || { echo "FAIL: Vault $P1 never gave itself a key of its own: $(dev "$P1" '{"op":"status"}' | cut -c1-300)"; exit 1; }
+  grep -a "given a key of its own by itself\|private records: \|team homes: " "$LOGS/md-e.log" | sed -E 's/\x1b\[[0-9;]*m//g' | cut -c1-220 || true
+  # The records it held are written back in the round after the start.
+  for _ in $(seq 1 30); do grep -aq "private records: .* carried in" "$LOGS/md-e.log" && break; sleep 10; done
+  grep -aq "private records: .* carried in" "$LOGS/md-e.log" || { echo "FAIL: Vault $P1 moved and its records were not written back within 5 minutes"; exit 1; }
+  echo "== Vault $P1 runs as a key of its own; its records are back"
+fi
 echo "== phase c: both devices online - A unattended on the default ports, B driven on shifted ports (Vaults $P1 / $P2)"
 # A runs unattended on the rendezvous with its WebDriver on another port, so B's test driver (4445) is B's.
 # A holds the RECORDS, not a chat: it gets an empty models folder, so it never loads a model - two
