@@ -16,6 +16,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   (`sudo dnf install ./Your.Own.AI-<version>-Linux.rpm`), and updates
   install by themselves from then on.
 - **An update that did not install offers the download page.** The
+  notice still says nothing changed, and now has a Download it button
+  beside Restart to update.
 - **The update notice can be closed.** It sat over whatever was beneath it, with no way to move it. Closed, it is offered again the next time Your Own AI starts.
 - **"Projects helper: Installing..." no longer stays on screen** while an update waits. The helper for the new version had been fetched; the row was never told.
 - **The same for the NVIDIA engine** fetched ahead of an update: its row ends with "Ready for the update".
@@ -25,8 +27,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Copy an answer.** A Copy button under each answer puts its words on the clipboard, without the model's thinking.
 - **Export as plain text.** The export dialog offers Markdown (.md) or Plain text (.txt).
 - **An export says clearly where it went.** The "Saved to" line is marked, brought into view, and has a "Show in folder" button.
-  notice still says nothing changed, and now has a Download it button
-  beside Restart to update.
+- **Imported conversations appear on the Memory map at once.** Added to an AI while the map was open, they did not show until the map was opened again.
+- **The Imports card says when an import is not in an AI yet.** A file that was read but not yet added to an AI looked finished; it now says to choose an AI and add them.
+- **A project answer is no longer split by a second "Thought" row** when a model's last thinking and first words arrive together.
 
 ## [0.9.7] - 2026-12-16
 

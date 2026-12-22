@@ -573,11 +573,17 @@ export default component$(() => {
       )}
 
       {justImported.value && (
-        <p class="mt-3 text-sm text-emerald-500">
-          Imported {justImported.value.conversation_count} conversations (
+        <p class="mt-3 text-sm text-emerald-500" data-testid="import-read">
+          Read {justImported.value.conversation_count} conversations (
           {justImported.value.message_count} messages) from{" "}
           {sourceName(justImported.value.source)}
           {dateRange(justImported.value) ? `, ${dateRange(justImported.value)}` : ""}.
+          {/* Reading a file puts nothing in an AI: say what is left to do
+              (a field report, 2026-12-23: "Imported N conversations" read
+              as done, and the import was looked for on the Map). */}
+          {!(archives.value.find((x) => x.archive_id === justImported.value!.archive_id)?.adopted_by ?? []).length && (
+            <span class="text-[var(--text-primary)]" data-testid="import-read-next"> They are not in an AI yet: choose one below and add them.</span>
+          )}
         </p>
       )}
       {error.value && <p class="mt-3 text-sm text-red-400">{error.value}</p>}
@@ -609,11 +615,17 @@ export default component$(() => {
                 </div>
               </div>
 
-              {(a.adopted_by ?? []).length > 0 && (
+              {(a.adopted_by ?? []).length > 0 ? (
                 <p class="mt-1 text-xs text-[var(--text-muted)]">
                   In {a.adopted_by.map((x) => x.ai_name).join(", ")}
                   {"'"}s conversations.
                 </p>
+              ) : (
+                adoptBusyId.value !== a.archive_id && (
+                  <p class="mt-1 text-xs text-[var(--text-secondary)]" data-testid="import-not-in-ai">
+                    Not in an AI yet.
+                  </p>
+                )
               )}
 
               {adoptBusyId.value === a.archive_id ? (
