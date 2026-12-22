@@ -492,7 +492,16 @@ pub fn install_ready(app: &tauri::AppHandle, data_dir: &Path, stage: &dyn Fn(&st
         stop_conductors(app);
     }
     log::info!("[update] installing {}{}", ready.version, if ready.changes_line { " (it moves the data to another Holochain line on its first start)" } else { "" });
-    let installed = ready.update.install(&ready.bytes);
+    let installed = match kind() {
+        // An rpm goes in by our own step (see `install_rpm`); when the
+        // system has no pkexec, the library's own ways of asking remain.
+        Some("rpm") => match install_rpm(&ready.bytes) {
+            Err(RpmInstall::NoPkexec) => ready.update.install(&ready.bytes).map_err(|e| e.to_string()),
+            Err(RpmInstall::Refused(why)) => Err(why),
+            Ok(()) => Ok(()),
+        },
+        _ => ready.update.install(&ready.bytes).map_err(|e| e.to_string()),
+    };
     if let Err(e) = installed {
         save(data_dir, &before);
         *READY.lock().unwrap() = Some(ready);
@@ -503,6 +512,62 @@ pub fn install_ready(app: &tauri::AppHandle, data_dir: &Path, stage: &dyn Fn(&st
         stop_conductors(app);
     }
     Ok(true)
+}
+
+/// Why our own rpm step did not install.
+#[derive(Debug, PartialEq)]
+enum RpmInstall {
+    /// No pkexec on this system: nothing was asked, nothing was tried.
+    NoPkexec,
+    /// It ran and the package was not installed; the words say why.
+    Refused(String),
+}
+
+/// What is handed to pkexec for an rpm. `--nosignature`: RPM 6 (Fedora 45)
+/// refuses a package that carries no signature ("does not verify: no
+/// signature"), and so every update failed there with the library's plain
+/// `rpm -U` (field report 2026-12-22). The package's own digests are still
+/// checked by rpm, and these bytes were already checked against the signed
+/// release manifest and the updater's signature before this point.
+/// `.github/workflows/linux-package-smoke.yml` runs the same arguments.
+fn rpm_args(package: &Path) -> Vec<std::ffi::OsString> {
+    vec!["rpm".into(), "-U".into(), "--nosignature".into(), package.as_os_str().to_owned()]
+}
+
+/// Why pkexec's run of rpm ended without an install, in words for the log.
+/// pkexec itself answers 126 when the password dialog is dismissed and 127
+/// when the person is not allowed; anything else is rpm's own answer, whose
+/// last line says what it refused.
+fn rpm_refusal(code: Option<i32>, stderr: &str) -> String {
+    let last = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("");
+    match code {
+        Some(126) => "the password was not given".into(),
+        Some(127) => format!("the system did not allow the install{}", if last.is_empty() { String::new() } else { format!(" ({last})") }),
+        _ if last.is_empty() => format!("rpm ended with {}", code.map_or("no status".to_string(), |c| format!("status {c}"))),
+        _ => format!("rpm refused the package: {last}"),
+    }
+}
+
+/// Install an rpm update: the package is written beside nothing else in a
+/// folder of its own and given to `pkexec rpm` (the system's password
+/// dialog). Takes the place of the updater library's step for rpm only.
+fn install_rpm(bytes: &[u8]) -> Result<(), RpmInstall> {
+    // A new folder each time: `create_dir` fails on a name that exists, so
+    // nothing already there (a link left by another program) is written into.
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("yourowai_rpm_update_{}_{stamp}", std::process::id()));
+    std::fs::create_dir(&dir).map_err(|e| RpmInstall::Refused(format!("no folder to put the package in: {e}")))?;
+    let package = dir.join("package.rpm");
+    let ran = std::fs::write(&package, bytes)
+        .map_err(|e| RpmInstall::Refused(format!("the package could not be written: {e}")))
+        .and_then(|()| match std::process::Command::new("pkexec").args(rpm_args(&package)).output() {
+            Ok(out) if out.status.success() => Ok(()),
+            Ok(out) => Err(RpmInstall::Refused(rpm_refusal(out.status.code(), &String::from_utf8_lossy(&out.stderr)))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(RpmInstall::NoPkexec),
+            Err(e) => Err(RpmInstall::Refused(format!("pkexec did not start: {e}"))),
+        });
+    let _ = std::fs::remove_dir_all(&dir);
+    ran
 }
 
 /// Everything the app runs stops: the engines and agents, then the
@@ -695,6 +760,25 @@ pub async fn restart_to_update(app: tauri::AppHandle, without_backup: Option<boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_rpm_update_is_installed_without_the_signature_check_rpm_6_fails_it_on() {
+        let args = rpm_args(Path::new("/tmp/x/package.rpm"));
+        let said: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(said, ["rpm", "-U", "--nosignature", "/tmp/x/package.rpm"]);
+    }
+
+    #[test]
+    fn a_failed_rpm_install_says_why_in_the_log() {
+        assert_eq!(rpm_refusal(Some(126), "Error executing command as another user: Request dismissed\n"), "the password was not given");
+        assert_eq!(
+            rpm_refusal(Some(1), "\tpackage your-own-ai-0:0.9.7-1.x86_64 does not verify: no signature\n\n"),
+            "rpm refused the package: package your-own-ai-0:0.9.7-1.x86_64 does not verify: no signature"
+        );
+        assert_eq!(rpm_refusal(Some(127), ""), "the system did not allow the install");
+        assert_eq!(rpm_refusal(Some(1), ""), "rpm ended with status 1");
+        assert_eq!(rpm_refusal(None, ""), "rpm ended with no status");
+    }
 
     #[test]
     fn a_release_found_while_updates_are_off_is_named_only_while_they_are_off() {

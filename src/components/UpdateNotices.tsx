@@ -127,6 +127,20 @@ export const UpdateNotices = component$(() => {
               <p class="text-sm text-[var(--text-primary)]">Your Own AI {ready.value.version} is ready to install</p>
               {stage.value === "failed" && <p class="mt-0.5 text-xs text-[var(--text-secondary)]">It was not installed, and nothing changed.</p>}
               <div class="mt-2 flex items-center justify-end gap-2">
+                {stage.value === "failed" && (
+                  <LiquidMetalButton
+                    variant="secondary"
+                    class="px-3 py-1.5 text-xs"
+                    testId="update-download-instead"
+                    title="Opens the download page, to install this version yourself."
+                    onClick$={async () => {
+                      const { openUrl } = await import("@tauri-apps/plugin-opener");
+                      await openUrl("https://yourownai.net/download/");
+                    }}
+                  >
+                    Download it
+                  </LiquidMetalButton>
+                )}
                 {ready.value.notes_url && (
                   <LiquidMetalButton
                     variant="secondary"

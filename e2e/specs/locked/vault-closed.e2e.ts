@@ -72,6 +72,8 @@ describe("Restart to update with the Vault closed, and an install that fails", (
     await browser.waitUntil(async () => (await noticeText()).includes("It was not installed, and nothing changed."), { timeout: 120_000, timeoutMsg: `the notice never said the install failed: ${await noticeText()}` });
     expect(await (await $('[data-testid="restart-to-update"]')).isDisplayed()).toBe(true);
     expect(await $('[data-testid="update-no-backup"]').isExisting()).toBe(false);
+    // The way out when it cannot be installed here: the download page.
+    expect(((await (await $('[data-testid="update-download-instead"]')).getText()) ?? "").trim()).toBe("Download it");
     await shot("update-install-failed");
     console.log(`e2e: after the failed install the notice reads: ${await noticeText()}`);
   });

@@ -3,6 +3,22 @@
 All notable changes to Your Own AI are documented here. The release workflow
 extracts the entry matching the pushed tag into the GitHub release notes.
 
+## [Unreleased]
+
+### Updates
+- **Updates install on Fedora 45 again.** Fedora's package tool now
+  turns away a package that carries no signature of its own, so
+  "Restart to update" asked for the password and then nothing changed.
+  The app now installs its update in a way Fedora accepts; the update
+  was already checked against Flowsta's signed release list before
+  that step. Versions 0.9.6 and 0.9.7 cannot fix themselves: on Fedora,
+  install this version once from the download page
+  (`sudo dnf install ./Your.Own.AI-<version>-Linux.rpm`), and updates
+  install by themselves from then on.
+- **An update that did not install offers the download page.** The
+  notice still says nothing changed, and now has a Download it button
+  beside Restart to update.
+
 ## [0.9.7] - 2026-12-16
 
 ### Highlights

@@ -80,6 +80,18 @@ jobs:
           echo "--- launcher"
           rpm -qlp app.rpm | grep '\.desktop$' | while read -r f; do cat "$f"; desktop-file-validate "$f" && echo "launcher valid"; done
           echo "BIN=$(rpm -qlp app.rpm | grep -E '^/usr/bin/(your-own-ai|app)$' | head -1)" >> "$GITHUB_ENV"
+      - name: An update installs over it (the updater's own command)
+        # The same arguments as `rpm_args` in src-tauri/src/updater.rs. RPM 6
+        # refuses a package with no signature, which stopped every in-app
+        # update on Fedora 45 (0.9.6, 0.9.7). The plain command is shown
+        # first for the record; the step fails only if the updater's fails.
+        run: |
+          rpm --version
+          echo "--- plain rpm -U (what 0.9.6 and 0.9.7 ran)"
+          rpm -U --replacepkgs ./app.rpm && echo "accepted" || echo "refused, as above"
+          echo "--- the updater's command"
+          rpm -U --nosignature --replacepkgs ./app.rpm
+          rpm -q --queryformat 'installed: %{NAME} %{VERSION}\n' "$(rpm -qp --queryformat '%{NAME}' app.rpm)"
       - name: The app-centre entry (AppStream)
         run: |
           set +e
