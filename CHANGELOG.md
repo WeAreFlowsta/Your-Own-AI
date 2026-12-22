@@ -16,6 +16,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   (`sudo dnf install ./Your.Own.AI-<version>-Linux.rpm`), and updates
   install by themselves from then on.
 - **An update that did not install offers the download page.** The
+- **The update notice can be closed.** It sat over whatever was beneath it, with no way to move it. Closed, it is offered again the next time Your Own AI starts.
+- **"Projects helper: Installing..." no longer stays on screen** while an update waits. The helper for the new version had been fetched; the row was never told.
   notice still says nothing changed, and now has a Download it button
   beside Restart to update.
 

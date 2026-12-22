@@ -19,6 +19,10 @@ export const UpdateNotices = component$(() => {
   const noBackupWhy = useSignal<string | null>(null);
   const updated = useSignal<UpdatedFrom | null>(null);
   const notice = useSignal<string | null>(null);
+  // Closed by the person: gone until the app next starts, or until another
+  // version is ready. It sat over the controls beneath it with no way to
+  // move it (a field report, 2026-12-23).
+  const closed = useSignal(false);
 
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(async ({ cleanup }) => {
@@ -32,6 +36,7 @@ export const UpdateNotices = component$(() => {
       /* the updater is not in this build */
     }
     const offReady = await listen<ReadyUpdate>("update-ready", (e) => {
+      if (e.payload?.version !== ready.value?.version) closed.value = false;
       ready.value = e.payload;
     });
     const offStage = await listen<Exclude<Stage, "failed">>("update-stage", (e) => {
@@ -43,7 +48,8 @@ export const UpdateNotices = component$(() => {
     });
   });
 
-  if (!ready.value && !updated.value && !notice.value) return null;
+  const showReady = !!ready.value && !closed.value;
+  if (!showReady && !updated.value && !(notice.value && !ready.value)) return null;
   return (
     <div class="fixed bottom-4 right-4 z-[60] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2" data-testid="update-notices">
       {updated.value && (
@@ -83,11 +89,25 @@ export const UpdateNotices = component$(() => {
         </div>
       )}
 
-      {ready.value && (
-        <div data-testid="update-ready" class="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 py-3 shadow-xl">
+      {ready.value && showReady && (
+        <div data-testid="update-ready" class="relative rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 py-3 shadow-xl">
+          {(stage.value === null || stage.value === "failed" || stage.value === "nobackup") && (
+            <button
+              type="button"
+              aria-label="Close"
+              title="Close. It is offered again the next time Your Own AI starts."
+              data-testid="update-ready-close"
+              class="absolute right-2 top-2 px-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              onClick$={() => {
+                closed.value = true;
+              }}
+            >
+              ✕
+            </button>
+          )}
           {stage.value === "nobackup" ? (
             <>
-              <p class="text-sm text-[var(--text-primary)]">Your Own AI {ready.value.version} is ready to install</p>
+              <p class="pr-5 text-sm text-[var(--text-primary)]">Your Own AI {ready.value.version} is ready to install</p>
               <p class="mt-0.5 text-xs text-[var(--text-secondary)]" data-testid="update-no-backup">
                 {noBackupWhy.value === "vault_unavailable"
                   ? "Flowsta Vault is not running, so this update cannot back up to it first."
@@ -124,7 +144,7 @@ export const UpdateNotices = component$(() => {
             </>
           ) : stage.value === null || stage.value === "failed" ? (
             <>
-              <p class="text-sm text-[var(--text-primary)]">Your Own AI {ready.value.version} is ready to install</p>
+              <p class="pr-5 text-sm text-[var(--text-primary)]">Your Own AI {ready.value.version} is ready to install</p>
               {stage.value === "failed" && <p class="mt-0.5 text-xs text-[var(--text-secondary)]">It was not installed, and nothing changed.</p>}
               <div class="mt-2 flex items-center justify-end gap-2">
                 {stage.value === "failed" && (

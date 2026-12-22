@@ -76,5 +76,10 @@ describe("Restart to update with the Vault closed, and an install that fails", (
     expect(((await (await $('[data-testid="update-download-instead"]')).getText()) ?? "").trim()).toBe("Download it");
     await shot("update-install-failed");
     console.log(`e2e: after the failed install the notice reads: ${await noticeText()}`);
+
+    // 4. The notice can be closed, so it does not sit over what is beneath
+    //    it (a field report, 2026-12-23).
+    await (await $('[data-testid="update-ready-close"]')).click();
+    await browser.waitUntil(async () => !(await $('[data-testid="update-ready"]').isExisting()), { timeout: 10_000, timeoutMsg: "the update notice stayed after it was closed" });
   });
 });

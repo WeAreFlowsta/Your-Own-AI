@@ -203,11 +203,12 @@ export const ActivityTray = component$(() => {
     // page beside it says "Installing".
     const engineRow = () => store.rows.find((r) => r.id.startsWith("dl:llama-server-cuda-"))?.id;
     const helperRow = () => store.rows.find((r) => r.id.startsWith("dl:your-own-ai-build-"))?.id;
-    const unHelperDone = await listen<{ updated?: boolean }>("build-install-done", (e) => {
+    const unHelperDone = await listen<{ updated?: boolean; ahead?: boolean }>("build-install-done", (e) => {
       const id = helperRow();
       if (!id) return;
+      // Fetched ahead for an update that waits: nothing is in use yet.
       // Replaced by itself after an app update: said once, nothing to do.
-      const detail = e.payload?.updated ? "Updated" : "Installed - open a project folder to use it";
+      const detail = e.payload?.ahead ? "Ready for the update" : e.payload?.updated ? "Updated" : "Installed - open a project folder to use it";
       upsert(id, { kind: "download", title: "Projects helper", percent: 100, state: "done", detail });
       linger(id, LINGER_MS);
     });

@@ -41,6 +41,16 @@ describe(`parts fetched ahead of an update (${phase})`, () => {
     // of a load skips the automatic load at its next start (by design),
     // and the new version's launch below waits for a model.
     await waitForChat();
+    // No row is left saying a part is still being installed: a fetch ahead
+    // tells the tray how it ended (a field report, 2026-12-23: "Projects
+    // helper, Installing..." stayed until the app was closed).
+    await browser.waitUntil(
+      async () => {
+        const tray = await $('[data-testid="activity-tray"]');
+        return !(await tray.isExisting()) || !((await tray.getText()) ?? "").includes("Installing");
+      },
+      { timeout: 60_000, interval: 1_000, timeoutMsg: "a row still reads Installing after the parts were fetched ahead" },
+    );
   });
 
   it("the new version puts them in place at start, with nothing downloaded", async function () {
