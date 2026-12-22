@@ -7,7 +7,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 
-export type ReadyUpdate = { version: string; notes_url: string; changes_line: boolean; asks_password: boolean };
+export type ReadyUpdate = { version: string; notes_url: string; changes_line: boolean; asks_password: boolean; /** It takes effect when the computer restarts; the app stays open (an image-based Linux). */ at_computer_restart?: boolean };
 export type UpdatedFrom = { version: string; to: string; notes_url: string };
 /** A newer release whose download waits for the computer, and for what. */
 export type WaitingUpdate = { version: string; why: string };

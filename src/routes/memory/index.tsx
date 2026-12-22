@@ -17,7 +17,8 @@ import {
 import { useNavigate, type DocumentHead } from "@builder.io/qwik-city";
 import { BackButton } from "../../components/BackButton";
 import { backTarget } from "../../utils/backStack";
-import { LuMessageSquare, LuInfo, LuDownload, LuPencil, LuShieldCheck, LuUser, LuTrash2 } from "@qwikest/icons/lucide";
+import { LuMessageSquare, LuInfo, LuDownload, LuPencil, LuShieldCheck, LuUser, LuTrash2, LuCheckCircle } from "@qwikest/icons/lucide";
+import LiquidMetalButton from "../../components/LiquidMetalButton";
 import ConfirmModal from "../../components/ConfirmModal";
 import AppHeader from "../../components/AppHeader";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
@@ -265,6 +266,9 @@ export default component$(() => {
 
   // Brief inline status for exports (saved path / errors).
   const exportStatus = useSignal<string | null>(null);
+  // The file an export wrote, for "Show in folder"; null while it runs or
+  // when it failed.
+  const exportSavedPath = useSignal<string | null>(null);
   // Export-options modal: which conversation, and whether it's open.
   const exportModalConv = useSignal<HolochainConversation | null>(null);
   const deleteModalConv = useSignal<HolochainConversation | null>(null);
@@ -285,6 +289,7 @@ export default component$(() => {
   const shown = useComputed$(() => conversations.value.filter((c) => c.hash === wanted.value));
 
   const handleExport = $(async (conv: HolochainConversation, opts: ExportOptions, sign: boolean) => {
+    exportSavedPath.value = null;
     exportStatus.value = sign
       ? "Signing in your Flowsta Vault - approve the request there…"
       : "Exporting conversation…";
@@ -301,6 +306,10 @@ export default component$(() => {
       } else {
         exportStatus.value = `Saved to ${res.path}`;
       }
+      exportSavedPath.value = res.path;
+      // Seen wherever the page was scrolled to (a field report,
+      // 2026-12-23: the line at the top went unnoticed).
+      requestAnimationFrame(() => document.querySelector('[data-testid="export-status"]')?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
     } catch (e) {
       exportStatus.value = `Export failed: ${e}`;
     }
@@ -362,11 +371,37 @@ export default component$(() => {
 
           {/* Export status */}
           {exportStatus.value && (
-            <div class="mb-5 flex items-start justify-between gap-3 p-3 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
-              <span class="break-all">{exportStatus.value}</span>
+            <div
+              data-testid="export-status"
+              data-saved={exportSavedPath.value ? "yes" : "no"}
+              class={`mb-5 flex items-center justify-between gap-3 p-3 rounded-lg bg-[var(--bg-card)] border text-sm ${
+                exportSavedPath.value
+                  ? "border-emerald-500/50 text-[var(--text-primary)]"
+                  : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
+              }`}
+            >
+              {exportSavedPath.value && <LuCheckCircle class="w-5 h-5 flex-shrink-0 text-emerald-500 dark:text-emerald-400" />}
+              <span class="min-w-0 flex-1 break-all">{exportStatus.value}</span>
+              {exportSavedPath.value && (
+                <LiquidMetalButton
+                  variant="secondary"
+                  class="flex-shrink-0 px-3 py-1 text-xs"
+                  testId="export-show-in-folder"
+                  onClick$={async () => {
+                    const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+                    await revealItemInDir(exportSavedPath.value!).catch((e) => console.warn("could not show the export in its folder:", e));
+                  }}
+                >
+                  Show in folder
+                </LiquidMetalButton>
+              )}
               <button
+                aria-label="Close"
                 class="flex-shrink-0 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                onClick$={() => (exportStatus.value = null)}
+                onClick$={() => {
+                  exportStatus.value = null;
+                  exportSavedPath.value = null;
+                }}
               >
                 ✕
               </button>

@@ -96,6 +96,59 @@ struct Saved {
     rollout_ticket: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     updated_from: Option<UpdatedFrom>,
+    /// An update put in place on an image-based system (see `image_based`):
+    /// it takes effect when the computer next starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    awaits_restart: Option<AwaitsRestart>,
+}
+
+/// The version that waits for the computer's restart, and the start of the
+/// computer it was installed in (`boot_id`): another start with this copy
+/// still the old one means the install did not hold, and it is offered again.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+struct AwaitsRestart {
+    version: String,
+    boot: String,
+}
+
+/// An image-based Linux (Fedora Silverblue, Kinoite, Bazzite and the like):
+/// the system is read-only and a package is layered onto the next start's
+/// image with `rpm-ostree`. `rpm -U` can never install there ("can't create
+/// transaction lock ... Read-only file system"; a field report, 2026-12-22,
+/// then run on Fedora CoreOS 45 by `.github/workflows/linux-package-smoke.yml`).
+fn image_based() -> bool {
+    cfg!(target_os = "linux") && Path::new("/run/ostree-booted").exists()
+}
+
+/// This start of the computer, as the kernel names it; empty when it
+/// cannot be read.
+fn boot_id() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+/// What to do about an update that was put in place for the computer's
+/// next start: `Done` (this copy IS that version: forget it), `Waiting`
+/// (the computer has not been restarted since), `DidNotHold` (it has, and
+/// this copy is still the old one: offer the update again).
+#[derive(Debug, PartialEq)]
+enum Restart {
+    Done,
+    Waiting,
+    DidNotHold,
+}
+
+fn restart_state(awaits: &AwaitsRestart, running: &str, boot: &str) -> Restart {
+    if awaits.version == running {
+        Restart::Done
+    } else if !boot.is_empty() && awaits.boot == boot {
+        Restart::Waiting
+    } else {
+        Restart::DidNotHold
+    }
+}
+
+fn restart_notice(version: &str) -> String {
+    format!("Your Own AI {version} is installed. Restart your computer to finish.")
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -208,11 +261,14 @@ pub struct ReadyInfo {
     pub changes_line: bool,
     /// Whether installing it asks for the computer's password (Linux).
     pub asks_password: bool,
+    /// Whether it takes effect at the computer's next start, with the app
+    /// left open meanwhile (an image-based Linux).
+    pub at_computer_restart: bool,
 }
 
 impl ReadyInfo {
     fn of(r: &Ready) -> Self {
-        ReadyInfo { version: r.version.clone(), notes_url: r.notes_url.clone(), changes_line: r.changes_line, asks_password: INSTALLS_FIRST }
+        ReadyInfo { version: r.version.clone(), notes_url: r.notes_url.clone(), changes_line: r.changes_line, asks_password: INSTALLS_FIRST, at_computer_restart: kind() == Some("rpm") && image_based() }
     }
 }
 
@@ -255,6 +311,24 @@ async fn check_once(app: &tauri::AppHandle, data_dir: &Path) -> Result<String, S
     let auto = saved.auto();
     if READY.lock().unwrap().is_some() {
         return Ok("an update is already waiting to install".into());
+    }
+    if let Some(awaits) = saved.awaits_restart.clone() {
+        match restart_state(&awaits, env!("CARGO_PKG_VERSION"), &boot_id()) {
+            Restart::Waiting => {
+                *NOTICE.lock().unwrap() = Some(restart_notice(&awaits.version));
+                return Ok(format!("{} is installed and takes effect when the computer restarts", awaits.version));
+            }
+            Restart::Done => {
+                saved.awaits_restart = None;
+                save(data_dir, &saved);
+            }
+            Restart::DidNotHold => {
+                log::warn!("[update] {} was installed for the computer's next start, the computer has started since, and this is still {}: offered again", awaits.version, env!("CARGO_PKG_VERSION"));
+                saved.awaits_restart = None;
+                saved.updated_from = None;
+                save(data_dir, &saved);
+            }
+        }
     }
     let Some(platform) = platform() else {
         return Ok("not checked: there are no release packages for this platform".into());
@@ -492,6 +566,33 @@ pub fn install_ready(app: &tauri::AppHandle, data_dir: &Path, stage: &dyn Fn(&st
         stop_conductors(app);
     }
     log::info!("[update] installing {}{}", ready.version, if ready.changes_line { " (it moves the data to another Holochain line on its first start)" } else { "" });
+    if kind() == Some("rpm") && image_based() {
+        // Layered onto the next start's image: this copy keeps running, so
+        // nothing is stopped and nothing restarts. The update is not
+        // offered again meanwhile (`check_once`).
+        return match install_package(&ready.bytes, layered_args, "rpm-ostree") {
+            Ok(()) => {
+                log::info!("[update] {} is layered with rpm-ostree: it takes effect when the computer restarts", ready.version);
+                // The release's sequence is not kept yet: this copy has
+                // not become that version, and if the install does not
+                // hold the same release must be taken up again.
+                let mut kept = before.clone();
+                kept.updated_from = saved.updated_from.clone();
+                kept.awaits_restart = Some(AwaitsRestart { version: ready.version.clone(), boot: boot_id() });
+                save(data_dir, &kept);
+                *NOTICE.lock().unwrap() = Some(restart_notice(&ready.version));
+                Ok(false)
+            }
+            Err(e) => {
+                save(data_dir, &before);
+                *READY.lock().unwrap() = Some(ready);
+                Err(format!("the update did not install: {}", match e {
+                    RpmInstall::NoPkexec => "this system has no pkexec to ask for the password with".to_string(),
+                    RpmInstall::Refused(why) => why,
+                }))
+            }
+        };
+    }
     let installed = match kind() {
         // An rpm goes in by our own step (see `install_rpm`); when the
         // system has no pkexec, the library's own ways of asking remain.
@@ -534,17 +635,33 @@ fn rpm_args(package: &Path) -> Vec<std::ffi::OsString> {
     vec!["rpm".into(), "-U".into(), "--nosignature".into(), package.as_os_str().to_owned()]
 }
 
+/// The app's package as the system's package list names it.
+const PACKAGE_NAME: &str = "your-own-ai";
+
+/// What is handed to pkexec on an image-based system: the layered copy of
+/// the app goes and the new package takes its place, in one step (a plain
+/// `rpm-ostree install` of a newer file answers "is already layered").
+/// `.github/workflows/linux-package-smoke.yml` runs the same arguments.
+fn layered_args(package: &Path) -> Vec<std::ffi::OsString> {
+    vec!["rpm-ostree".into(), "install".into(), "-y".into(), format!("--uninstall={PACKAGE_NAME}").into(), package.as_os_str().to_owned()]
+}
+
 /// Why pkexec's run of rpm ended without an install, in words for the log.
 /// pkexec itself answers 126 when the password dialog is dismissed and 127
 /// when the person is not allowed; anything else is rpm's own answer, whose
 /// last line says what it refused.
 fn rpm_refusal(code: Option<i32>, stderr: &str) -> String {
+    refusal("rpm", code, stderr)
+}
+
+/// The same for any package tool run through pkexec.
+fn refusal(tool: &str, code: Option<i32>, stderr: &str) -> String {
     let last = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("");
     match code {
         Some(126) => "the password was not given".into(),
         Some(127) => format!("the system did not allow the install{}", if last.is_empty() { String::new() } else { format!(" ({last})") }),
-        _ if last.is_empty() => format!("rpm ended with {}", code.map_or("no status".to_string(), |c| format!("status {c}"))),
-        _ => format!("rpm refused the package: {last}"),
+        _ if last.is_empty() => format!("{tool} ended with {}", code.map_or("no status".to_string(), |c| format!("status {c}"))),
+        _ => format!("{tool} refused the package: {last}"),
     }
 }
 
@@ -552,6 +669,12 @@ fn rpm_refusal(code: Option<i32>, stderr: &str) -> String {
 /// folder of its own and given to `pkexec rpm` (the system's password
 /// dialog). Takes the place of the updater library's step for rpm only.
 fn install_rpm(bytes: &[u8]) -> Result<(), RpmInstall> {
+    install_package(bytes, rpm_args, "rpm")
+}
+
+/// The package written to a folder of its own and handed, with `args`, to
+/// pkexec.
+fn install_package(bytes: &[u8], args: fn(&Path) -> Vec<std::ffi::OsString>, tool: &str) -> Result<(), RpmInstall> {
     // A new folder each time: `create_dir` fails on a name that exists, so
     // nothing already there (a link left by another program) is written into.
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -560,9 +683,9 @@ fn install_rpm(bytes: &[u8]) -> Result<(), RpmInstall> {
     let package = dir.join("package.rpm");
     let ran = std::fs::write(&package, bytes)
         .map_err(|e| RpmInstall::Refused(format!("the package could not be written: {e}")))
-        .and_then(|()| match std::process::Command::new("pkexec").args(rpm_args(&package)).output() {
+        .and_then(|()| match std::process::Command::new("pkexec").args(args(&package)).output() {
             Ok(out) if out.status.success() => Ok(()),
-            Ok(out) => Err(RpmInstall::Refused(rpm_refusal(out.status.code(), &String::from_utf8_lossy(&out.stderr)))),
+            Ok(out) => Err(RpmInstall::Refused(refusal(tool, out.status.code(), &String::from_utf8_lossy(&out.stderr)))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(RpmInstall::NoPkexec),
             Err(e) => Err(RpmInstall::Refused(format!("pkexec did not start: {e}"))),
         });
@@ -766,6 +889,36 @@ mod tests {
         let args = rpm_args(Path::new("/tmp/x/package.rpm"));
         let said: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(said, ["rpm", "-U", "--nosignature", "/tmp/x/package.rpm"]);
+    }
+
+    #[test]
+    fn on_an_image_based_system_the_layered_copy_is_replaced_in_one_step() {
+        let said: Vec<String> = layered_args(Path::new("/tmp/x/package.rpm")).iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(said, ["rpm-ostree", "install", "-y", "--uninstall=your-own-ai", "/tmp/x/package.rpm"]);
+        assert_eq!(
+            refusal("rpm-ostree", Some(1), "error: Updating deployment: GDBus.Error: not allowed for user\n"),
+            "rpm-ostree refused the package: error: Updating deployment: GDBus.Error: not allowed for user"
+        );
+    }
+
+    #[test]
+    fn an_update_layered_for_the_next_start_waits_for_it_and_is_offered_again_if_it_did_not_hold() {
+        let awaits = AwaitsRestart { version: "0.9.8".into(), boot: "boot-a".into() };
+        // The computer has not been restarted: say so, offer nothing.
+        assert_eq!(restart_state(&awaits, "0.9.7", "boot-a"), Restart::Waiting);
+        // Restarted, and this copy is the new one: done.
+        assert_eq!(restart_state(&awaits, "0.9.8", "boot-b"), Restart::Done);
+        assert_eq!(restart_state(&awaits, "0.9.8", "boot-a"), Restart::Done);
+        // Restarted, and this copy is still the old one: it did not hold.
+        assert_eq!(restart_state(&awaits, "0.9.7", "boot-b"), Restart::DidNotHold);
+        // A start that cannot be told apart is never read as "waiting" for good.
+        assert_eq!(restart_state(&awaits, "0.9.7", ""), Restart::DidNotHold);
+        assert_eq!(restart_notice("0.9.8"), "Your Own AI 0.9.8 is installed. Restart your computer to finish.");
+        // The marker survives a save and an older file reads without it.
+        let saved = Saved { awaits_restart: Some(awaits.clone()), ..Default::default() };
+        let back: Saved = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(back.awaits_restart, Some(awaits));
+        assert_eq!(serde_json::from_str::<Saved>("{}").unwrap().awaits_restart, None);
     }
 
     #[test]

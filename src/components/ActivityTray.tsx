@@ -229,8 +229,19 @@ export const ActivityTray = component$(() => {
       const id = engineRow();
       if (id) remove(id);
     });
-    const unEngineDone = await listen("engine-installed", () => {
-      const id = engineRow();
+    // An engine fetched ahead for an update that waits: its own row, by
+    // name (this version's engine may be arriving beside it).
+    const unEngineAhead = await listen<{ filename?: string }>("engine-fetched-ahead", (e) => {
+      const id = `dl:${e.payload?.filename ?? ""}`;
+      if (!store.rows.some((r) => r.id === id)) return;
+      upsert(id, { kind: "download", title: "NVIDIA engine", percent: 100, state: "done", detail: "Ready for the update" });
+      linger(id, LINGER_MS);
+    });
+    const unEngineDone = await listen<string>("engine-installed", (e) => {
+      // This version's own engine, by the name of its download when that
+      // row is there; else whichever engine row there is.
+      const own = `dl:llama-server-cuda-${String(e.payload ?? "").replace(/^llama-/, "")}.zip`;
+      const id = store.rows.some((r) => r.id === own) ? own : engineRow();
       const wasUpdate = engineArriving;
       engineArriving = false;
       if (!id) return;
@@ -388,6 +399,7 @@ export const ActivityTray = component$(() => {
       unComplete();
       unFailed();
       unEngineDone();
+      unEngineAhead();
       unEngineFailed();
       unHelperDone();
       unHelperPutOff();

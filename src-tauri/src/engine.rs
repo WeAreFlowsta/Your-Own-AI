@@ -480,11 +480,23 @@ pub(crate) async fn fetch_ahead(app: &AppHandle, version: &str, sha256: &str) ->
         Err(e) => Err(e),
     };
     let _ = std::fs::remove_file(&zip_path);
-    result?;
-    let dir = engines_dir(app)?.join(format!("cuda-{version}"));
-    std::fs::write(dir.join(AHEAD_MARK), b"").map_err(|e| format!("could not mark the engine folder: {e}"))?;
-    log::info!("[Engine] the NVIDIA engine {} is in place for the update", version);
-    Ok(())
+    let result = result.and_then(|()| {
+        let dir = engines_dir(app)?.join(format!("cuda-{version}"));
+        std::fs::write(dir.join(AHEAD_MARK), b"").map_err(|e| format!("could not mark the engine folder: {e}"))
+    });
+    // The download showed a row in the tray; it is told how this ended, or
+    // it reads "Installing..." until the app is closed (seen in
+    // e2e/specs/engine/parts-ahead, 2026-12-23).
+    match &result {
+        Ok(()) => {
+            log::info!("[Engine] the NVIDIA engine {} is in place for the update", version);
+            let _ = app.emit("engine-fetched-ahead", serde_json::json!({ "filename": zip_name }));
+        }
+        Err(_) => {
+            let _ = app.emit("model-download-put-off", serde_json::json!({ "filename": zip_name }));
+        }
+    }
+    result
 }
 
 /// At start: the pinned engine was fetched ahead by the version before this
