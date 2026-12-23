@@ -376,6 +376,45 @@ jobs:
           includeUpdaterJson: false
           args: --target ${{ matrix.target }} --config src-tauri/tauri.updater.conf.json${{ steps.tauri_args.outputs.extra }}
 
+      # A pre-release's rpm says its version the way rpm expects (a tilde,
+      # not a hyphen): scripts/rpm-prerelease-version.sh has the why. The
+      # file is rewritten in place, signed again for the updater, and takes
+      # the place of the two files the build step uploaded.
+      - name: The pre-release rpm's version
+        if: runner.os == 'Linux' && contains(github.ref_name, '-')
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          RPM="$(ls "src-tauri/target/${{ matrix.target }}/release/bundle/rpm/"*.rpm)"
+          [ "$(echo "$RPM" | wc -l)" = 1 ] || { echo "not one rpm: $RPM"; exit 1; }
+          scripts/rpm-prerelease-version.sh "$RPM" "${GITHUB_REF_NAME#v}"
+          rm -f "$RPM.sig"
+          npx tauri signer sign "$RPM"
+          [ -s "$RPM.sig" ] || { echo "the rewritten rpm was not signed"; exit 1; }
+          echo "RPM_PATH=$RPM" >> "$GITHUB_ENV"
+      - name: Publish the rewritten rpm in place of the first
+        if: runner.os == 'Linux' && contains(github.ref_name, '-')
+        uses: actions/github-script@v8
+        env:
+          release_id: ${{ needs.create-release.outputs.release_id }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const release_id = Number(process.env.release_id);
+            const { data: assets } = await github.rest.repos.listReleaseAssets({ owner, repo, release_id, per_page: 100 });
+            // The names the build step gave them (GitHub writes a space as a dot).
+            const rpm = assets.filter((a) => a.name.endsWith('.rpm'));
+            const sig = assets.filter((a) => a.name.endsWith('.rpm.sig'));
+            if (rpm.length !== 1 || sig.length !== 1) throw new Error(`expected one rpm and one signature on the release, found ${rpm.length} and ${sig.length}`);
+            for (const [asset, file] of [[rpm[0], process.env.RPM_PATH], [sig[0], `${process.env.RPM_PATH}.sig`]]) {
+              await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: asset.id });
+              await github.rest.repos.uploadReleaseAsset({ owner, repo, release_id, name: asset.name, data: fs.readFileSync(file) });
+              core.info(`replaced ${asset.name}`);
+            }
+
       # The Linux app links nothing of the system's OpenSSL: Fedora 45 ships
       # OpenSSL 4, and 0.9.0, which needed libssl.so.3, did not start there
       # (2026-11-07). OpenSSL is built in (openssl-src); this keeps it so.

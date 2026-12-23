@@ -22,6 +22,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   install this version once from the download page
   (`sudo dnf install ./Your.Own.AI-<version>-Linux.rpm`), and updates
   install by themselves from then on.
+- **A test version installs on Fedora Silverblue and other image-based systems.** Its package said its version in a form those systems could not read, so it could not be installed there at all.
 - **An update that did not install offers the download page.** The
   notice still says nothing changed, and now has a Download it button
   beside Restart to update.

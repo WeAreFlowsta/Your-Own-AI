@@ -12,6 +12,10 @@ on:
         description: "Release tag (e.g. v0.9.0); empty = build this commit"
         required: false
         default: ""
+      from_tag:
+        description: "Image-based job only: the earlier release layered first (e.g. v0.9.7), so the update is a real one; empty = the same package twice"
+        required: false
+        default: ""
 
 jobs:
   build:
@@ -40,6 +44,8 @@ jobs:
           npm ci
           npx tauri build --target x86_64-unknown-linux-gnu --bundles rpm
           cp src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/rpm/*.rpm app.rpm
+          # As the release build does for a pre-release.
+          scripts/rpm-prerelease-version.sh app.rpm "$(node -p "require('./package.json').version")"
           ls -la app.rpm
       - uses: actions/upload-artifact@v4
         with:
@@ -90,8 +96,24 @@ jobs:
           echo "--- plain rpm -U (what 0.9.6 and 0.9.7 ran)"
           rpm -U --replacepkgs ./app.rpm && echo "accepted" || echo "refused, as above"
           echo "--- the updater's command"
-          rpm -U --nosignature --replacepkgs ./app.rpm
+          rpm -U --nosignature --oldpackage --replacepkgs ./app.rpm
           rpm -q --queryformat 'installed: %{NAME} %{VERSION}\n' "$(rpm -qp --queryformat '%{NAME}' app.rpm)"
+      # 0.9.8-beta.1 and every beta before it said its version with a
+      # hyphen, which rpm ranks above the same version written the right
+      # way (scripts/rpm-prerelease-version.sh). The updater passes
+      # --oldpackage so such an install can still move on.
+      - name: An install of 0.9.8-beta.1 moves to this package
+        run: |
+          curl -fsSL -o beta1.rpm "https://github.com/${{ github.repository }}/releases/download/v0.9.8-beta.1/Your.Own.AI-0.9.8-beta.1-Linux.rpm"
+          rpm -e your-own-ai
+          rpm -i --nosignature ./beta1.rpm
+          rpm -q --queryformat 'installed first: %{NAME} %{VERSION}\n' your-own-ai
+          echo "--- without --oldpackage (shown for the record)"
+          rpm -U --nosignature ./app.rpm && echo "accepted" || echo "refused"
+          echo "--- the updater's command"
+          rpm -U --nosignature --oldpackage --replacepkgs ./app.rpm
+          [ "$(rpm -q --queryformat '%{VERSION}' your-own-ai)" = "$(rpm -qp --nosignature --queryformat '%{VERSION}' app.rpm)" ]
+          rpm -q --queryformat 'installed now: %{NAME} %{VERSION}\n' your-own-ai
       - name: The app-centre entry (AppStream)
         run: |
           set +e
@@ -131,12 +153,18 @@ jobs:
     timeout-minutes: 45
     env:
       TAG: ${{ github.event.inputs.tag }}
+      FROM_TAG: ${{ github.event.inputs.from_tag }}
     steps:
       - name: The release's RPM
         if: ${{ env.TAG != '' }}
         run: |
           V="${TAG#v}"
           curl -fsSL -o app.rpm "https://github.com/${{ github.repository }}/releases/download/${TAG}/Your.Own.AI-${V}-Linux.rpm"
+      - name: The earlier release's RPM, the one already on the computer
+        if: ${{ env.FROM_TAG != '' }}
+        run: |
+          V="${FROM_TAG#v}"
+          curl -fsSL -o first.rpm "https://github.com/${{ github.repository }}/releases/download/${FROM_TAG}/Your.Own.AI-${V}-Linux.rpm"
       - name: The RPM built from this commit
         if: ${{ env.TAG == '' }}
         uses: actions/download-artifact@v4
@@ -172,9 +200,12 @@ jobs:
           for i in $(seq 90); do ./vm true 2>/dev/null && break; sleep 4; done
           ./vm 'cat /etc/os-release | grep -E "^(PRETTY_NAME|VARIANT)="; rpm --version; rpm-ostree --version | head -3; ls /run/ostree-booted'
           scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null app.rpm core@127.0.0.1:app.rpm
+          # With no earlier release named, the same package stands in for it.
+          [ -f first.rpm ] || cp app.rpm first.rpm
+          scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null first.rpm core@127.0.0.1:first.rpm
       - name: Layer the package, as a person installs it there
         run: |
-          ./vm 'sudo rpm-ostree install -y ./app.rpm' 2>&1 | tail -15
+          ./vm 'sudo rpm-ostree install -y ./first.rpm' 2>&1 | tail -15
           ./vm 'sudo systemctl reboot' || true
           sleep 20
           for i in $(seq 90); do ./vm true 2>/dev/null && break; sleep 4; done
