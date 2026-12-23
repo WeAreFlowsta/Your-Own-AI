@@ -529,23 +529,24 @@ fn clock_ms() -> i64 {
 /// On battery, not plugged in: background work waits. Best effort per
 /// platform; unknown = plugged in.
 pub fn on_battery() -> bool {
+    // The UI harness tests what a computer on battery holds back: a debug
+    // build may be told it is on one. A release build never reads it.
+    #[cfg(debug_assertions)]
+    if let Ok(v) = std::env::var("YOAI_TEST_ON_BATTERY") {
+        return v.trim() == "1";
+    }
     #[cfg(target_os = "linux")]
     {
         let Ok(rd) = std::fs::read_dir("/sys/class/power_supply") else { return false };
-        let mut saw_battery = false;
-        let mut discharging = false;
-        for e in rd.flatten() {
-            let p = e.path();
-            let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default();
-            if kind.trim() == "Battery" {
-                saw_battery = true;
-                let status = std::fs::read_to_string(p.join("status")).unwrap_or_default();
-                if linux_status_discharging(&status) {
-                    discharging = true;
-                }
-            }
-        }
-        saw_battery && discharging
+        let read = |p: &std::path::Path, f: &str| std::fs::read_to_string(p.join(f)).unwrap_or_default().trim().to_string();
+        let supplies: Vec<LinuxSupply> = rd
+            .flatten()
+            .map(|e| {
+                let p = e.path();
+                LinuxSupply { kind: read(&p, "type"), scope: read(&p, "scope"), status: read(&p, "status"), online: read(&p, "online") }
+            })
+            .collect();
+        linux_on_battery(&supplies)
     }
     #[cfg(target_os = "macos")]
     {
@@ -575,6 +576,28 @@ pub fn on_battery() -> bool {
 /// `/sys/class/power_supply/BAT*/status`: "Discharging" means on battery.
 pub fn linux_status_discharging(status: &str) -> bool {
     status.trim().eq_ignore_ascii_case("discharging")
+}
+
+/// One entry of `/sys/class/power_supply`, as its files read (empty where
+/// the entry has no such file).
+#[derive(Debug, Clone, Default)]
+pub struct LinuxSupply {
+    pub kind: String,
+    pub scope: String,
+    pub status: String,
+    pub online: String,
+}
+
+/// On battery, from every entry of `/sys/class/power_supply`. The
+/// computer's own battery draining counts only while no charger is
+/// connected: a battery held at a charge limit reads "Discharging" with the
+/// charger in (a field report, 2026-12-23: a tablet kept between 55 and 60
+/// percent never read its conversations). A mouse's or a headset's battery
+/// (scope "Device") is not the computer's and says nothing.
+pub fn linux_on_battery(supplies: &[LinuxSupply]) -> bool {
+    let charger_in = supplies.iter().any(|s| s.kind != "Battery" && s.scope != "Device" && s.online.trim() == "1");
+    let draining = supplies.iter().any(|s| s.kind == "Battery" && s.scope != "Device" && linux_status_discharging(&s.status));
+    draining && !charger_in
 }
 
 /// `pmset -g batt`: "Now drawing from 'Battery Power'" means on battery.
@@ -615,7 +638,7 @@ fn idle_for_secs() -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{decide, linux_status_discharging, pmset_on_battery, windows_battery_status_discharging, Reading, Verdict, Work};
+    use super::{decide, linux_on_battery, linux_status_discharging, pmset_on_battery, windows_battery_status_discharging, LinuxSupply, Reading, Verdict, Work};
 
     fn calm() -> Reading {
         Reading { others_cpu_pct: Some(5.0), memory_short: false, on_battery: false, metered: false, away_secs: Some(600) }
@@ -771,5 +794,24 @@ mod tests {
         assert!(!pmset_on_battery("Now drawing from 'AC Power'\n -InternalBattery-0\t100%; charged; 0:00 remaining present: true"));
         assert!(windows_battery_status_discharging("\n1\n"));
         assert!(!windows_battery_status_discharging("2\n") && !windows_battery_status_discharging(""));
+    }
+
+    #[test]
+    fn a_battery_held_at_a_charge_limit_with_the_charger_in_is_not_on_battery() {
+        let s = |kind: &str, scope: &str, status: &str, online: &str| LinuxSupply { kind: kind.into(), scope: scope.into(), status: status.into(), online: online.into() };
+        // Unplugged laptop.
+        assert!(linux_on_battery(&[s("Mains", "", "", "0"), s("Battery", "System", "Discharging", "")]));
+        assert!(linux_on_battery(&[s("Battery", "", "Discharging", "")]), "no charger entry at all");
+        // Plugged in: charging, full, or held at a limit.
+        assert!(!linux_on_battery(&[s("Mains", "", "", "1"), s("Battery", "System", "Charging", "")]));
+        assert!(!linux_on_battery(&[s("Mains", "", "", "1"), s("Battery", "System", "Not charging", "")]));
+        assert!(!linux_on_battery(&[s("Mains", "", "", "1"), s("Battery", "System", "Discharging", "")]), "held at a charge limit");
+        assert!(!linux_on_battery(&[s("USB", "", "", "1"), s("Battery", "", "Discharging", "")]), "charged over USB-C");
+        assert!(linux_on_battery(&[s("USB", "", "", "0"), s("Mains", "", "", "0"), s("Battery", "", "Discharging", "")]));
+        // A desktop with a wireless mouse is not on battery; a laptop on
+        // battery with one still is.
+        assert!(!linux_on_battery(&[s("Battery", "Device", "Discharging", "")]));
+        assert!(linux_on_battery(&[s("Battery", "Device", "Discharging", "1"), s("Battery", "System", "Discharging", "")]));
+        assert!(!linux_on_battery(&[]));
     }
 }

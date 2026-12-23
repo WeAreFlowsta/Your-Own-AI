@@ -1969,7 +1969,7 @@ impl Drop for AdoptionGuard {
         if let Ok(mut map) = adoptions_in_flight().lock() {
             map.remove(&self.0);
         }
-        crate::memory_reading::note_recorded();
+        crate::memory_reading::note_brought_in();
     }
 }
 

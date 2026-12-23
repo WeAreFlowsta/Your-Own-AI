@@ -123,6 +123,17 @@ pub(crate) fn note_recorded() {
     WAKE.notify_one();
 }
 
+/// Conversations were just brought into an AI: their words go into the text
+/// cache on the next pass whatever the machine is doing, as the person
+/// asked for them (the Map and search show them from there). Reading them
+/// into memory still asks the machine.
+static WORDS_NOW: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn note_brought_in() {
+    WORDS_NOW.store(true, Ordering::SeqCst);
+    WAKE.notify_one();
+}
+
 /// Conversations with a turn the person just had on this computer, by row
 /// key. They are read at once, whatever the machine is doing: the next
 /// conversation may ask about this one seconds later, and a message or two
@@ -508,10 +519,20 @@ async fn pass(app: &AppHandle) -> Result<bool, String> {
     // A turn just had here is read before anything else; its words are in
     // the text cache already. The levelling read follows on the next pass.
     let fresh_first = !fresh(|f| f.is_empty());
+    // Why the words were not all read, when the machine held them back.
+    let mut held: Option<&'static str> = None;
+    let words_now = WORDS_NOW.load(Ordering::SeqCst);
     for agent in &agents {
-        if fresh_first || gate().is_err() {
+        if fresh_first {
             level = false;
             break;
+        }
+        if !words_now {
+            if let Err(reason) = gate() {
+                held = Some(reason);
+                level = false;
+                break;
+            }
         }
         // Another read is running (the person opened search): next pass.
         if !matches!(crate::transcript_search::read_agent(app, agent).await, Ok(true)) {
@@ -520,6 +541,7 @@ async fn pass(app: &AppHandle) -> Result<bool, String> {
     }
     if level {
         LEVEL_AT.store(began, Ordering::SeqCst);
+        WORDS_NOW.store(false, Ordering::SeqCst);
     }
 
     let mut shortened = 0usize;
@@ -551,6 +573,12 @@ async fn pass(app: &AppHandle) -> Result<bool, String> {
         // Those first, though the list has them near the top anyway.
         let at = todo.iter().position(|t| fresh(|f| f.contains_key(&t.0))).unwrap_or(0);
         let Some((k, from)) = todo.into_iter().nth(at) else {
+            if let Some(reason) = held {
+                // Nothing left of what the cache holds, and the cache was
+                // not brought level: that is waiting, not finished.
+                publish(app, status(true, Some(why_in_words(reason)), None));
+                return Ok(false);
+            }
             READ_NOW.store(false, Ordering::SeqCst);
             publish(app, status(false, None, None));
             if fresh_first {
