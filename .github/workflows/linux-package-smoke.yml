@@ -12,6 +12,10 @@ on:
         description: "Release tag (e.g. v0.9.0); empty = build this commit"
         required: false
         default: ""
+      tilde:
+        description: "Image-based job only, a trial: 1 = rewrite a pre-release package's version from X.Y.Z-beta.N to X.Y.Z~beta.N before installing it"
+        required: false
+        default: ""
       from_tag:
         description: "Image-based job only: the earlier release layered first (e.g. v0.9.7), so the update is a real one; empty = the same package twice"
         required: false
@@ -142,6 +146,21 @@ jobs:
         run: |
           V="${TAG#v}"
           curl -fsSL -o app.rpm "https://github.com/${{ github.repository }}/releases/download/${TAG}/Your.Own.AI-${V}-Linux.rpm"
+      - name: "Trial: the pre-release version written as rpm expects (a tilde, no hyphen)"
+        if: ${{ github.event.inputs.tilde == '1' && env.TAG != '' }}
+        run: |
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -y -q rpm rpmrebuild >/dev/null
+          V="${TAG#v}"; T="${V/-/\~}"
+          echo "before:"; rpm -qp --qf '%{NAME} | %{VERSION} | %{RELEASE} | %{ARCH}\n' app.rpm; rpm -qp --requires app.rpm | sort > req.before; rpm -qpl app.rpm | sort > files.before; ls -l app.rpm
+          rpmrebuild --batch --notest-install -p --change-spec-preamble="sed -e 's/^Version:.*/Version: $T/'" -d out app.rpm 2>&1 | tail -15
+          NEW=$(find out -name '*.rpm' | head -1); echo "made: $NEW"
+          echo "after:"; rpm -qp --qf '%{NAME} | %{VERSION} | %{RELEASE} | %{ARCH}\n' "$NEW"; rpm -qp --requires "$NEW" | sort > req.after; rpm -qpl "$NEW" | sort > files.after; ls -l "$NEW"
+          echo "requires changed:"; diff req.before req.after || true
+          echo "files changed:"; diff files.before files.after | head -20 || true
+          mkdir a b && (cd a && rpm2cpio ../app.rpm | cpio -idm --quiet) && (cd b && rpm2cpio "../$NEW" | cpio -idm --quiet)
+          echo "the program itself, before and after:"; sha256sum a/usr/bin/your-own-ai b/usr/bin/your-own-ai
+          cp "$NEW" app.rpm
       - name: The earlier release's RPM, the one already on the computer
         if: ${{ env.FROM_TAG != '' }}
         run: |
