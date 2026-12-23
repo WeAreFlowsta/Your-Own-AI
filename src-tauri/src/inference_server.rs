@@ -3613,6 +3613,22 @@ fn process_event(event: &str, stripper: &mut ThinkStripper) -> Option<String> {
         .and_then(Value::as_str)
     {
         let (visible, thought) = stripper.feed(content);
+        if !thought.is_empty() && !visible.is_empty() && !stripper.in_think {
+            // The thinking ended inside this chunk and the answer began:
+            // the thinking goes out FIRST, as an event of its own. One
+            // event holding both is read answer-first by agent clients, so
+            // the answer's first words landed ahead of the thought and a
+            // second thought row split the answer (seen 2026-12-23).
+            let first = serde_json::json!({
+                "id": v.get("id").cloned().unwrap_or(Value::Null),
+                "object": v.get("object").cloned().unwrap_or(Value::Null),
+                "created": v.get("created").cloned().unwrap_or(Value::Null),
+                "model": v.get("model").cloned().unwrap_or(Value::Null),
+                "choices": [{ "index": 0, "delta": { "content": "", "reasoning_content": thought }, "finish_reason": Value::Null }],
+            });
+            v["choices"][0]["delta"]["content"] = Value::String(visible);
+            return Some(format!("data: {first}\n\ndata: {v}\n\n"));
+        }
         v["choices"][0]["delta"]["content"] = Value::String(visible);
         if !thought.is_empty() {
             v["choices"][0]["delta"]["reasoning_content"] = Value::String(thought);
@@ -4370,6 +4386,26 @@ mod think_tests {
             thought.push_str(&t);
         }
         (visible, thought)
+    }
+
+    #[test]
+    fn thinking_that_ends_in_a_chunk_goes_out_ahead_of_the_answer() {
+        let mut st = ThinkStripper::default();
+        let open = r#"data: {"id":"x","choices":[{"index":0,"delta":{"content":"<think>weigh it"}}]}"#;
+        let one = super::process_event(open, &mut st).expect("event");
+        assert_eq!(one.matches("data: ").count(), 1);
+        let both = r#"data: {"id":"x","choices":[{"index":0,"delta":{"content":" up.</think>lan"}}]}"#;
+        let out = super::process_event(both, &mut st).expect("event");
+        let events: Vec<serde_json::Value> = out
+            .split("\n\n")
+            .filter(|e| !e.is_empty())
+            .map(|e| serde_json::from_str(e.trim_start_matches("data: ")).expect("json"))
+            .collect();
+        assert_eq!(events.len(), 2, "thinking and answer are two events: {out}");
+        assert_eq!(events[0]["choices"][0]["delta"]["reasoning_content"], " up.");
+        assert_eq!(events[0]["choices"][0]["delta"]["content"], "");
+        assert_eq!(events[1]["choices"][0]["delta"]["content"], "lan");
+        assert!(events[1]["choices"][0]["delta"].get("reasoning_content").is_none());
     }
 
     #[test]

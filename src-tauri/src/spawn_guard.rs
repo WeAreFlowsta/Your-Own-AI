@@ -22,6 +22,7 @@ const WITHOUT_THE_FLAG: &[(&str, usize, &str)] = &[
     ("multi_device_live.rs", 1, "a live test"),
     ("terminal.rs", 3, "opens a terminal for the person: the window is the point"),
     ("tuning.rs", 1, "a test"),
+    ("updater.rs", 1, "pkexec rpm: an rpm install, Linux"),
 ];
 
 #[test]

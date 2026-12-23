@@ -6,8 +6,8 @@ import type { ExportOptions } from '../utils/exportConversation';
 
 const ALWAYS_INCLUDED = [
   'The full conversation and timestamps',
-  "Each entry's hash and the AI's identity — the integrity anchors",
-  'Grounded sources — claims tied to their quotes and document hashes',
+  "Each entry's hash and the AI's identity: the integrity anchors",
+  'Grounded sources: claims tied to their quotes and document hashes',
   'Web sources and attachment hashes',
 ];
 
@@ -33,6 +33,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
     includeSystemPrompt: false,
     includeAttachmentContent: false,
     includeThinking: false,
+    format: 'md',
   });
   const signWithSignIt = useSignal(false);
   /** null = still checking; the checkbox enables only on a running, unlocked Vault. */
@@ -46,6 +47,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
       opts.includeSystemPrompt = false;
       opts.includeAttachmentContent = false;
       opts.includeThinking = false;
+      opts.format = 'md';
       signWithSignIt.value = false;
       vaultReady.value = null;
       invoke<{ installed: boolean; unlocked: boolean }>('flowsta_vault_status')
@@ -61,6 +63,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
         includeSystemPrompt: opts.includeSystemPrompt,
         includeAttachmentContent: opts.includeAttachmentContent,
         includeThinking: opts.includeThinking,
+        format: opts.format,
       },
       signWithSignIt.value,
     );
@@ -91,7 +94,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
         </div>
 
         <p class="text-sm text-[var(--text-secondary)] mb-4">
-          A shareable receipt — proof of what was said.
+          A shareable receipt: proof of what was said.
         </p>
 
         <p class="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)] mb-2">
@@ -110,7 +113,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
           Also include
         </p>
         <p class="text-xs text-[var(--text-muted)] mb-3">
-          Off by default — these can reveal more than you want to share.
+          Off by default: these can reveal more than you want to share.
         </p>
         <div class="space-y-3 mb-6">
           <label class="flex items-start gap-3 text-sm text-[var(--text-secondary)] cursor-pointer">
@@ -120,7 +123,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
               checked={opts.includeSystemPrompt}
               onChange$={(_, el) => (opts.includeSystemPrompt = el.checked)}
             />
-            <span>The AI's system prompt — its instructions and persona.</span>
+            <span>The AI's system prompt: its instructions and persona.</span>
           </label>
           <label class="flex items-start gap-3 text-sm text-[var(--text-secondary)] cursor-pointer">
             <input
@@ -129,7 +132,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
               checked={opts.includeAttachmentContent}
               onChange$={(_, el) => (opts.includeAttachmentContent = el.checked)}
             />
-            <span>Full attachment contents — otherwise only their hashes are included.</span>
+            <span>Full attachment contents. Otherwise only their hashes are included.</span>
           </label>
           <label class="flex items-start gap-3 text-sm text-[var(--text-secondary)] cursor-pointer">
             <input
@@ -139,6 +142,20 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
               onChange$={(_, el) => (opts.includeThinking = el.checked)}
             />
             <span>The AI's reasoning.</span>
+          </label>
+        </div>
+
+        <p class="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)] mb-2">
+          Save as
+        </p>
+        <div class="mb-6 flex items-center gap-5 text-sm text-[var(--text-secondary)]" data-testid="export-format">
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="radio" name="export-format" checked={opts.format !== 'txt'} onChange$={() => (opts.format = 'md')} />
+            <span>Markdown (.md)</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="radio" name="export-format" data-testid="export-format-txt" checked={opts.format === 'txt'} onChange$={() => (opts.format = 'txt')} />
+            <span>Plain text (.txt)</span>
           </label>
         </div>
 

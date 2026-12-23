@@ -11,11 +11,7 @@ import 'highlight.js/styles/vs2015.css';
 import { anchorTop, moveList } from '../utils/viewFollow';
 import { renderMarkdown } from '../utils/renderMarkdown';
 import { Message } from '../types';
-import {
-  LuBot,
-  LuBrain,
-  LuFileText,
-} from '@qwikest/icons/lucide';
+import { LuBot, LuBrain, LuFileText, LuCopy, LuCheck } from '@qwikest/icons/lucide';
 import CodePanel, { SHELL_LANGUAGES, commandText } from './CodePanel';
 import { AgentWorkingBox, type AgentHeadline } from './AgentWorkingBox';
 import ThinkingMark from './ThinkingMark';
@@ -344,6 +340,7 @@ const MIN_THINKING_DISPLAY_CHARS = 100;
 const ActionBar = component$<ActionBarProps>((props) => {
   const moreMemory = useMoreMemoryControls();
   const openSection = useSignal<'tokens' | 'thoughts' | 'sources' | 'model' | 'given' | null>(null);
+  const copiedAnswer = useSignal(false);
   /** What was kept from this reply (selected words, or "remember that"
    *  said after it): the Kept line below the bar shows it, with Undo. There
    *  is no Remember button here: a reply is found by search without one,
@@ -385,7 +382,10 @@ const ActionBar = component$<ActionBarProps>((props) => {
   const memoryLine = !props.message.isLoading ? props.message.givenLine : undefined;
   const madeOffThisComputer = /^(online|external):/.test(props.message.servedBy || '');
   const hasMemoryButton = hasMemoryToShow(memoryLine, madeOffThisComputer ? (props.message.given as { sent?: Sent } | undefined)?.sent : undefined);
-  const hasButtons = hasMemoryButton || hasSteps || hasTokens || hasThoughts || hasSources || hasWebNote || hasGrounded || hasLibrary || canGround || !!props.message.groundingPending || !!props.message.groundingNote || hasModelInfo;
+  // The whole answer, to the clipboard: its words as the model wrote them
+  // (Markdown), without its thinking. A field request, 2026-12-23.
+  const canCopy = props.message.role === 'assistant' && !props.message.isLoading && !!(props.message.content || '').trim();
+  const hasButtons = canCopy || hasMemoryButton || hasSteps || hasTokens || hasThoughts || hasSources || hasWebNote || hasGrounded || hasLibrary || canGround || !!props.message.groundingPending || !!props.message.groundingNote || hasModelInfo;
   const showStatus = props.isLoading && !props.message.error;
 
   // Nothing to say and nothing to offer: render nothing. (The empty bar
@@ -569,6 +569,28 @@ const ActionBar = component$<ActionBarProps>((props) => {
         {hasButtons && !showStatus && (
           <>
           <div class="flex items-center gap-2">
+            {canCopy && (
+              <LiquidMetalButton
+                variant="secondary"
+                onClick$={async () => {
+                  try {
+                    const { copyText } = await import('../utils/clipboard');
+                    await copyText(props.message.content || '');
+                    copiedAnswer.value = true;
+                    setTimeout(() => (copiedAnswer.value = false), 1500);
+                  } catch (e) {
+                    console.warn('[ChatMessage] copying the answer failed:', e);
+                  }
+                }}
+                class="px-3 py-1 text-xs flex items-center"
+                title="Copy this answer"
+                aria-label="Copy this answer"
+                testId="copy-answer"
+              >
+                {copiedAnswer.value ? <LuCheck class="w-[1em] h-[1em] md:mr-1.5" /> : <LuCopy class="w-[1em] h-[1em] md:mr-1.5" />}
+                <span class="hidden md:inline">{copiedAnswer.value ? 'Copied' : 'Copy'}</span>
+              </LiquidMetalButton>
+            )}
             {hasSteps && (
               <LiquidMetalButton
                 variant="secondary"

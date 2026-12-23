@@ -420,8 +420,17 @@ pub(crate) async fn fetch_ahead(app: &AppHandle, version: &str, sha256: &str) ->
     }
     .await;
     DOWNLOADING.store(false, Ordering::SeqCst);
-    if result.is_ok() {
-        log::info!("[build] Your Own AI Build {} is in place for the update", version);
+    // The download showed a row in the tray; it is told how this ended, or
+    // it reads "Installing..." until the app is closed (a field report,
+    // 2026-12-23: the row stayed beside an update that had not installed).
+    match &result {
+        Ok(()) => {
+            log::info!("[build] Your Own AI Build {} is in place for the update", version);
+            let _ = app.emit("build-install-done", serde_json::json!({ "ahead": true }));
+        }
+        Err(_) => {
+            let _ = app.emit("build-install-put-off", serde_json::json!({}));
+        }
     }
     result
 }

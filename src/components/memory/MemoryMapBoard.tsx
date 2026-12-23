@@ -230,6 +230,26 @@ export const MemoryMapBoard = component$<{ aiId?: string; project?: { id: string
     const again = () => void load();
     window.addEventListener('yoai-memory-changed', again);
     cleanup(() => window.removeEventListener('yoai-memory-changed', again));
+    // Conversations that arrive while the Map is open are drawn on it: an
+    // import added to an AI, and memory finishing a read of conversations
+    // (a field report, 2026-12-23: an imported export was not on the Map;
+    // e2e/specs/models/import-on-map found the open page never drew it).
+    let offs: (() => void)[] = [];
+    let gone = false;
+    cleanup(() => {
+      gone = true;
+      offs.forEach((off) => off());
+    });
+    void import('@tauri-apps/api/event').then(async ({ listen }) => {
+      const heard = await Promise.all([
+        listen('import-adopt-done', again),
+        listen<{ finished?: boolean }>('transcript-search-progress', (e) => {
+          if (e.payload?.finished) again();
+        }),
+      ]);
+      if (gone) heard.forEach((off) => off());
+      else offs = heard;
+    });
     const [{ getLocalCustomAis }, { foundingOf }] = await Promise.all([import('../../utils/localAiStorage'), import('../../utils/lookalikes')]);
     const list = await getLocalCustomAis().catch(() => []);
     ais.value = list.filter((a) => a.status !== 'archived' && foundingOf(a)).map((a) => ({ id: a.id, name: a.name, founding: foundingOf(a) }));

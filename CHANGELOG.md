@@ -3,6 +3,35 @@
 All notable changes to Your Own AI are documented here. The release workflow
 extracts the entry matching the pushed tag into the GitHub release notes.
 
+## [Unreleased]
+
+### Updates
+- **Updates install on Fedora 45 again.** Fedora's package tool now
+  turns away a package that carries no signature of its own, so
+  "Restart to update" asked for the password and then nothing changed.
+  The app now installs its update in a way Fedora accepts; the update
+  was already checked against Flowsta's signed release list before
+  that step. Versions 0.9.6 and 0.9.7 cannot fix themselves: on Fedora,
+  install this version once from the download page
+  (`sudo dnf install ./Your.Own.AI-<version>-Linux.rpm`), and updates
+  install by themselves from then on.
+- **An update that did not install offers the download page.** The
+  notice still says nothing changed, and now has a Download it button
+  beside Restart to update.
+- **The update notice can be closed.** It sat over whatever was beneath it, with no way to move it. Closed, it is offered again the next time Your Own AI starts.
+- **"Projects helper: Installing..." no longer stays on screen** while an update waits. The helper for the new version had been fetched; the row was never told.
+- **The same for the NVIDIA engine** fetched ahead of an update: its row ends with "Ready for the update".
+- **Updates install on Fedora Silverblue and other image-based systems** (Kinoite, Bazzite and the like). The system there is read-only, so "Restart to update" asked for the password and failed every time. The button now reads "Install update": the new version is put in place with the system's own tool, Your Own AI stays open, and it says "Restart your computer to finish". To get this version on such a system, install it once by hand: `rpm-ostree install --uninstall=your-own-ai ./Your.Own.AI-<version>-Linux.rpm`, then restart the computer.
+
+### Conversations
+- **Copy an answer.** A Copy button under each answer puts its words on the clipboard, without the model's thinking.
+- **Export as plain text.** The export dialog offers Markdown (.md) or Plain text (.txt).
+- **An export says clearly where it went.** The "Saved to" line is marked, brought into view, and has a "Show in folder" button.
+- **An export no longer fails where no Downloads folder is set up.** One is made in the home folder.
+- **Imported conversations appear on the Memory map at once.** Added to an AI while the map was open, they did not show until the map was opened again.
+- **The Imports card says when an import is not in an AI yet.** A file that was read but not yet added to an AI looked finished; it now says to choose an AI and add them.
+- **A project answer is no longer split by a second "Thought" row** when a model's last thinking and first words arrive together.
+
 ## [0.9.7] - 2026-12-16
 
 ### Highlights

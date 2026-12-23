@@ -14,6 +14,7 @@
  * Deterministic by design so it can later be signed via Sign It and verified on
  * the Sign It network.
  */
+import { markdownToPlainText } from "./plainText";
 import { invoke } from "@tauri-apps/api/core";
 import type { HolochainConversation, HolochainTranscriptEntry } from "../types";
 
@@ -22,6 +23,9 @@ export interface ExportOptions {
   includeSystemPrompt?: boolean;
   includeAttachmentContent?: boolean;
   includeThinking?: boolean;
+  /** The file to write: the Markdown receipt (the default) or the same
+   *  words as plain text. */
+  format?: "md" | "txt";
 }
 
 function fmt(ts: number): string {
@@ -237,10 +241,17 @@ export async function exportConversation(
 ): Promise<ExportResult> {
   const ms = conv.started_at > 1e15 ? conv.started_at / 1000 : conv.started_at;
   const datePart = new Date(ms).toISOString().slice(0, 10);
-  const filename = `yoai-${slug(aiName, 24)}-${slug(conv.title || "conversation")}-${datePart}.md`;
+  const txt = options.format === "txt";
+  const filename = `yoai-${slug(aiName, 24)}-${slug(conv.title || "conversation")}-${datePart}.${txt ? "txt" : "md"}`;
+  // Plain text: the receipt's own words without the Markdown marks. What
+  // is signed is always the exact file that is saved.
+  const file = (signed?: boolean) => {
+    const md = conversationToMarkdown(conv, entries, aiName, options, signed);
+    return txt ? markdownToPlainText(md) : md;
+  };
 
   if (sign) {
-    const md = conversationToMarkdown(conv, entries, aiName, options, true);
+    const md = file(true);
     try {
       const res = await invoke<{ action_hash?: string | null }>("vault_sign_document", {
         fileHashHex: await sha256Hex(md),
@@ -250,13 +261,13 @@ export async function exportConversation(
       const path = await invoke<string>("save_text_download", { filename, content: md });
       return { path, signed: true, actionHash: res?.action_hash ?? undefined };
     } catch (e) {
-      const unsigned = conversationToMarkdown(conv, entries, aiName, options, false);
+      const unsigned = file(false);
       const path = await invoke<string>("save_text_download", { filename, content: unsigned });
       return { path, signed: false, signError: String(e) };
     }
   }
 
-  const md = conversationToMarkdown(conv, entries, aiName, options);
+  const md = file();
   const path = await invoke<string>("save_text_download", { filename, content: md });
   return { path, signed: false };
 }

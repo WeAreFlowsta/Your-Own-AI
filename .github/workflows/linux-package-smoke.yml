@@ -80,6 +80,18 @@ jobs:
           echo "--- launcher"
           rpm -qlp app.rpm | grep '\.desktop$' | while read -r f; do cat "$f"; desktop-file-validate "$f" && echo "launcher valid"; done
           echo "BIN=$(rpm -qlp app.rpm | grep -E '^/usr/bin/(your-own-ai|app)$' | head -1)" >> "$GITHUB_ENV"
+      - name: An update installs over it (the updater's own command)
+        # The same arguments as `rpm_args` in src-tauri/src/updater.rs. RPM 6
+        # refuses a package with no signature, which stopped every in-app
+        # update on Fedora 45 (0.9.6, 0.9.7). The plain command is shown
+        # first for the record; the step fails only if the updater's fails.
+        run: |
+          rpm --version
+          echo "--- plain rpm -U (what 0.9.6 and 0.9.7 ran)"
+          rpm -U --replacepkgs ./app.rpm && echo "accepted" || echo "refused, as above"
+          echo "--- the updater's command"
+          rpm -U --nosignature --replacepkgs ./app.rpm
+          rpm -q --queryformat 'installed: %{NAME} %{VERSION}\n' "$(rpm -qp --queryformat '%{NAME}' app.rpm)"
       - name: The app-centre entry (AppStream)
         run: |
           set +e
@@ -104,3 +116,85 @@ jobs:
         run: |
           f="$HOME/.local/share/com.solar.yourowai/logs/Your Own AI.log"
           if [ -f "$f" ]; then tail -60 "$f"; else echo "no log at $f"; fi
+
+  # Image-based Fedora (Silverblue, Kinoite, Bazzite and the like): the
+  # system is read-only and packages are layered with rpm-ostree, so the
+  # updater's `rpm -U` can never work there (field report 2026-12-22: a
+  # person on Silverblue). Fedora CoreOS is the same machinery without a
+  # desktop and is published as a ready disk image, so it stands in: booted
+  # here under QEMU, the package is layered the way a person does it, then
+  # replaced the way an update has to be, across a restart.
+  image-based:
+    needs: [build]
+    if: ${{ always() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.event.inputs.tag }}
+    steps:
+      - name: The release's RPM
+        if: ${{ env.TAG != '' }}
+        run: |
+          V="${TAG#v}"
+          curl -fsSL -o app.rpm "https://github.com/${{ github.repository }}/releases/download/${TAG}/Your.Own.AI-${V}-Linux.rpm"
+      - name: The RPM built from this commit
+        if: ${{ env.TAG == '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: rpm
+      - name: QEMU with KVM
+        run: |
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -y -q qemu-system-x86 qemu-utils xz-utils jq >/dev/null
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Fedora CoreOS disk image (stable stream)
+        run: |
+          URL=$(curl -fsSL https://builds.coreos.fedoraproject.org/streams/stable.json | jq -r '.architectures.x86_64.artifacts.qemu.formats["qcow2.xz"].disk.location')
+          echo "$URL"
+          curl -fsSL -o fcos.qcow2.xz "$URL"
+          xz -d fcos.qcow2.xz
+          qemu-img resize fcos.qcow2 20G
+      - name: Start it
+        run: |
+          ssh-keygen -q -t ed25519 -N "" -f key
+          jq -n --arg k "$(cat key.pub)" '{ignition:{version:"3.4.0"},passwd:{users:[{name:"core",sshAuthorizedKeys:[$k]}]}}' > config.ign
+          qemu-system-x86_64 -machine accel=kvm -cpu host -m 6144 -smp 3 -nographic \
+            -drive if=virtio,file=fcos.qcow2 \
+            -fw_cfg name=opt/com.coreos/config,file=config.ign \
+            -nic user,model=virtio,hostfwd=tcp::2222-:22 > qemu.log 2>&1 &
+          cat > vm <<'SH'
+          #!/bin/bash
+          exec ssh -q -i key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 core@127.0.0.1 "$@"
+          SH
+          sed -i 's/^          //' vm && chmod +x vm
+          for i in $(seq 90); do ./vm true 2>/dev/null && break; sleep 4; done
+          ./vm 'cat /etc/os-release | grep -E "^(PRETTY_NAME|VARIANT)="; rpm --version; rpm-ostree --version | head -3; ls /run/ostree-booted'
+          scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null app.rpm core@127.0.0.1:app.rpm
+      - name: Layer the package, as a person installs it there
+        run: |
+          ./vm 'sudo rpm-ostree install -y ./app.rpm' 2>&1 | tail -15
+          ./vm 'sudo systemctl reboot' || true
+          sleep 20
+          for i in $(seq 90); do ./vm true 2>/dev/null && break; sleep 4; done
+          ./vm 'rpm -q your-own-ai; rpm-ostree status | head -20; ls -l /usr/bin/app /usr/bin/your-own-ai 2>&1 | head -3'
+      - name: The updater's own command (expected to be refused there)
+        run: |
+          set +e
+          ./vm 'cp app.rpm /tmp/package.rpm; sudo rpm -U --nosignature --replacepkgs /tmp/package.rpm; echo "rpm -U ended with $?"' 2>&1 | tail -6
+          ./vm 'sudo dnf install -y ./app.rpm; echo "dnf install ended with $?"' 2>&1 | tail -6
+      - name: An update, the way that system takes one
+        run: |
+          set +e
+          echo "--- install over the layered one, plain"
+          ./vm 'sudo rpm-ostree install -y ./app.rpm; echo "ended with $?"' 2>&1 | tail -6
+          echo "--- uninstall the old and install the new in one step"
+          ./vm 'sudo rpm-ostree install -y --uninstall=your-own-ai ./app.rpm; echo "ended with $?"' 2>&1 | tail -8
+          ./vm 'rpm-ostree status | head -24'
+          echo "--- as the person, not root: what asks for the password"
+          ./vm 'rpm-ostree install -y --uninstall=your-own-ai ./app.rpm; echo "ended with $?"' 2>&1 | tail -5
+          ./vm 'sudo systemctl reboot' || true
+          sleep 20
+          for i in $(seq 90); do ./vm true 2>/dev/null && break; sleep 4; done
+          ./vm 'rpm -q your-own-ai; rpm-ostree status | head -14'
