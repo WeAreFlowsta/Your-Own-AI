@@ -12,6 +12,10 @@ on:
         description: "Release tag (e.g. v0.9.0); empty = build this commit"
         required: false
         default: ""
+      from_tag:
+        description: "Image-based job only: the earlier release layered first (e.g. v0.9.7), so the update is a real one; empty = the same package twice"
+        required: false
+        default: ""
 
 jobs:
   build:
@@ -131,12 +135,18 @@ jobs:
     timeout-minutes: 45
     env:
       TAG: ${{ github.event.inputs.tag }}
+      FROM_TAG: ${{ github.event.inputs.from_tag }}
     steps:
       - name: The release's RPM
         if: ${{ env.TAG != '' }}
         run: |
           V="${TAG#v}"
           curl -fsSL -o app.rpm "https://github.com/${{ github.repository }}/releases/download/${TAG}/Your.Own.AI-${V}-Linux.rpm"
+      - name: The earlier release's RPM, the one already on the computer
+        if: ${{ env.FROM_TAG != '' }}
+        run: |
+          V="${FROM_TAG#v}"
+          curl -fsSL -o first.rpm "https://github.com/${{ github.repository }}/releases/download/${FROM_TAG}/Your.Own.AI-${V}-Linux.rpm"
       - name: The RPM built from this commit
         if: ${{ env.TAG == '' }}
         uses: actions/download-artifact@v4
@@ -172,9 +182,12 @@ jobs:
           for i in $(seq 90); do ./vm true 2>/dev/null && break; sleep 4; done
           ./vm 'cat /etc/os-release | grep -E "^(PRETTY_NAME|VARIANT)="; rpm --version; rpm-ostree --version | head -3; ls /run/ostree-booted'
           scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null app.rpm core@127.0.0.1:app.rpm
+          # With no earlier release named, the same package stands in for it.
+          [ -f first.rpm ] || cp app.rpm first.rpm
+          scp -q -i key -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null first.rpm core@127.0.0.1:first.rpm
       - name: Layer the package, as a person installs it there
         run: |
-          ./vm 'sudo rpm-ostree install -y ./app.rpm' 2>&1 | tail -15
+          ./vm 'sudo rpm-ostree install -y ./first.rpm' 2>&1 | tail -15
           ./vm 'sudo systemctl reboot' || true
           sleep 20
           for i in $(seq 90); do ./vm true 2>/dev/null && break; sleep 4; done
