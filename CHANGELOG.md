@@ -27,6 +27,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Copy an answer.** A Copy button under each answer puts its words on the clipboard, without the model's thinking.
 - **Export as plain text.** The export dialog offers Markdown (.md) or Plain text (.txt).
 - **An export says clearly where it went.** The "Saved to" line is marked, brought into view, and has a "Show in folder" button.
+- **An export no longer fails where no Downloads folder is set up.** One is made in the home folder.
 - **Imported conversations appear on the Memory map at once.** Added to an AI while the map was open, they did not show until the map was opened again.
 - **The Imports card says when an import is not in an AI yet.** A file that was read but not yet added to an AI looked finished; it now says to choose an AI and add them.
 - **A project answer is no longer split by a second "Thought" row** when a model's last thinking and first words arrive together.

@@ -2590,10 +2590,17 @@ pub fn save_text_download(
     if safe.is_empty() {
         safe = "export.txt".to_string();
     }
-    let dir = app
-        .path()
-        .download_dir()
-        .map_err(|e| format!("No downloads directory: {}", e))?;
+    // A system with no Downloads folder set up (some minimal desktops)
+    // gets one in the home folder, not a failed export.
+    let dir = match app.path().download_dir() {
+        Ok(d) => d,
+        Err(e) => app
+            .path()
+            .home_dir()
+            .map(|h| h.join("Downloads"))
+            .map_err(|_| format!("No downloads directory: {}", e))?,
+    };
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to write: {}", e))?;
     let path = dir.join(safe);
     std::fs::write(&path, content).map_err(|e| format!("Failed to write: {}", e))?;
     Ok(path.display().to_string())

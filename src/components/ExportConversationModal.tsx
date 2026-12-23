@@ -6,8 +6,8 @@ import type { ExportOptions } from '../utils/exportConversation';
 
 const ALWAYS_INCLUDED = [
   'The full conversation and timestamps',
-  "Each entry's hash and the AI's identity — the integrity anchors",
-  'Grounded sources — claims tied to their quotes and document hashes',
+  "Each entry's hash and the AI's identity: the integrity anchors",
+  'Grounded sources: claims tied to their quotes and document hashes',
   'Web sources and attachment hashes',
 ];
 
@@ -94,7 +94,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
         </div>
 
         <p class="text-sm text-[var(--text-secondary)] mb-4">
-          A shareable receipt — proof of what was said.
+          A shareable receipt: proof of what was said.
         </p>
 
         <p class="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)] mb-2">
@@ -113,7 +113,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
           Also include
         </p>
         <p class="text-xs text-[var(--text-muted)] mb-3">
-          Off by default — these can reveal more than you want to share.
+          Off by default: these can reveal more than you want to share.
         </p>
         <div class="space-y-3 mb-6">
           <label class="flex items-start gap-3 text-sm text-[var(--text-secondary)] cursor-pointer">
@@ -123,7 +123,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
               checked={opts.includeSystemPrompt}
               onChange$={(_, el) => (opts.includeSystemPrompt = el.checked)}
             />
-            <span>The AI's system prompt — its instructions and persona.</span>
+            <span>The AI's system prompt: its instructions and persona.</span>
           </label>
           <label class="flex items-start gap-3 text-sm text-[var(--text-secondary)] cursor-pointer">
             <input
@@ -132,7 +132,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
               checked={opts.includeAttachmentContent}
               onChange$={(_, el) => (opts.includeAttachmentContent = el.checked)}
             />
-            <span>Full attachment contents — otherwise only their hashes are included.</span>
+            <span>Full attachment contents. Otherwise only their hashes are included.</span>
           </label>
           <label class="flex items-start gap-3 text-sm text-[var(--text-secondary)] cursor-pointer">
             <input
