@@ -3,7 +3,14 @@
 All notable changes to Your Own AI are documented here. The release workflow
 extracts the entry matching the pushed tag into the GitHub release notes.
 
-## [Unreleased]
+## [0.9.8] - 2026-12-23
+
+### Highlights
+- **Updates install on Fedora again**, on Fedora 45 and on Silverblue and other image-based systems. (Updates)
+- **The update notice can be closed**, and a row that said "Installing..." no longer stays on screen. (Updates)
+- **Copy an answer, and export a conversation as plain text.** (Conversations)
+- **Imported conversations appear on the Memory map at once.** (Conversations)
+- **Mistral Large 4 online**, from Mistral AI in France and run in the EU. (Online models)
 
 ### Updates
 - **Updates install on Fedora 45 again.** Fedora's package tool now
@@ -22,6 +29,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **"Projects helper: Installing..." no longer stays on screen** while an update waits. The helper for the new version had been fetched; the row was never told.
 - **The same for the NVIDIA engine** fetched ahead of an update: its row ends with "Ready for the update".
 - **Updates install on Fedora Silverblue and other image-based systems** (Kinoite, Bazzite and the like). The system there is read-only, so "Restart to update" asked for the password and failed every time. The button now reads "Install update": the new version is put in place with the system's own tool, Your Own AI stays open, and it says "Restart your computer to finish". To get this version on such a system, install it once by hand: `rpm-ostree install --uninstall=your-own-ai ./Your.Own.AI-<version>-Linux.rpm`, then restart the computer.
+
+### Online models
+- **Mistral Large 4** is in the online catalog: Mistral AI's flagship, based in France, with our requests run inside the EU. It reads pictures and has a 1M context.
 
 ### Conversations
 - **Copy an answer.** A Copy button under each answer puts its words on the clipboard, without the model's thinking.
