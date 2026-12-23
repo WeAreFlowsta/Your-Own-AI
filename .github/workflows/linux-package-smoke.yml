@@ -12,10 +12,6 @@ on:
         description: "Release tag (e.g. v0.9.0); empty = build this commit"
         required: false
         default: ""
-      tilde:
-        description: "Image-based job only, a trial: 1 = rewrite a pre-release package's version from X.Y.Z-beta.N to X.Y.Z~beta.N before installing it"
-        required: false
-        default: ""
       from_tag:
         description: "Image-based job only: the earlier release layered first (e.g. v0.9.7), so the update is a real one; empty = the same package twice"
         required: false
@@ -48,6 +44,8 @@ jobs:
           npm ci
           npx tauri build --target x86_64-unknown-linux-gnu --bundles rpm
           cp src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/rpm/*.rpm app.rpm
+          # As the release build does for a pre-release.
+          scripts/rpm-prerelease-version.sh app.rpm "$(node -p "require('./package.json').version")"
           ls -la app.rpm
       - uses: actions/upload-artifact@v4
         with:
@@ -98,8 +96,24 @@ jobs:
           echo "--- plain rpm -U (what 0.9.6 and 0.9.7 ran)"
           rpm -U --replacepkgs ./app.rpm && echo "accepted" || echo "refused, as above"
           echo "--- the updater's command"
-          rpm -U --nosignature --replacepkgs ./app.rpm
+          rpm -U --nosignature --oldpackage --replacepkgs ./app.rpm
           rpm -q --queryformat 'installed: %{NAME} %{VERSION}\n' "$(rpm -qp --queryformat '%{NAME}' app.rpm)"
+      # 0.9.8-beta.1 and every beta before it said its version with a
+      # hyphen, which rpm ranks above the same version written the right
+      # way (scripts/rpm-prerelease-version.sh). The updater passes
+      # --oldpackage so such an install can still move on.
+      - name: An install of 0.9.8-beta.1 moves to this package
+        run: |
+          curl -fsSL -o beta1.rpm "https://github.com/${{ github.repository }}/releases/download/v0.9.8-beta.1/Your.Own.AI-0.9.8-beta.1-Linux.rpm"
+          rpm -e your-own-ai
+          rpm -i --nosignature ./beta1.rpm
+          rpm -q --queryformat 'installed first: %{NAME} %{VERSION}\n' your-own-ai
+          echo "--- without --oldpackage (shown for the record)"
+          rpm -U --nosignature ./app.rpm && echo "accepted" || echo "refused"
+          echo "--- the updater's command"
+          rpm -U --nosignature --oldpackage --replacepkgs ./app.rpm
+          [ "$(rpm -q --queryformat '%{VERSION}' your-own-ai)" = "$(rpm -qp --nosignature --queryformat '%{VERSION}' app.rpm)" ]
+          rpm -q --queryformat 'installed now: %{NAME} %{VERSION}\n' your-own-ai
       - name: The app-centre entry (AppStream)
         run: |
           set +e
@@ -146,27 +160,6 @@ jobs:
         run: |
           V="${TAG#v}"
           curl -fsSL -o app.rpm "https://github.com/${{ github.repository }}/releases/download/${TAG}/Your.Own.AI-${V}-Linux.rpm"
-      - name: "Trial: the pre-release version written as rpm expects (a tilde, no hyphen)"
-        if: ${{ github.event.inputs.tilde == '1' && env.TAG != '' }}
-        run: |
-          V="${TAG#v}"; T="${V/-/\~}"
-          cat > rewrite.sh <<'SH'
-          set -e
-          cd /w
-          dnf -y -q install rpmrebuild rpm-build cpio diffutils >/dev/null 2>&1
-          echo "before:"; rpm -qp --nosignature --qf '%{NAME} | %{VERSION} | %{RELEASE} | %{ARCH}\n' app.rpm; rpm -qp --nosignature --requires app.rpm | sort > req.before; rpm -qpl --nosignature app.rpm | sort > files.before; ls -l app.rpm
-          rpmrebuild --batch --notest-install -p --change-spec-preamble="sed -e 's/^Version:.*/Version: $T/'" -d out app.rpm 2>&1 | tail -15
-          NEW=$(find out -name '*.rpm' | head -1); echo "made: $NEW"
-          echo "after:"; rpm -qp --nosignature --qf '%{NAME} | %{VERSION} | %{RELEASE} | %{ARCH}\n' "$NEW"; rpm -qp --nosignature --requires "$NEW" | sort > req.after; rpm -qpl --nosignature "$NEW" | sort > files.after; ls -l "$NEW"
-          echo "requires changed:"; diff req.before req.after || true
-          echo "files changed:"; diff files.before files.after | head -20 || true
-          mkdir a b && (cd a && rpm2cpio ../app.rpm | cpio -idm --quiet) && (cd b && rpm2cpio "../$NEW" | cpio -idm --quiet)
-          echo "the program itself, before and after:"; sha256sum a/usr/bin/your-own-ai b/usr/bin/your-own-ai
-          cp "$NEW" app.rpm; rm -rf a b out
-          SH
-          sed -i 's/^          //' rewrite.sh
-          docker run --rm -e T="$T" -v "$PWD:/w" fedora:45 bash /w/rewrite.sh
-          sudo chown "$(id -u)" app.rpm
       - name: The earlier release's RPM, the one already on the computer
         if: ${{ env.FROM_TAG != '' }}
         run: |

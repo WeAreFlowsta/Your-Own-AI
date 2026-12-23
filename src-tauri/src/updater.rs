@@ -631,8 +631,13 @@ enum RpmInstall {
 /// checked by rpm, and these bytes were already checked against the signed
 /// release manifest and the updater's signature before this point.
 /// `.github/workflows/linux-package-smoke.yml` runs the same arguments.
+// `--oldpackage`: which version is newer was decided from the signed
+// release list before the file was fetched. rpm's own ranking must not
+// overrule it: betas up to 0.9.8-beta.1 carried a version rpm ranks above
+// their own stable ("0.9.8-beta.1" against "0.9.8"), and a beta written
+// the right way ("0.9.8~beta.2") ranks below those.
 fn rpm_args(package: &Path) -> Vec<std::ffi::OsString> {
-    vec!["rpm".into(), "-U".into(), "--nosignature".into(), package.as_os_str().to_owned()]
+    vec!["rpm".into(), "-U".into(), "--nosignature".into(), "--oldpackage".into(), package.as_os_str().to_owned()]
 }
 
 /// The app's package as the system's package list names it.
@@ -888,7 +893,7 @@ mod tests {
     fn an_rpm_update_is_installed_without_the_signature_check_rpm_6_fails_it_on() {
         let args = rpm_args(Path::new("/tmp/x/package.rpm"));
         let said: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(said, ["rpm", "-U", "--nosignature", "/tmp/x/package.rpm"]);
+        assert_eq!(said, ["rpm", "-U", "--nosignature", "--oldpackage", "/tmp/x/package.rpm"]);
     }
 
     #[test]
