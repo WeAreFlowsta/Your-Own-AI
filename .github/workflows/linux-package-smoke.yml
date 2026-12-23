@@ -98,20 +98,25 @@ jobs:
           echo "--- the updater's command"
           rpm -U --nosignature --oldpackage --replacepkgs ./app.rpm
           rpm -q --queryformat 'installed: %{NAME} %{VERSION}\n' "$(rpm -qp --queryformat '%{NAME}' app.rpm)"
-      # 0.9.8-beta.1 and every beta before it said its version with a
-      # hyphen, which rpm ranks above the same version written the right
-      # way (scripts/rpm-prerelease-version.sh). The updater passes
-      # --oldpackage so such an install can still move on.
-      - name: An install of 0.9.8-beta.1 moves to this package
+      # Betas up to 0.9.8-beta.1 said their version with a hyphen, which rpm
+      # ranks above the same version written the right way
+      # (scripts/rpm-prerelease-version.sh). The updater passes
+      # --oldpackage so such an install can still move on. Those betas'
+      # files are deleted once a beta is no longer used, so the install
+      # that rpm ranks higher is made here: this package, its version
+      # raised.
+      - name: An install rpm ranks above this package still moves to it
         run: |
-          curl -fsSL -o beta1.rpm "https://github.com/${{ github.repository }}/releases/download/v0.9.8-beta.1/Your.Own.AI-0.9.8-beta.1-Linux.rpm"
+          dnf install -y -q rpmrebuild rpm-build >/dev/null 2>&1
+          rpmrebuild --batch --notest-install -p --change-spec-preamble="sed -e 's/^Version:.*/Version: 999.0.0/'" -d higher app.rpm >/dev/null 2>&1
+          HIGHER="$(find higher -name '*.rpm')"
           rpm -e your-own-ai
-          rpm -i --nosignature ./beta1.rpm
+          rpm -i --nosignature "$HIGHER"
           rpm -q --queryformat 'installed first: %{NAME} %{VERSION}\n' your-own-ai
           echo "--- without --oldpackage (shown for the record)"
-          rpm -U --nosignature ./app.rpm && echo "accepted" || echo "refused"
+          rpm -U --nosignature ./app.rpm && { echo "accepted: the step proves nothing"; exit 1; } || echo "refused"
           echo "--- the updater's command"
-          rpm -U --nosignature --oldpackage --replacepkgs ./app.rpm
+          rpm -U --nosignature --oldpackage ./app.rpm
           [ "$(rpm -q --queryformat '%{VERSION}' your-own-ai)" = "$(rpm -qp --nosignature --queryformat '%{VERSION}' app.rpm)" ]
           rpm -q --queryformat 'installed now: %{NAME} %{VERSION}\n' your-own-ai
       - name: The app-centre entry (AppStream)
