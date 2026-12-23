@@ -42,3 +42,11 @@ export async function machineStatus(): Promise<MachineStatus | null> {
     return null;
   }
 }
+
+/** When work that waits for the computer runs, by the reason it waits. */
+export function runsWhen(why: string | undefined): string {
+  if (why === "on battery") return "It runs when the computer is plugged in.";
+  if (why === "memory is short") return "It runs when the computer has more memory free.";
+  if (why === "other programs are busy") return "It runs when the computer is less busy.";
+  return "It runs when you step away from the computer for a few minutes.";
+}

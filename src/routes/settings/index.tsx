@@ -147,6 +147,7 @@ const SECTIONS = [
   { id: "settings-devices", label: "Devices" },
   { id: "settings-behavior", label: "AI behavior" },
   { id: "settings-memory", label: "Memory" },
+  { id: "settings-imports", label: "Imports" },
   { id: "settings-routing", label: "Routing" },
   { id: "settings-agent", label: "Agent" },
   { id: "settings-components", label: "Storage" },
@@ -1127,6 +1128,25 @@ export default component$(() => {
                     here stays on your device.
                   </p>
                 </div>
+              </section>
+
+              {/* Imports live in Add-ons; Settings is where people look first
+                  (a field report, 2026-12-23), so it has a door to them. */}
+              <section
+                id="settings-imports"
+                class="scroll-mt-[9.5rem] bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
+              >
+                <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela mb-2">
+                  Imports
+                </h2>
+                <p class="text-sm text-[var(--text-secondary)] mb-4">
+                  Bring in conversations from other AI tools, such as ChatGPT,
+                  Claude and Perplexity, or keep a coding assistant's
+                  conversations in sync.
+                </p>
+                <LiquidMetalButton variant="secondary" class="px-4 py-2 text-sm" onClick$={() => nav("/add-ons/imports/")} testId="settings-open-imports">
+                  Open Imports
+                </LiquidMetalButton>
               </section>
 
               {/* Routing — eagerness today; the planned routing knobs land here. */}

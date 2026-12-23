@@ -29,7 +29,7 @@ import { ACTIVITY_EVENT, labelForFile, formatBytes, homeForFile, type ActivityNo
 import { firstModelInFlight } from "../utils/firstModel";
 import type { CorpusProgress } from "../utils/corpus";
 import type { DownloadProgress, DownloadComplete } from "../utils/modelManager";
-import { machineStatus } from "../utils/machine";
+import { machineStatus, runsWhen } from "../utils/machine";
 
 interface Row {
   id: string;
@@ -387,7 +387,7 @@ export const ActivityTray = component$(() => {
       }
       const jobs = held.map(([job]) => job);
       const what = jobs[0].charAt(0).toUpperCase() + jobs[0].slice(1) + (jobs.length > 1 ? ` and ${jobs.length - 1} more` : "");
-      upsert("machine-wait", { kind: "note", title: "Background work is still waiting", detail: `${what}. It runs when you step away from the computer for a few minutes.`, state: "running", percent: null, action: undefined });
+      upsert("machine-wait", { kind: "note", title: "Background work is still waiting", detail: `${what}. ${runsWhen(held[0][1])}`, state: "running", percent: null, action: undefined });
     };
     void machineTick();
     const machineTimer = setInterval(() => void machineTick(), 15_000);

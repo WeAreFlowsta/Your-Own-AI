@@ -10,8 +10,10 @@
  * parse time.
  */
 import { component$, useSignal, useVisibleTask$, $ } from "@builder.io/qwik";
+import { Link } from "@builder.io/qwik-city";
 import { LuDownload, LuTrash2, LuChevronDown } from "@qwikest/icons/lucide";
 import LiquidMetalButton from "./LiquidMetalButton";
+import { ThemedSelect } from "./ThemedSelect";
 
 interface ImportSummary {
   archive_id: string;
@@ -88,6 +90,13 @@ export default component$(() => {
   const justImported = useSignal<ImportSummary | null>(null);
   const aiOptions = useSignal<AiOption[]>([]);
   const adoptPick = useSignal<Record<string, string>>({});
+  /** The AI an import goes to: asked before the file is picked, so reading
+   *  and adding are one step (a field report, 2026-12-23: a read import
+   *  looked finished and the second button was missed). */
+  const targetAi = useSignal("");
+  /** The last import that reached an AI: said where the card is, with the
+   *  two places to see it. */
+  const landed = useSignal<{ count: number; source: string; aiName: string } | null>(null);
   const adoptBusyId = useSignal<string | null>(null);
   const adoptProgress = useSignal<{ done: number; total: number } | null>(null);
   /** Which archive's AI dropdown is open (custom menu - a native <select>
@@ -128,6 +137,8 @@ export default component$(() => {
     aiOptions.value = ais
       .filter((ai) => ai.status === "active" && ai.agentPubKey)
       .map((ai) => ({ id: ai.id, name: ai.name }));
+    const lastAi = typeof localStorage !== "undefined" ? localStorage.getItem("lastAiId") : null;
+    targetAi.value = (aiOptions.value.find((o) => o.id === lastAi) ?? aiOptions.value[0])?.id ?? "";
     const { listen } = await import("@tauri-apps/api/event");
     const unlisten = await listen<{
       archiveId: string;
@@ -144,6 +155,7 @@ export default component$(() => {
       archiveId: string;
       aiId: string;
       written: number;
+      aiName?: string;
     }>("import-adopt-done", async (e) => {
       const { clearPending } = await import("../utils/importAdoption");
       clearPending(e.payload.archiveId, e.payload.aiId);
@@ -152,6 +164,12 @@ export default component$(() => {
         adoptProgress.value = null;
       }
       await refresh();
+      const done = archives.value.find((x) => x.archive_id === e.payload.archiveId);
+      const aiName = e.payload.aiName || done?.adopted_by.find((x) => x.ai_id === e.payload.aiId)?.ai_name;
+      if (done && aiName) {
+        landed.value = { count: done.conversation_count, source: done.source, aiName };
+        justImported.value = null;
+      }
       import("../utils/importSummaries")
         .then((m) => m.summarizeAdoptedConversations(e.payload.aiId))
         .catch(() => {});
@@ -194,7 +212,7 @@ export default component$(() => {
     }
   });
 
-  const adopt = $(async (archiveId: string) => {
+  const adopt = $(async (archiveId: string, toAi?: string) => {
     // Same resolution as the dropdown label: explicit pick, else last-used
     // AI, else the first AI that hasn't already adopted this archive.
     const adopted =
@@ -204,12 +222,16 @@ export default component$(() => {
     );
     const lastAiId =
       typeof localStorage !== "undefined" ? localStorage.getItem("lastAiId") : null;
-    const ai =
-      avail.find((o) => o.id === adoptPick.value[archiveId]) ??
-      avail.find((o) => o.id === lastAiId) ??
-      avail[0];
+    // An import names its AI: that one or none (never another AI because
+    // this one already has the archive).
+    const ai = toAi
+      ? avail.find((o) => o.id === toAi)
+      : (avail.find((o) => o.id === adoptPick.value[archiveId]) ??
+        avail.find((o) => o.id === lastAiId) ??
+        avail[0]);
     if (!ai) return;
     error.value = "";
+    landed.value = null;
     adoptBusyId.value = archiveId;
     adoptProgress.value = null;
     try {
@@ -255,9 +277,11 @@ export default component$(() => {
       sourceHint?: CodingTool,
     ) => {
     busy.value = true;
+    landed.value = null;
+    let summary: ImportSummary | null = null;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      const summary = await invoke<ImportSummary>("import_conversations_scan", {
+      summary = await invoke<ImportSummary>("import_conversations_scan", {
         path,
         mode: mode === "user_only" ? "user_only" : null,
         sourceHint: sourceHint ?? null,
@@ -274,6 +298,24 @@ export default component$(() => {
     } finally {
       busy.value = false;
     }
+    // Read: now into the AI that was chosen, in the same step. The same
+    // file read again for an AI that has it already is said as it stands.
+    const to = aiOptions.value.find((o) => o.id === targetAi.value);
+    if (!summary || !to) return;
+    if ((summary.adopted_by ?? []).some((x) => x.ai_id === to.id)) {
+      landed.value = { count: summary.conversation_count, source: summary.source, aiName: to.name };
+      justImported.value = null;
+      return;
+    }
+    await adopt(summary.archive_id, to.id);
+  });
+
+  // Test aid: the UI tests import a file without the native picker.
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(() => {
+    try {
+      (window as any).__yoaiImport = (path: string) => runImport(path, "full");
+    } catch { /* no window */ }
   });
 
   const pickAndImport = $(async () => {
@@ -376,6 +418,26 @@ export default component$(() => {
 
       {chooserOpen.value && (
         <div class="mt-3">
+          {aiOptions.value.length > 1 && (
+            <div class="mb-3" data-testid="import-target">
+              <p class="mb-1 text-xs font-medium text-[var(--text-primary)]">
+                Which AI should have them?
+              </p>
+              <ThemedSelect
+                id="import-target-ai"
+                class="w-64 max-w-full"
+                value={targetAi.value}
+                placeholder="Pick an AI"
+                options={aiOptions.value.map((o) => ({ value: o.id, label: o.name }))}
+                onChange$={(value) => (targetAi.value = value)}
+              />
+            </div>
+          )}
+          {aiOptions.value.length === 1 && (
+            <p class="mb-3 text-xs text-[var(--text-secondary)]" data-testid="import-target">
+              They go into {aiOptions.value[0].name}{"'"}s conversations.
+            </p>
+          )}
           <p class="mb-2 text-xs font-medium text-[var(--text-primary)]">
             Where is your history coming from?
           </p>
@@ -581,9 +643,24 @@ export default component$(() => {
           {/* Reading a file puts nothing in an AI: say what is left to do
               (a field report, 2026-12-23: "Imported N conversations" read
               as done, and the import was looked for on the Map). */}
-          {!(archives.value.find((x) => x.archive_id === justImported.value!.archive_id)?.adopted_by ?? []).length && (
+          {adoptBusyId.value !== justImported.value.archive_id && !(archives.value.find((x) => x.archive_id === justImported.value!.archive_id)?.adopted_by ?? []).length && (
             <span class="text-[var(--text-primary)]" data-testid="import-read-next"> They are not in an AI yet: choose one below and add them.</span>
           )}
+        </p>
+      )}
+      {landed.value && (
+        <p class="mt-3 text-sm text-[var(--text-primary)]" data-testid="import-landed">
+          <span class="text-emerald-500">
+            {landed.value.count.toLocaleString("en-US")} conversation{landed.value.count === 1 ? "" : "s"} from{" "}
+            {sourceName(landed.value.source)} {landed.value.count === 1 ? "is" : "are"} now in {landed.value.aiName}.
+          </span>{" "}
+          <Link href="/conversations/" class="text-[var(--text-link)] hover:underline" data-testid="import-see-conversations">
+            See them in Conversations
+          </Link>
+          {" · "}
+          <Link href="/your-memory/" class="text-[var(--text-link)] hover:underline" data-testid="import-see-map">
+            See them on the Memory map
+          </Link>
         </p>
       )}
       {error.value && <p class="mt-3 text-sm text-red-400">{error.value}</p>}
