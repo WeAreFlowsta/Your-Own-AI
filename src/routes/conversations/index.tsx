@@ -10,6 +10,7 @@ import { BackButton } from "../../components/BackButton";
 import { LuMessageSquare } from "@qwikest/icons/lucide";
 import AppHeader from "../../components/AppHeader";
 import ConfirmModal from "../../components/ConfirmModal";
+import LiquidMetalButton from "../../components/LiquidMetalButton";
 import ConversationSearch from "../../components/ConversationSearch";
 import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
 import { useAiData } from "../../contexts/AiDataContext";
@@ -194,9 +195,9 @@ export default component$(() => {
             {/* The list is long and draws as it is scrolled: the way in for
                 conversations from elsewhere is up here, not under it. */}
             {!loading.value && items.value.length > 0 && (
-              <button type="button" class="flex-shrink-0 text-sm text-[var(--text-link)] hover:underline bg-transparent border-0 cursor-pointer" data-testid="conversations-bring-in" onClick$={() => nav("/add-ons/imports/")}>
+              <LiquidMetalButton variant="secondary" class="flex-shrink-0 px-4 py-2 text-sm" testId="conversations-bring-in" onClick$={() => nav("/add-ons/imports/")}>
                 Bring in from another AI tool
-              </button>
+              </LiquidMetalButton>
             )}
           </div>
 
@@ -221,9 +222,9 @@ export default component$(() => {
                 {warming.value ? "Just after launch, your conversations take a moment to be ready." : "Every conversation you have gathers here."}
               </p>
               {!warming.value && (
-                <button type="button" class="mt-3 text-sm text-[var(--text-link)] hover:underline bg-transparent border-0 cursor-pointer" data-testid="conversations-bring-in" onClick$={() => nav("/add-ons/imports/")}>
+                <LiquidMetalButton variant="secondary" class="mt-4 px-4 py-2 text-sm" testId="conversations-bring-in" onClick$={() => nav("/add-ons/imports/")}>
                   Bring in conversations from another AI tool
-                </button>
+                </LiquidMetalButton>
               )}
             </div>
           ) : (
