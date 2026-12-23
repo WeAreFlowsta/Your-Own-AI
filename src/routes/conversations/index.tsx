@@ -191,6 +191,13 @@ export default component$(() => {
                     : `${items.value.length.toLocaleString("en-US")} conversation${items.value.length === 1 ? "" : "s"}`}
               </p>
             </div>
+            {/* The list is long and draws as it is scrolled: the way in for
+                conversations from elsewhere is up here, not under it. */}
+            {!loading.value && items.value.length > 0 && (
+              <button type="button" class="flex-shrink-0 text-sm text-[var(--text-link)] hover:underline bg-transparent border-0 cursor-pointer" data-testid="conversations-bring-in" onClick$={() => nav("/add-ons/imports/")}>
+                Bring in from another AI tool
+              </button>
+            )}
           </div>
 
           {trouble.value && (
@@ -213,6 +220,11 @@ export default component$(() => {
               <p class="text-sm mt-1 text-[var(--text-secondary)]">
                 {warming.value ? "Just after launch, your conversations take a moment to be ready." : "Every conversation you have gathers here."}
               </p>
+              {!warming.value && (
+                <button type="button" class="mt-3 text-sm text-[var(--text-link)] hover:underline bg-transparent border-0 cursor-pointer" data-testid="conversations-bring-in" onClick$={() => nav("/add-ons/imports/")}>
+                  Bring in conversations from another AI tool
+                </button>
+              )}
             </div>
           ) : (
             <div class="space-y-3">

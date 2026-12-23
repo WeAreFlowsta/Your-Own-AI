@@ -3,13 +3,13 @@
 All notable changes to Your Own AI are documented here. The release workflow
 extracts the entry matching the pushed tag into the GitHub release notes.
 
-## [0.9.8] - 2026-12-23
+## [0.9.8] - 2026-12-24
 
 ### Highlights
 - **Updates install on Fedora again**, on Fedora 45 and on Silverblue and other image-based systems. (Updates)
 - **The update notice can be closed**, and a row that said "Installing..." no longer stays on screen. (Updates)
 - **Copy an answer, and export a conversation as plain text.** (Conversations)
-- **Imported conversations appear on the Memory map at once.** (Conversations)
+- **Importing from other AI tools is one step**, says where the conversations went, and shows them on the Memory map at once. Imports can be found from Settings. (Conversations)
 - **Mistral Large 4 online**, from Mistral AI in France and run in the EU. (Online models)
 
 ### Updates
@@ -40,7 +40,12 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **An export says clearly where it went.** The "Saved to" line is marked, brought into view, and has a "Show in folder" button.
 - **An export no longer fails where no Downloads folder is set up.** One is made in the home folder.
 - **Imported conversations appear on the Memory map at once.** Added to an AI while the map was open, they did not show until the map was opened again.
-- **The Imports card says when an import is not in an AI yet.** A file that was read but not yet added to an AI looked finished; it now says to choose an AI and add them.
+- **Importing is one step.** The Imports card asks which AI should have the conversations before you pick the file, then reads them and adds them in one go. Before, a file that was read looked finished while a second button still had to be pressed.
+- **An import says where it went.** When it finishes: "753 conversations from Perplexity are now in (your AI)", with links to see them in Conversations and on the Memory map.
+- **Imports can be found from Settings and from Conversations.** Settings has an Imports section, and the Conversations page has "Bring in from another AI tool". Imports itself stays in Add-ons.
+- **Imported conversations reach the Memory map on a laptop held at a charge limit.** A battery kept at, say, 60 percent reports that it is draining while the charger is in. Your Own AI took that for running on battery and left the imported conversations unread, so they never showed on the map (Linux). A connected charger now counts as plugged in, and an import's conversations are shown on the map and in search at once, on battery too.
+- **A wireless mouse no longer makes a Linux desktop count as on battery.** Background work such as reading conversations into memory waited for no reason.
+- **Background work that has waited a day says what it waits for.** The line in the activity list said it runs "when you step away" even when the reason was the battery or memory.
 - **A project answer is no longer split by a second "Thought" row** when a model's last thinking and first words arrive together.
 
 ## [0.9.7] - 2026-12-16
