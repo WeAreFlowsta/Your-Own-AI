@@ -36,6 +36,8 @@ import { boundaryIndex } from "../utils/replyBoundary";
 import { llamaServerApi } from "../utils/llamaServerApi";
 import {
   getDispositionPrompt,
+  MORE_DETAIL,
+  MORE_DETAIL_ASK,
   getModePrompt,
   getTurnModeFromAction,
 } from "../utils/responseLengthPrompts";
@@ -415,7 +417,7 @@ export function useChat(props: UseChatProps) {
       images: string[] = [],
       modelOverride?: string,
       consentGranted: boolean = false,
-      options?: { webOnce?: boolean; fallback?: { reason: string; task?: string }; readAsText?: string[]; keyAnswered?: boolean },
+      options?: { webOnce?: boolean; moreDetail?: boolean; fallback?: { reason: string; task?: string }; readAsText?: string[]; keyAnswered?: boolean },
     ) => {
       if (!userInput.trim() || state.isLoading) return;
       // Pictures the document reader already read into text (`readAsText`:
@@ -450,7 +452,7 @@ export function useChat(props: UseChatProps) {
       //  - disposition: the AI's resting length lean (per-AI, soft).
       //  - turnMode: what kind of answer THIS turn is. Explicit sparkle action
       //    wins; the classifier (Phase D) will slot in where actionMode is null.
-      const disposition = selectedAi.aiConfig.lengthDisposition || "conversational";
+      const disposition = options?.moreDetail ? MORE_DETAIL : (selectedAi.aiConfig.lengthDisposition || "conversational");
       const actionMode = getTurnModeFromAction(chatAction);
       // Provisional mode for the optimistic bubble below (shown the instant Enter is
       // pressed). The classifier refines it AFTER the bubble is on screen - so Enter
@@ -577,6 +579,7 @@ export function useChat(props: UseChatProps) {
         aiLabel: selectedAi.label,
         aiImageUrl: selectedAi.imageUrl || undefined,
         turnMode: provisionalMode,
+        ...(options?.moreDetail ? { moreDetail: true } : {}),
         turnModeAuto: false,
       };
       state.messages = [...state.messages, userMessage, assistantMessage];
@@ -1875,7 +1878,7 @@ export function useChat(props: UseChatProps) {
             pages: webPagesBlock,
             docs: docContext,
             before: foundMemory?.beforeQuestion,
-            question: userInput,
+            question: options?.moreDetail ? userInput + MORE_DETAIL_ASK : userInput,
             after: foundMemory?.afterQuestion,
           });
           if (typeof last.content === "string") last.content = wire;

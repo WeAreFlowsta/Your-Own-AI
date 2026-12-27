@@ -16,7 +16,7 @@ import { getCachedModels, refreshLocalModels, refreshFits, refreshOnlineModels }
 
 /** Per-AI default turn mode (Edit-AI dropdown). */
 const DEFAULT_MODE_OPTIONS: { id: TurnMode; name: string; description: string }[] = [
-  { id: 'chat', name: 'Chat', description: 'Normal conversational replies' },
+  { id: 'chat', name: 'Chat', description: 'Ordinary replies' },
   { id: 'report', name: 'Report', description: 'Always a structured, reasoned report' },
   { id: 'code', name: 'Code', description: 'Always code-first' },
 ];
