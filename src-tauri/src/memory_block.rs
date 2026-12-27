@@ -434,7 +434,20 @@ pub(crate) fn block_with(found: &[Exchange], also_dated: &[String], about: &Abou
     // against; a release build never reads it.)
     let as_before = cfg!(debug_assertions) && std::env::var("YOAI_TEST_NOT_RELATED").as_deref() == Ok("off");
     let unrelated = !as_before && !found.is_empty() && !related(found);
-    let found: &[Exchange] = if unrelated { &[] } else { found };
+    // Each result is held to the floor by itself. One related exchange used
+    // to bring every other found one with it: 12 given beside a short
+    // question whose closest result was at 0.39, eleven of them about
+    // something else, and the reply drew on them (a report, 2026-12-28).
+    // On the made-up history the exchange that holds an answer is at 0.425
+    // or more for every question, and of the twelve found for a question
+    // two to four clear the floor.
+    let related_only: Vec<Exchange>;
+    let found: &[Exchange] = if as_before {
+        found
+    } else {
+        related_only = found.iter().filter(|e| e.score >= RELATED_FLOOR).cloned().collect();
+        &related_only
+    };
     let mut body = String::new();
     let mut given = Vec::new();
     let mut texts: Vec<String> = Vec::new();
@@ -1198,9 +1211,15 @@ mod tests {
         assert!(b.text.contains("Only 62% of their conversations have been read so far"), "{}", b.text);
         assert!(b.text.contains("3 exchange(s) were found in conversations this AI may not use"), "{}", b.text);
         assert!(b.text.contains("No conversation anywhere mentions: Pruett."), "{}", b.text);
-        // A related result beside it: everything found is given as before.
+        // A related result beside it: the related one is given, by itself.
         let b = block(&[mill(), far], &About::default(), 12, 42_000, None, Wording::shipped());
-        assert_eq!(b.shown, 2);
+        assert_eq!((b.shown, b.found), (1, 1));
+        assert!(b.text.contains("It returned the 1 dated exchange(s) below."), "{}", b.text);
+        // At the floor counts as related; just under it does not.
+        let at = Exchange { score: RELATED_FLOOR, ..mill() };
+        let under = Exchange { score: RELATED_FLOOR - 0.01, ..mill() };
+        let b = block(&[mill(), at, under], &About::default(), 12, 42_000, None, Wording::shipped());
+        assert_eq!((b.shown, b.found), (2, 2));
     }
 
     fn mill() -> Exchange {

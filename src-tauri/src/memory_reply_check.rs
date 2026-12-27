@@ -162,6 +162,10 @@ pub(crate) struct Question {
     pub closest: Option<f32>,
 }
 
+fn mb_floor() -> f32 {
+    crate::memory_block::RELATED_FLOOR
+}
+
 pub(crate) fn set() -> Set {
     serde_json::from_str(SET).expect("the built-in set is valid")
 }
@@ -197,7 +201,18 @@ impl Set {
                     before: Some(said(false, &m.before, 1)),
                     hit: said(true, &m.hit, 2),
                     after: Some(said(false, &m.after, 3)),
-                    score: q.closest.unwrap_or(0.7) - place as f32 * 0.02,
+                    // The set's order is written by hand, to put the
+                    // exchanges a model could confuse beside the answer;
+                    // only the closest score is measured. Where the
+                    // closest is related, every exchange of the order is
+                    // given a score that is too, so the leg goes on
+                    // asking each model about the same twelve (harder
+                    // than a real turn, which gives only the related).
+                    score: {
+                        let top = q.closest.unwrap_or(0.7);
+                        let s = top - place as f32 * 0.02;
+                        if top >= mb_floor() { s.max(mb_floor()) } else { s }
+                    },
                 })
             })
             .collect()

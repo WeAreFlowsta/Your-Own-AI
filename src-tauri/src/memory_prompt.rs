@@ -1028,7 +1028,7 @@ async fn found_beside(
     // The closest result's score is in the log: it is what decides whether
     // anything related was found (no words of anyone's are).
     let closest = exchanges.iter().map(|e| e.score).fold(0.0_f32, f32::max);
-    log::info!("[memory] searched for the turn in {} ms ({}); {} of {} given; closest {closest:.3}", begun.elapsed().as_millis(), took.iter().map(|(w, ms)| format!("{w} by {ms}")).collect::<Vec<_>>().join(", "), b.shown, b.found);
+    log::info!("[memory] searched for the turn in {} ms ({}); {} of {} related given, {} found; closest {closest:.3}", begun.elapsed().as_millis(), took.iter().map(|(w, ms)| format!("{w} by {ms}")).collect::<Vec<_>>().join(", "), b.shown, b.found, exchanges.len());
     // A message that tells something, with nothing related found: there
     // is nothing to say about a search. A note that nothing was found,
     // and that no conversation mentions the names in it, reads as an
