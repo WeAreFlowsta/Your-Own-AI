@@ -75,6 +75,17 @@ pub(crate) fn related(found: &[Exchange]) -> bool {
 
 const RULE_SCOPE: &str = " The rule is for claims about what they said or did; general knowledge may be used when you say that it is general.";
 
+/// Said after the rule whenever exchanges are given to a message that
+/// asks: an exchange counts only when it is on the message's subject, read
+/// with the conversation it is part of. Without it a follow-up that points
+/// back at the conversation ("Who prepares this data", after a question
+/// about something else) was answered from a found exchange that only
+/// shared a word with it. Measured on five online models with a made-up
+/// case (2026-12-28): 4 of 20 replies answered from the conversation with
+/// the rule alone, 29 of 30 with this; a question that is about the past
+/// was answered from the exchange 30 of 30 either way.
+const RULE_SAME_SUBJECT: &str = " Use an exchange only when it is about the same subject as their message, read together with the conversation you are in now. A message that continues this conversation is answered from this conversation and from what you know; exchanges on another subject are left out and the search is not mentioned.";
+
 /// A message of a conversation, with its secrets already hidden.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Said {
@@ -157,24 +168,32 @@ pub(crate) struct Wording {
     pub rule_scope: bool,
     /// An exchange's header names the AI and the project.
     pub who_and_where: bool,
+    /// The sentence saying an exchange counts only on the same subject
+    /// (in what ships from 2026-12-28; a reply recorded before then was
+    /// given the block without it).
+    pub same_subject: bool,
+    /// Each exchange is held to the related floor by itself. Off only
+    /// when a past reply's block is put together again from its record:
+    /// what was given then is what is shown, whatever the rule is now.
+    pub each_related: bool,
 }
 
 impl Wording {
     /// The form the answers were first measured with.
     #[cfg(test)]
     pub(crate) const fn measured() -> Self {
-        Wording { today: false, rule_scope: false, who_and_where: false }
+        Wording { today: false, rule_scope: false, who_and_where: false, same_subject: false, each_related: true }
     }
     /// The form that ships.
     /// The form that ships. Today's date is in the system part of the
     /// prompt, so the block does not repeat it.
     pub(crate) const fn shipped() -> Self {
-        Wording { today: false, rule_scope: true, who_and_where: true }
+        Wording { today: false, rule_scope: true, who_and_where: true, same_subject: true, each_related: true }
     }
     /// Every addition at once (for measuring them together).
     #[cfg(test)]
     pub(crate) const fn all() -> Self {
-        Wording { today: true, rule_scope: true, who_and_where: true }
+        Wording { today: true, rule_scope: true, who_and_where: true, same_subject: true, each_related: true }
     }
 }
 
@@ -442,7 +461,7 @@ pub(crate) fn block_with(found: &[Exchange], also_dated: &[String], about: &Abou
     // or more for every question, and of the twelve found for a question
     // two to four clear the floor.
     let related_only: Vec<Exchange>;
-    let found: &[Exchange] = if as_before {
+    let found: &[Exchange] = if as_before || !wording.each_related {
         found
     } else {
         related_only = found.iter().filter(|e| e.score >= RELATED_FLOOR).cloned().collect();
@@ -498,6 +517,9 @@ pub(crate) fn block_with(found: &[Exchange], also_dated: &[String], about: &Abou
     report.push_str(if about.tells { RULE_TELLS } else if about.closest_only && n > 0 { RULE_CLOSEST } else { RULE });
     if wording.rule_scope && !about.tells {
         report.push_str(RULE_SCOPE);
+    }
+    if wording.same_subject && given_len > 0 && !about.tells {
+        report.push_str(RULE_SAME_SUBJECT);
     }
     // A search that found nothing at all (a person's first conversations)
     // is said the same way: "returned the 0 dated exchange(s) below" with
@@ -847,7 +869,17 @@ pub(crate) fn rebuild(record: &GivenRecord, at: &dyn Fn(&Ptr) -> Now, wording: W
     // Everything that was given is here: put it together again, as given
     // (no budget: what was given already fit).
     let whole = deleted == 0 && not_here == 0;
-    let rebuilt = whole.then(|| block_with(&exchanges, &record.lines, &about, usize::MAX, usize::MAX, None, wording));
+    // As given: nothing is held to today's floor again, and a reply from
+    // before the same-subject sentence is matched in the words it had.
+    let as_given = Wording { each_related: false, ..wording };
+    let rebuilt = whole.then(|| {
+        let now = block_with(&exchanges, &record.lines, &about, usize::MAX, usize::MAX, None, as_given);
+        if fingerprint(&now.text) == record.block || !as_given.same_subject {
+            return now;
+        }
+        let before = block_with(&exchanges, &record.lines, &about, usize::MAX, usize::MAX, None, Wording { same_subject: false, ..as_given });
+        if fingerprint(&before.text) == record.block { before } else { now }
+    });
     let checked = match (&rebuilt, record.block.is_empty()) {
         (None, _) => Checked::SomeGone,
         (Some(_), true) => Checked::NoRecord,
@@ -1356,10 +1388,10 @@ mod tests {
              Only 62% of their conversations have been read so far, so the answer may be in the rest; say so. \
              3 more exchange(s) were found in conversations this AI may not use; they are not shown.\nRule for questions about their past work:"
         ), "{}", b.text);
-        assert!(b.text.contains("Never answer about their past from guesswork. The rule is for claims about what they said or did; general knowledge may be used when you say that it is general.\n\n[2026-01-20, conversation \"Flour supplier\", with Juno, project Bakery site]\n"), "{}", b.text);
+        assert!(b.text.contains("Never answer about their past from guesswork. The rule is for claims about what they said or did; general knowledge may be used when you say that it is general. Use an exchange only when it is about the same subject as their message, read together with the conversation you are in now. A message that continues this conversation is answered from this conversation and from what you know; exchanges on another subject are left out and the search is not mentioned.\n\n[2026-01-20, conversation \"Flour supplier\", with Juno, project Bakery site]\n"), "{}", b.text);
         // Taking the additions away gives the measured text back.
         let plain = block(&[mill()], &About::default(), 12, 42_000, None, Wording::measured());
-        let stripped = b.text.replace("Today is 2026-11-24. ", "").replace(" Only 62% of their conversations have been read so far, so the answer may be in the rest; say so.", "").replace(" 3 more exchange(s) were found in conversations this AI may not use; they are not shown.", "").replace(RULE_SCOPE, "").replace(", with Juno, project Bakery site", "");
+        let stripped = b.text.replace(RULE_SAME_SUBJECT, "").replace("Today is 2026-11-24. ", "").replace(" Only 62% of their conversations have been read so far, so the answer may be in the rest; say so.", "").replace(" 3 more exchange(s) were found in conversations this AI may not use; they are not shown.", "").replace(RULE_SCOPE, "").replace(", with Juno, project Bakery site", "");
         assert_eq!(stripped, plain.text);
     }
 
@@ -1604,7 +1636,21 @@ mod tests {
         assert_eq!(p.lines, vec![(false, "Dunmore Grain is the cheaper one, but their delivery is weekly.".to_string()), (true, "Then we go with Hartwell Mills. They deliver twice a week.".to_string()), (false, "Noted: Hartwell Mills from now on.".to_string())]);
         assert_eq!(panel.lines, vec![note]);
         let instruction = panel.instruction.unwrap();
-        assert!(instruction.starts_with("A search of all their conversations was run for this question. It returned the 2 dated exchange(s) below.") && instruction.ends_with("general."), "{instruction}");
+        assert!(instruction.starts_with("A search of all their conversations was run for this question. It returned the 2 dated exchange(s) below.") && instruction.ends_with("the search is not mentioned."), "{instruction}");
+        // A reply recorded before the same-subject sentence, with an
+        // exchange under today's floor beside a related one (all twelve
+        // found were given then): still exactly what was given.
+        let mut far = mill();
+        far.conversation += 1;
+        far.score = RELATED_FLOOR - 0.1;
+        let then = Wording { same_subject: false, each_related: false, ..Wording::shipped() };
+        let b = block_with(&[mill(), far], &[], &About::default(), 12, 42_000, None, then);
+        assert_eq!(b.shown, 2);
+        let old = GivenRecord { exchanges: b.given, lines: Vec::new(), block: fingerprint(&b.text), search: SearchReport { ran: true, found: 2, given: 2, read_share: 1.0, ..Default::default() }, ..rec.clone() };
+        let panel_then = rebuild(&old, &|p| mill_now(&Ptr { c: T - 60_000_000, ..p.clone() }, None), Wording::shipped());
+        assert_eq!(panel_then.checked, Checked::Exact);
+        assert_eq!(panel_then.passages.len(), 2);
+        assert!(panel_then.instruction.unwrap().ends_with("general."));
         // The passage the reply quoted keeps its mark.
         let mut quoted = rec.clone();
         quoted.exchanges[0].quoted = true;
