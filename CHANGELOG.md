@@ -46,7 +46,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 ### Memory
 - **A reply is no longer given past conversations that have nothing to do with the question.** When one past exchange was related, every other one the search found came along with it, and a reply could answer from them. Each one now has to be related itself.
 - **"Tell me more" no longer brings up the other times you said it.** A message that only carries the conversation on is looked up together with the question before it.
-
+- **A follow-up is answered from the conversation you are in.** The AI is told to use a past exchange only when it is about the same subject, so a question that continues this conversation is no longer answered from another one.
 
 ### Online models
 - **Mistral Large 4** is in the online catalog: Mistral AI's flagship, based in France, with our requests run inside the EU. It reads pictures and has a 1M context.
