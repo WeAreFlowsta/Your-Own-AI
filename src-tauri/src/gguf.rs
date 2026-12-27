@@ -1565,6 +1565,19 @@ mod tests {
         assert!(!strict, "Muse's argument-type raise_exception must not read as strict alternation");
     }
 
+    /// Muse Glimmer 1.5's REAL template (first lines, from the Unsloth GGUF
+    /// header, 2026-12-28) dropped `reasoning_strength` for
+    /// `reasoning_effort`, defaults to its highest ("xhigh") and refuses any
+    /// word outside its four. A chat turn must ask it for "low": "none"
+    /// would be refused and the turn would fail.
+    #[test]
+    fn muse_glimmer_1_5_template_is_asked_for_low_effort() {
+        let excerpt = "{%- set reasoning_effort = reasoning_effort | default('xhigh', true) -%}{%- set reasoning_effort_map = {'low': 8, 'medium': 32, 'high': 256, 'xhigh': 512} -%}{%- if not (reasoning_effort is string and reasoning_effort in reasoning_effort_map) -%}{{- raise_exception('Unsupported reasoning_effort: ' ~ reasoning_effort ~ '. Expected one of: low, medium, high, xhigh.') -}}{%- endif -%}{%- set tools = tools | default(none) -%}";
+        assert_eq!(super::template_direct_answer_effort(excerpt), Some("low"));
+        let strict = excerpt.contains("raise_exception") && excerpt.contains("alternate");
+        assert!(!strict, "its effort check must not read as strict alternation");
+    }
+
     /// The embedding model must be flagged (it 500s the chat server), the chat
     /// models must not be — this is the offline-router crash fix.
     #[test]

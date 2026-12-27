@@ -51,6 +51,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 ### Online models
 - **Mistral Large 4** is in the online catalog: Mistral AI's flagship, based in France, with our requests run inside the EU. It reads pictures and has a 1M context.
 
+### Offline models
+- **Muse Glimmer 1.5** replaces Muse Glimmer in the offline catalog: Meta's second release of its agent-first model, in the same two sizes, with its picture part and a small draft model that speeds up replies. A Muse Glimmer file you already have keeps working.
+
 ### Conversations
 - **Copy an answer.** A Copy button under each answer puts its words on the clipboard, without the model's thinking.
 - **Export as plain text.** The export dialog offers Markdown (.md) or Plain text (.txt).

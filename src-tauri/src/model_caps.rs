@@ -44,7 +44,8 @@ pub fn known_caps(model_name: &str) -> Option<Caps> {
     // Meta's Muse Glimmer (2026-08) - agent-FIRST local model: reliable
     // tool schemas over long workflows, error recovery, vision encoder.
     // Scores track Meta's agentic-suite results vs same-class peers.
-    // Early llama.cpp support - re-rank after real field use.
+    // Early llama.cpp support - re-rank after real field use. The 1.5
+    // release (2026-12) keeps these until our own questions place it.
     if n.contains("muse-glimmer") {
         return Some(Caps { overall: 8, coding: 8, reasoning: 8, math: 7, vision: 7, medical: 3 });
     }
