@@ -1772,7 +1772,8 @@ async fn chat_completions(
                 DEVICE_WORKERS_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 device_slot = Some(DeviceWorkerSlot);
             } else if crate::router::store_pref(&app, "projectServerPref").as_deref() != Some("device")
-                && crate::engine::external_ctx_cached(&app).map_or(true, |ctx| ctx >= crate::llm::current_ctx_size() as u64)
+                && crate::engine::external_ctx_cached(&app)
+                    .map_or(true, |ctx| ctx >= crate::agent_bridge::WORKER_WINDOW.load(std::sync::atomic::Ordering::SeqCst))
                 && crate::router::worker_server_pick(&app).is_some()
                 && crate::engine::external_reachable(&app).await
             {
@@ -1795,14 +1796,26 @@ async fn chat_completions(
             let in_flight = DEVICE_WORKERS_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst);
             let cap = device_worker_cap(crate::llm::get_system_info().ok().and_then(|i| i.total_vram_gb));
             let short = crate::llm::machine_short_now();
+            // Either place takes it only when it holds the window the helper
+            // was told at open (a session opened on a 128k server is not
+            // moved onto a 32k model here mid-task).
+            let told = crate::agent_bridge::HANDS_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
+            let want = told.max(crate::agent_bridge::AGENT_ROOM);
             let device = if pref == ServerPref::Server || short || in_flight >= cap {
                 None
             } else {
-                crate::router::hands_local_pick(&app, loaded.as_deref()).await
+                match crate::router::hands_local_pick(&app, loaded.as_deref()).await {
+                    Some((file, grade)) => {
+                        let holds = if loaded.as_deref() == Some(file.as_str()) && crate::llm::current_ctx_size() as u64 >= want {
+                            true
+                        } else {
+                            crate::llm::rung_for_window(&app, &file, want).await.is_some_and(|rung| rung >= told)
+                        };
+                        holds.then_some((file, grade))
+                    }
+                    None => None,
+                }
             };
-            // The server takes it only when it holds the window the helper
-            // was told and answers now.
-            let told = crate::agent_bridge::HANDS_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
             let server = match crate::router::hands_server_pick(&app) {
                 Some(s) if pref != ServerPref::Device
                     && crate::engine::external_ctx_cached(&app).map_or(true, |ctx| told == 0 || ctx >= told)
@@ -1814,9 +1827,6 @@ async fn chat_completions(
             };
             match crate::router::hands_place(pref, device, server) {
                 Some(HandsPlace::Device(file)) => {
-                    if loaded.as_deref() != Some(file.as_str()) {
-                        crate::llm::hold_window_for_next_load(&app, &file, crate::agent_bridge::AGENT_ROOM).await;
-                    }
                     device_worker_model = Some(file);
                     device_worker_where = "this computer";
                     DEVICE_WORKERS_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1883,7 +1893,10 @@ async fn chat_completions(
                 }
                 // Settings > Routing "Project work runs on" has the last word
                 // for agent turns.
-                let hands_placed = hands_server_model.is_some() || (hands_only && device_worker_model.is_some());
+                // A helper already placed keeps its place, and a hands-on
+                // helper that fell to the leader's route is not then sent to
+                // a server that was just found too small for it.
+                let hands_placed = hands_server_model.is_some() || hands_only;
                 let routed = if agent_routing && !hands_placed {
                     crate::router::apply_project_server_pref(&app, r.model.clone(), task, lean).await
                 } else {
@@ -1899,7 +1912,7 @@ async fn chat_completions(
                 // would fail its first big call (09-24: the condensing call
                 // overflowed an 8k test server). Such a server does not take
                 // project work; the turn says why, once.
-                let routed = if agent_routing && routed.starts_with("external:") {
+                let routed = if agent_routing && routed.starts_with("external:") && hands_server_model.is_none() {
                     let told = crate::agent_bridge::AGENT_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
                     match crate::engine::external_ctx_cached(&app) {
                         Some(ctx) if told > 0 && ctx < told => {
@@ -2023,6 +2036,7 @@ async fn chat_completions(
         let agent_turn = header_str(&headers, "x-your-own-ai-mode").as_deref() == Some("agent")
             || model.trim().ends_with(":agent")
             || model.trim().ends_with(":plan")
+            || model.trim().ends_with(":agent-hands")
             || model.trim().ends_with(":summary");
         let engine_flip = agent_turn && mlx_serving;
         // Ready beside the model in hand: an ordinary call is answered
@@ -2034,7 +2048,11 @@ async fn chat_completions(
                 // The session was told a window at open; the model that
                 // serves its turns must hold it, or the agent compacts
                 // too late and the server refuses the turn.
-                let told = crate::agent_bridge::AGENT_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
+                let told = if model.trim().ends_with(":agent-hands") {
+                    crate::agent_bridge::HANDS_WINDOW.load(std::sync::atomic::Ordering::SeqCst)
+                } else {
+                    crate::agent_bridge::AGENT_WINDOW.load(std::sync::atomic::Ordering::SeqCst)
+                };
                 if told > 0 {
                     // At least what the session was told, and the room every
                     // session needs (the loader clamps to the trained context).
@@ -2406,7 +2424,11 @@ async fn chat_completions(
                 local_permit = None;
                 if agent_mode {
                     crate::llm::SEAT_FLAGS[crate::llm::FIRST].force_gguf_next_load.store(true, std::sync::atomic::Ordering::SeqCst);
-                    let told = crate::agent_bridge::AGENT_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
+                    let told = if model.trim().ends_with(":agent-hands") {
+                        crate::agent_bridge::HANDS_WINDOW.load(std::sync::atomic::Ordering::SeqCst)
+                    } else {
+                        crate::agent_bridge::AGENT_WINDOW.load(std::sync::atomic::Ordering::SeqCst)
+                    };
                     if told > 0 {
                         crate::llm::hold_window_for_next_load(&app, &ai.model, told.max(crate::agent_bridge::AGENT_ROOM)).await;
                     }

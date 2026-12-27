@@ -1781,6 +1781,9 @@ pub(crate) async fn hands_local_pick(app: &AppHandle, loaded: Option<&str>) -> O
         .filter(|f| !paused.contains(&f.name) && f.agent_template_ok && agent_ready(f))
         // Bounded by size, as every local grade is: a small model named
         // for coding is not given a project's file changes on its name.
+        // A file whose size the header cannot tell gets no ceiling from
+        // `size_capped`, so it is left out here.
+        .filter(|f| f.params_b > 0.0)
         .map(|f| (f.name.clone(), size_capped(crate::model_caps::agent_caps(&f.name), f.params_b)))
         .filter(|(_, g)| *g >= HANDS_BAR)
         .max_by_key(|(name, g)| (*g, loaded == Some(name.as_str())))
@@ -1805,14 +1808,35 @@ pub(crate) fn worker_server_pick(app: &AppHandle) -> Option<(String, u8)> {
 }
 
 /// The server's best model for agent work at `bar` or above. A name we do
-/// not recognize is never given a project's work on its name alone.
+/// not recognize is never given a project's work on its name alone, and
+/// the grade is bounded by the size the name states, as a local file's is
+/// by its header ("Qwen2.5-Coder-1.5B" is a coder by name and too small to
+/// be given file changes). For hands-on work a name that states no size
+/// is left out.
 fn best_agent_external(models: &[String], bar: u8) -> Option<(String, u8)> {
     models
         .iter()
         .filter(|id| crate::model_caps::known_caps(id).is_some())
-        .map(|id| (id.clone(), crate::model_caps::agent_caps(id)))
+        .filter_map(|id| {
+            let size = params_b_in_name(id);
+            if bar >= HANDS_BAR && size <= 0.0 {
+                return None;
+            }
+            Some((id.clone(), size_capped(crate::model_caps::agent_caps(id), size)))
+        })
         .filter(|(_, g)| *g >= bar)
         .max_by_key(|(_, g)| *g)
+}
+
+/// The parameter count a model's name states, in billions: the largest
+/// "<number>B" part ("Qwen3-Coder-30B-A3B" is 30; the "A3B" is the active
+/// share and "E4B" an edition, neither a size). 0 when the name states none.
+pub(crate) fn params_b_in_name(name: &str) -> f64 {
+    name.to_lowercase()
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+        .filter_map(|part| part.strip_suffix('b')?.parse::<f64>().ok())
+        .filter(|n| n.is_finite() && *n > 0.0 && *n < 2000.0)
+        .fold(0.0, f64::max)
 }
 
 /// Where hands-on helpers would run when a project session opens, or None
@@ -4472,6 +4496,15 @@ mod tests {
         // A name we do not recognize is never trusted with file changes,
         // nor is a recognized model below the bar.
         assert!(best_agent_external(&["mystery.bin".to_string()], DEVICE_WORKER_BAR).is_none());
+        // A coder by name, too small for file changes; and one that states
+        // no size at all.
+        assert_eq!(params_b_in_name("Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf"), 30.0);
+        assert_eq!(params_b_in_name("Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf"), 1.5);
+        assert_eq!(params_b_in_name("gemma-4-E4B-it-Q4_K_M.gguf"), 0.0);
+        assert_eq!(params_b_in_name("devstral-latest"), 0.0);
+        assert!(best_agent_external(&["Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf".to_string()], HANDS_BAR).is_none());
+        assert!(best_agent_external(&["devstral-latest".to_string()], HANDS_BAR).is_none());
+        assert!(best_agent_external(&["devstral-latest".to_string()], DEVICE_WORKER_BAR).is_some());
         assert!(best_agent_external(&["Ministral-3-8B-Instruct-2512-Q4_K_M.gguf".to_string()], HANDS_BAR).is_none());
     }
 

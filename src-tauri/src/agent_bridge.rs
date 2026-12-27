@@ -298,6 +298,9 @@ pub(crate) fn subagent_models_block(device_workers: bool, hands_workers: bool) -
 /// workers are off). A server holding less does not take the helper.
 pub static HANDS_WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The window a reading helper (the device worker) was told at open.
+pub static WORKER_WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// The harness's own caps on helpers: at most this many at once (the rest
 /// queue, never fail), nested one level (a helper's helper is where cost
 /// runs away unseen).
@@ -364,6 +367,7 @@ fn ensure_agent_model_entry(
     agent_ctx: u64,
     plan_ctx: u64,
     device_workers: bool,
+    worker_ctx: u32,
     hands_ctx: Option<u64>,
     web_allowed: bool,
 ) -> Result<(), String> {
@@ -419,7 +423,7 @@ fn ensure_agent_model_entry(
     // device: free, private, and the leader stays in charge. The
     // "device-worker" entry forces the offline pick via ":agent-device".
     let dw_header = "[model.device-worker]";
-    let dw_ctx = crate::llm::current_ctx_size();
+    let dw_ctx = worker_ctx;
     let dw_entry = format!(
         "{dw_header}\nmodel = \"{slug}:agent-device\"\nbase_url = \"http://localhost:{inference_port}/v1\"\nname = \"device-worker\"\napi_key = \"{harness_key}\"\napi_backend = \"chat_completions\"\ncontext_window = {dw_ctx}\n",
     );
@@ -1009,7 +1013,10 @@ pub async fn start_build_agent(
         // whose leader answers online. A leader on this computer already
         // does the work here, and a second local model would trade places
         // with it on every call.
-        let hands_at_open = if offline_only || local_window {
+        // Only an AI on Auto: an AI pinned to one online model is not
+        // routed per call, so its helpers would never be placed.
+        let auto_online = ai_model.as_deref() == Some("auto:online-offline");
+        let hands_at_open = if offline_only || local_window || !auto_online {
             None
         } else {
             crate::router::hands_place_at_open(&app_handle).await
@@ -1018,12 +1025,17 @@ pub async fn start_build_agent(
             Some(crate::router::HandsPlace::Device(file)) => {
                 let loaded = app_handle.state::<crate::llm::LLMState>().first().current_model.lock().await.clone();
                 let held = crate::llm::current_ctx_size() as u64;
+                let rung = crate::llm::rung_for_window(&app_handle, file, AGENT_ROOM).await;
                 if loaded.as_deref() == Some(file.as_str()) && held >= AGENT_ROOM {
                     Some(held)
+                } else if rung.is_none() {
+                    // This computer cannot hold a session's room for it: the
+                    // helpers stay with the leader.
+                    log::info!("[agent] '{file}' cannot hold a {AGENT_ROOM}-token window here - hands-on helpers stay with the leader");
+                    None
                 } else {
                     // Loaded now, in the background, at the room a session
                     // needs, so the first hands-on step does not wait for it.
-                    let rung = crate::llm::rung_for_window(&app_handle, file, AGENT_ROOM).await;
                     let app = app_handle.clone();
                     let file = file.clone();
                     tauri::async_runtime::spawn(async move {
@@ -1034,14 +1046,26 @@ pub async fn start_build_agent(
                             log::warn!("[agent] could not pre-load '{file}' for hands-on helpers: {e} - the first step loads it");
                         }
                     });
-                    Some(rung.unwrap_or(AGENT_ROOM))
+                    rung
                 }
             }
             Some(crate::router::HandsPlace::Server(_)) => Some(crate::engine::external_ctx_cached(&app_handle).unwrap_or(AGENT_ROOM)),
             None => None,
         };
         HANDS_WINDOW.store(hands_ctx.unwrap_or(0), Ordering::SeqCst);
-        match &hands_at_open {
+        // The window a reading helper is told: the loaded model's, or with
+        // nothing loaded here the server's when the server would take it
+        // (never the 8k default of an empty engine).
+        let worker_ctx = {
+            let loaded = app_handle.state::<crate::llm::LLMState>().first().current_model.lock().await.is_some();
+            let server = crate::router::worker_server_pick(&app_handle).and_then(|_| crate::engine::external_ctx_cached(&app_handle));
+            match (loaded, server) {
+                (false, Some(ctx)) => ctx.min(u32::MAX as u64) as u32,
+                _ => crate::llm::current_ctx_size(),
+            }
+        };
+        WORKER_WINDOW.store(worker_ctx as u64, Ordering::SeqCst);
+        match hands_at_open.as_ref().filter(|_| hands_ctx.is_some()) {
             Some(crate::router::HandsPlace::Device(file)) => log::info!("[agent] hands-on helpers run on this computer ('{file}') when it can take them"),
             Some(crate::router::HandsPlace::Server(id)) => log::info!("[agent] hands-on helpers run on your server ('{id}') when it answers"),
             None => {}
@@ -1072,7 +1096,7 @@ pub async fn start_build_agent(
             hands_ctx.map(|c| format!("at {c}")).unwrap_or_else(|| "off".to_string()),
             if web_allowed { "on (this AI's switch, or a once-only consent)" } else { "off (this AI's switch)" }
         );
-        ensure_agent_model_entry(&home, slug, agent_ctx, plan_ctx, device_workers, hands_ctx, web_allowed)?;
+        ensure_agent_model_entry(&home, slug, agent_ctx, plan_ctx, device_workers, worker_ctx, hands_ctx, web_allowed)?;
         ensure_agent_permission_config(&home)?;
         ensure_agent_compact_config(&home, auto_compact.unwrap_or(true))?;
         tool_result_cap = Some(tool_result_cap_bytes(agent_ctx));
