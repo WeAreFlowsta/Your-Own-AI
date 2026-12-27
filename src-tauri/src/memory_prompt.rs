@@ -774,6 +774,32 @@ pub(crate) fn follow_up_query(previous: Option<&str>, question: &str) -> Option<
     Some(format!("{}\n{q}", prev.chars().take(400).collect::<String>()))
 }
 
+/// A message with no subject of its own: every word is one a person uses
+/// to carry a conversation on ("tell me more please", "why is that?", "go
+/// on"). Fixed words, no model. Searched by itself, such a message finds
+/// the other times the person typed the same words, whatever those
+/// conversations were about: on the search model "tell me more please"
+/// sits at 0.77 beside a past "tell me more please" and at 0.27 once it is
+/// searched together with the question before it (a report, 2026-12-28:
+/// the reply listed four conversations in which the person had said it).
+/// A word outside the list, a number or a name makes it a question of
+/// its own.
+pub(crate) fn has_no_subject(question: &str) -> bool {
+    const CARRY_ON: [&str; 96] = [
+        "a", "about", "again", "ahead", "all", "also", "an", "and", "another", "any", "anything", "are", "bit", "but", "can", "carry", "come", "continue", "could", "deeper", "detail", "details", "did",
+        "do", "does", "elaborate", "else", "example", "examples", "expand", "explain", "few", "further", "give", "go", "happen", "happened", "happens", "hmm", "how", "i", "in", "interesting", "is", "it",
+        "its", "it's", "keep", "little", "longer", "me", "mean", "means", "meant", "more", "much", "next", "no", "not", "of", "oh", "ok", "okay", "on", "one", "please", "really", "right", "say", "see",
+        "shorter", "so", "some", "sure", "tell", "than", "thank", "thanks", "that", "that's", "the", "them", "then", "there", "these", "they", "this", "those", "to", "was", "what", "what's", "why",
+        "yes", "you", "going",
+    ];
+    let low = question.to_lowercase().replace('\u{2019}', "'");
+    if low.chars().any(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let mut words = low.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty()).peekable();
+    words.peek().is_some() && words.all(|w| CARRY_ON.contains(&w))
+}
+
 /// Two searches as one: each message once, at its better score, best first.
 pub(crate) fn merge_hits(a: Vec<crate::memory_index::Hit>, b: Vec<crate::memory_index::Hit>, at_most: usize) -> Vec<crate::memory_index::Hit> {
     let mut all: Vec<crate::memory_index::Hit> = Vec::new();
@@ -909,6 +935,12 @@ async fn found_beside(
         Ok(f) => f.hits,
         Err(_) => return not_run(WhyNot::IndexRebuilding),
     };
+    // A message with no subject of its own is not searched by itself:
+    // what it would find is the same words said elsewhere. It is still
+    // searched together with the question before it, below.
+    if has_no_subject(&input.question) {
+        hits.clear();
+    }
     let follow_up = follow_up_query(input.previous_question.as_deref(), &input.question);
     let mut followed = false;
     let held_health;
@@ -1028,7 +1060,7 @@ async fn found_beside(
     // The closest result's score is in the log: it is what decides whether
     // anything related was found (no words of anyone's are).
     let closest = exchanges.iter().map(|e| e.score).fold(0.0_f32, f32::max);
-    log::info!("[memory] searched for the turn in {} ms ({}); {} of {} given; closest {closest:.3}", begun.elapsed().as_millis(), took.iter().map(|(w, ms)| format!("{w} by {ms}")).collect::<Vec<_>>().join(", "), b.shown, b.found);
+    log::info!("[memory] searched for the turn in {} ms ({}); {} of {} related given, {} found; closest {closest:.3}", begun.elapsed().as_millis(), took.iter().map(|(w, ms)| format!("{w} by {ms}")).collect::<Vec<_>>().join(", "), b.shown, b.found, exchanges.len());
     // A message that tells something, with nothing related found: there
     // is nothing to say about a search. A note that nothing was found,
     // and that no conversation mentions the names in it, reads as an
@@ -1335,6 +1367,24 @@ mod tests {
         let (text, _) = block_of(&p);
         assert!(text.contains("- The supplier login: password is [hidden: looks like a password or key], keep it."), "{text}");
         assert!(!text.contains("Fl0ur&Water99"));
+    }
+
+    #[test]
+    fn a_message_with_no_subject_of_its_own_is_told_from_a_question() {
+        for m in ["tell me more please", "Tell me more.", "tell me a little more please", "why is that?", "go on", "and then?", "ok, what else?", "Can you explain that a bit more?", "what does that mean", "really?", "it\u{2019}s interesting, continue"] {
+            assert!(has_no_subject(m), "{m}");
+        }
+        for m in ["Who prepares this data", "and the 700c tubes, who supplies those?", "tell me more about the Japan trip", "why is the sky blue?", "what did we decide on 12 March?", "and Priya?", "", "  ", "?"] {
+            assert!(!has_no_subject(m), "{m}");
+        }
+        // No question of the made-up history set is taken for one.
+        let set: serde_json::Value = serde_json::from_str(include_str!("memory_reply_set.json")).unwrap();
+        for group in ["questions", "plain", "said", "beside"] {
+            for q in set[group].as_array().unwrap() {
+                let ask = q["ask"].as_str().unwrap();
+                assert!(!has_no_subject(ask), "{ask}");
+            }
+        }
     }
 
     #[test]
