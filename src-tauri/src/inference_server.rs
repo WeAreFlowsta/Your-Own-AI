@@ -401,6 +401,7 @@ fn load_ais(app: &AppHandle) -> Vec<Value> {
 fn resolve_ai(app: &AppHandle, model: &str) -> Option<ResolvedAi> {
     let base = model
         .strip_suffix(":agent-device")
+        .or_else(|| model.strip_suffix(":agent-hands"))
         .or_else(|| model.strip_suffix(":agent"))
         .or_else(|| model.strip_suffix(":plan"))
         .or_else(|| model.strip_suffix(":summary"))
@@ -1490,7 +1491,7 @@ pub fn device_worker_cap(total_vram_gb: Option<f64>) -> usize {
 /// and the device queue has room. Otherwise it takes the leader's route
 /// (online when the AI may). Never a load for a worker.
 pub fn device_worker_takes_device(loaded_grade: u8, loaded_ready: bool, machine_short: bool, in_flight: usize, cap: usize) -> bool {
-    loaded_grade >= 6 && loaded_ready && !machine_short && in_flight < cap
+    loaded_grade >= crate::router::DEVICE_WORKER_BAR && loaded_ready && !machine_short && in_flight < cap
 }
 
 #[cfg(test)]
@@ -1621,6 +1622,10 @@ async fn chat_completions(
     // calls deciding at once must not both pass the cap) and held until the
     // reply ends.
     let mut device_slot: Option<DeviceWorkerSlot> = None;
+    // A hands-on helper's seat in the device queue. Kept apart from
+    // `device_slot`: a device worker rides whatever is loaded, while a
+    // hands-on helper's own model is loaded again if the engine was moved.
+    let mut hands_slot: Option<DeviceWorkerSlot> = None;
     // Set inside the routing below: a project's step that routing placed on
     // an online model (Some(true) = its planning helper). When that model
     // does not answer, the step goes to the next capable one (see the send).
@@ -1687,6 +1692,11 @@ async fn chat_completions(
         // (explore fan-outs) forced onto a capable DEVICE model - free and
         // private - while the leader stays wherever it routes.
         let device_only = model.trim().ends_with(":agent-device");
+        // ":agent-hands" = a hands-on helper (file changes, builds, tests):
+        // placed per call on the person's own hardware, this computer or
+        // their server, when a model there is graded for it; otherwise it
+        // takes the leader's route.
+        let hands_only = model.trim().ends_with(":agent-hands");
         // ":summary" = the agent compacting its own context (the rail already
         // shows this as "Tidying the conversation memory" from the agent's
         // own auto_compact events). Routes like the session's agent turns -
@@ -1698,6 +1708,7 @@ async fn chat_completions(
         }
         let agent_routing = plan_routing
             || device_only
+            || hands_only
             || summary_routing
             || model.trim().ends_with(":agent")
             || header_str(&headers, "x-your-own-ai-mode").as_deref() == Some("agent");
@@ -1734,6 +1745,8 @@ async fn chat_completions(
         // in is not the machine the session opened on).
         let mut device_worker_model: Option<String> = None;
         let mut device_worker_where = "";
+        // A helper placed on the person's own server ("external:<id>").
+        let mut hands_server_model: Option<String> = None;
         if device_only {
             let loaded = app.state::<crate::llm::LLMState>().first().current_model.lock().await.clone();
             let in_flight = DEVICE_WORKERS_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst);
@@ -1758,11 +1771,65 @@ async fn chat_completions(
                 device_worker_where = if takes { "this computer" } else { "this computer (the AI is offline only)" };
                 DEVICE_WORKERS_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 device_slot = Some(DeviceWorkerSlot);
+            } else if crate::router::store_pref(&app, "projectServerPref").as_deref() != Some("device")
+                && crate::engine::external_ctx_cached(&app).map_or(true, |ctx| ctx >= crate::llm::current_ctx_size() as u64)
+                && crate::router::worker_server_pick(&app).is_some()
+                && crate::engine::external_reachable(&app).await
+            {
+                // Not this computer now: the person's own server, when a
+                // model there is graded for it, before anything online.
+                hands_server_model = crate::router::worker_server_pick(&app).map(|(id, _)| format!("external:{id}"));
+                device_worker_where = "your server";
             } else {
                 device_worker_where = "the leader's route";
             }
             log::info!(
                 "[inference] device worker for {} takes {}: loaded grade {grade}, ready {ready}, short {short}, {in_flight} of {cap} in flight",
+                ai.name, device_worker_where
+            );
+        }
+        if hands_only {
+            use crate::router::{HandsPlace, ServerPref};
+            let pref = crate::router::server_pref(crate::router::store_pref(&app, "projectServerPref").as_deref());
+            let loaded = app.state::<crate::llm::LLMState>().first().current_model.lock().await.clone();
+            let in_flight = DEVICE_WORKERS_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst);
+            let cap = device_worker_cap(crate::llm::get_system_info().ok().and_then(|i| i.total_vram_gb));
+            let short = crate::llm::machine_short_now();
+            let device = if pref == ServerPref::Server || short || in_flight >= cap {
+                None
+            } else {
+                crate::router::hands_local_pick(&app, loaded.as_deref()).await
+            };
+            // The server takes it only when it holds the window the helper
+            // was told and answers now.
+            let told = crate::agent_bridge::HANDS_WINDOW.load(std::sync::atomic::Ordering::SeqCst);
+            let server = match crate::router::hands_server_pick(&app) {
+                Some(s) if pref != ServerPref::Device
+                    && crate::engine::external_ctx_cached(&app).map_or(true, |ctx| told == 0 || ctx >= told)
+                    && crate::engine::external_reachable(&app).await =>
+                {
+                    Some(s)
+                }
+                _ => None,
+            };
+            match crate::router::hands_place(pref, device, server) {
+                Some(HandsPlace::Device(file)) => {
+                    if loaded.as_deref() != Some(file.as_str()) {
+                        crate::llm::hold_window_for_next_load(&app, &file, crate::agent_bridge::AGENT_ROOM).await;
+                    }
+                    device_worker_model = Some(file);
+                    device_worker_where = "this computer";
+                    DEVICE_WORKERS_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    hands_slot = Some(DeviceWorkerSlot);
+                }
+                Some(HandsPlace::Server(id)) => {
+                    hands_server_model = Some(format!("external:{id}"));
+                    device_worker_where = "your server";
+                }
+                None => device_worker_where = "the leader's route",
+            }
+            log::info!(
+                "[inference] hands-on helper for {} takes {}: short {short}, {in_flight} of {cap} in flight",
                 ai.name, device_worker_where
             );
         }
@@ -1779,7 +1846,13 @@ async fn chat_completions(
         // routes locally as any offline turn (never online, never a load
         // of the helper onto the chat server).
         let routed_result = if let Some(m) = device_worker_model.clone() {
-            Ok(crate::router::RouteResult { model: m, reason: "device worker on the loaded model".to_string(), think: Some(false) })
+            Ok(crate::router::RouteResult {
+                model: m,
+                reason: if hands_only { "hands-on helper on this computer" } else { "device worker on the loaded model" }.to_string(),
+                think: Some(false),
+            })
+        } else if let Some(m) = hands_server_model.clone() {
+            Ok(crate::router::RouteResult { model: m, reason: "project helper on your server".to_string(), think: None })
         } else if task.starts_with("memory") {
             let pick = crate::memory_slot::pick(&app, task);
             if pick.via == "loaded" {
@@ -1803,14 +1876,15 @@ async fn chat_completions(
                         "agent-route",
                         json!({
                             "ai": ai.name, "model": r.model, "online": r.model.starts_with("online:"), "server": r.model.starts_with("external:"), "reason": r.reason,
-                            "role": if device_only { "device-worker" } else { "leader" },
-                            "where": if device_only { device_worker_where } else { "" },
+                            "role": if device_only || hands_only { "device-worker" } else { "leader" },
+                            "where": if device_only || hands_only { device_worker_where } else { "" },
                         }),
                     );
                 }
                 // Settings > Routing "Project work runs on" has the last word
                 // for agent turns.
-                let routed = if agent_routing {
+                let hands_placed = hands_server_model.is_some() || (hands_only && device_worker_model.is_some());
+                let routed = if agent_routing && !hands_placed {
                     crate::router::apply_project_server_pref(&app, r.model.clone(), task, lean).await
                 } else {
                     r.model.clone()
@@ -1898,7 +1972,7 @@ async fn chat_completions(
     // (plain slug) still gets the eyes for a picture the person attached.
     let session_turn = {
         let m = model.trim();
-        m.ends_with(":agent") || m.ends_with(":plan") || m.ends_with(":agent-device") || m.ends_with(":summary")
+        m.ends_with(":agent") || m.ends_with(":plan") || m.ends_with(":agent-device") || m.ends_with(":agent-hands") || m.ends_with(":summary")
     };
     if requested_model.starts_with("auto:") && has_image_parts && !ai.model.starts_with("online:") && !session_turn {
         match crate::llm::find_vision_model(app.clone(), Some(query.clone()), None).await {
@@ -2036,6 +2110,7 @@ async fn chat_completions(
     let agent_mode = model.trim().ends_with(":agent")
         || model.trim().ends_with(":plan")
         || model.trim().ends_with(":agent-device")
+        || model.trim().ends_with(":agent-hands")
         || model.trim().ends_with(":summary")
         || header_str(&headers, "x-your-own-ai-mode").as_deref() == Some("agent");
     // Every locally served agent reply carries the window that served it,
@@ -2449,6 +2524,7 @@ async fn chat_completions(
         let body_stream = async_stream::stream! {
             let _turn = local_permit; // released when the stream ends
             let _device_slot = device_slot; // the device queue's seat, released with it
+            let _hands_slot = hands_slot;
             let mut s = upstream.bytes_stream();
             let mut raw: Vec<u8> = Vec::new();      // full body (incl. <think>) → recording
             let mut pending: Vec<u8> = Vec::new();  // bytes not yet split into events

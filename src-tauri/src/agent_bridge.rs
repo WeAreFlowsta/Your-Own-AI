@@ -277,16 +277,26 @@ const CLIENT_IDENTIFIER: &str = "your-own-ai";
 /// model is agent-ready, where the inference server decides per call
 /// whether this device answers (never a load, never under memory pressure,
 /// never beyond the device queue's cap); `general-purpose` - the helpers the
-/// agent hands ALL file changes, builds and tests to - is left unmapped, so
-/// it inherits the agent's own model (the Agent slot). Before 10-17 it took
-/// the Planning slot and `plan` the agent's model: the wrong way round.
-pub(crate) fn subagent_models_block(device_workers: bool) -> String {
+/// agent hands ALL file changes, builds and tests to - goes to the hands
+/// worker when a model on the person's own hardware (this computer or their
+/// server) is graded for it (`router::HANDS_BAR`), decided again per call;
+/// otherwise it is left unmapped, so it inherits the agent's own model (the
+/// Agent slot). Before 10-17 it took the Planning slot and `plan` the
+/// agent's model: the wrong way round.
+pub(crate) fn subagent_models_block(device_workers: bool, hands_workers: bool) -> String {
+    let mut block = "[subagents.models]\n\"plan\" = \"planning\"\n".to_string();
     if device_workers {
-        "[subagents.models]\n\"plan\" = \"planning\"\n\"explore\" = \"device-worker\"\n".to_string()
-    } else {
-        "[subagents.models]\n\"plan\" = \"planning\"\n".to_string()
+        block.push_str("\"explore\" = \"device-worker\"\n");
     }
+    if hands_workers {
+        block.push_str("\"general-purpose\" = \"hands-worker\"\n");
+    }
+    block
 }
+
+/// The window a hands-on helper's session was told at open (0 = hands
+/// workers are off). A server holding less does not take the helper.
+pub static HANDS_WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The harness's own caps on helpers: at most this many at once (the rest
 /// queue, never fail), nested one level (a helper's helper is where cost
@@ -354,6 +364,7 @@ fn ensure_agent_model_entry(
     agent_ctx: u64,
     plan_ctx: u64,
     device_workers: bool,
+    hands_ctx: Option<u64>,
     web_allowed: bool,
 ) -> Result<(), String> {
     let inference_port = crate::ports::inference();
@@ -422,8 +433,26 @@ fn ensure_agent_model_entry(
     } else {
         format!("{}\n{}", content, dw_entry)
     };
+    // Hands-on helpers (file changes, builds, tests) on the person's own
+    // hardware: ":agent-hands" is placed per call on this computer or their
+    // server, and takes the leader's route when neither can take it then.
+    let hw_header = "[model.hands-worker]";
+    let hw_ctx = hands_ctx.unwrap_or(dw_ctx as u64);
+    let hw_entry = format!(
+        "{hw_header}\nmodel = \"{slug}:agent-hands\"\nbase_url = \"http://localhost:{inference_port}/v1\"\nname = \"hands-worker\"\napi_key = \"{harness_key}\"\napi_backend = \"chat_completions\"\ncontext_window = {hw_ctx}\n",
+    );
+    let content = if let Some(start) = content.find(hw_header) {
+        let after = &content[start + hw_header.len()..];
+        let end = after
+            .find("\n[")
+            .map(|i| start + hw_header.len() + i + 1)
+            .unwrap_or(content.len());
+        format!("{}{}{}", &content[..start], hw_entry, &content[end..])
+    } else {
+        format!("{}\n{}", content, hw_entry)
+    };
     let sub_header = "[subagents.models]";
-    let sub_entry = subagent_models_block(device_workers);
+    let sub_entry = subagent_models_block(device_workers, hands_ctx.is_some());
     let content = if let Some(start) = content.find(sub_header) {
         let after = &content[start + sub_header.len()..];
         let end = after
@@ -691,14 +720,18 @@ mod tool_result_cap_tests {
         assert!(caps.contains("max_concurrent = 4\n"));
         assert!(caps.contains("limit_behavior = \"queue\"\n"));
         assert!(caps.contains("max_depth = 1\n"));
-        assert!(super::subagent_models_block(true).contains("\"explore\" = \"device-worker\""));
-        assert!(!super::subagent_models_block(false).contains("explore"));
+        assert!(super::subagent_models_block(true, false).contains("\"explore\" = \"device-worker\""));
+        assert!(!super::subagent_models_block(false, false).contains("explore"));
         // The planner plans on the Planning slot; the helpers that change
-        // files and run tests inherit the agent's model.
+        // files and run tests inherit the agent's model unless a model on
+        // the person's own hardware is graded for hands-on work.
         for dw in [true, false] {
-            let b = super::subagent_models_block(dw);
+            let b = super::subagent_models_block(dw, false);
             assert!(b.contains("\"plan\" = \"planning\""));
             assert!(!b.contains("general-purpose"));
+            let h = super::subagent_models_block(dw, true);
+            assert!(h.starts_with(&b));
+            assert!(h.contains("\"general-purpose\" = \"hands-worker\""));
         }
     }
 
@@ -972,6 +1005,47 @@ pub async fn start_build_agent(
             .as_deref()
             .map(|m| m.starts_with("online:") || m == "auto:online-offline")
             .unwrap_or(false);
+        // Hands-on helpers on the person's own hardware: only for a session
+        // whose leader answers online. A leader on this computer already
+        // does the work here, and a second local model would trade places
+        // with it on every call.
+        let hands_at_open = if offline_only || local_window {
+            None
+        } else {
+            crate::router::hands_place_at_open(&app_handle).await
+        };
+        let hands_ctx = match &hands_at_open {
+            Some(crate::router::HandsPlace::Device(file)) => {
+                let loaded = app_handle.state::<crate::llm::LLMState>().first().current_model.lock().await.clone();
+                let held = crate::llm::current_ctx_size() as u64;
+                if loaded.as_deref() == Some(file.as_str()) && held >= AGENT_ROOM {
+                    Some(held)
+                } else {
+                    // Loaded now, in the background, at the room a session
+                    // needs, so the first hands-on step does not wait for it.
+                    let rung = crate::llm::rung_for_window(&app_handle, file, AGENT_ROOM).await;
+                    let app = app_handle.clone();
+                    let file = file.clone();
+                    tauri::async_runtime::spawn(async move {
+                        crate::llm::hold_window_for_next_load(&app, &file, AGENT_ROOM).await;
+                        crate::llm::SEAT_FLAGS[crate::llm::FIRST].force_gguf_next_load.store(true, Ordering::SeqCst);
+                        let state = app.state::<crate::llm::LLMState>();
+                        if let Err(e) = crate::llm::load_model(app.clone(), state, file.clone(), false, "agent-session".to_string()).await {
+                            log::warn!("[agent] could not pre-load '{file}' for hands-on helpers: {e} - the first step loads it");
+                        }
+                    });
+                    Some(rung.unwrap_or(AGENT_ROOM))
+                }
+            }
+            Some(crate::router::HandsPlace::Server(_)) => Some(crate::engine::external_ctx_cached(&app_handle).unwrap_or(AGENT_ROOM)),
+            None => None,
+        };
+        HANDS_WINDOW.store(hands_ctx.unwrap_or(0), Ordering::SeqCst);
+        match &hands_at_open {
+            Some(crate::router::HandsPlace::Device(file)) => log::info!("[agent] hands-on helpers run on this computer ('{file}') when it can take them"),
+            Some(crate::router::HandsPlace::Server(id)) => log::info!("[agent] hands-on helpers run on your server ('{id}') when it answers"),
+            None => {}
+        }
         // An offline-only AI whose coding pick is a small model: project
         // work is slow and weaker there (field, 2026-09-23: with online routing
         // "it worked much better"). One line on the turn, with the online
@@ -990,14 +1064,15 @@ pub async fn start_build_agent(
             }
         }
         log::info!(
-            "[agent] model entries for {}: agent ctx {} / planning ctx {} / device workers {} / web {}",
+            "[agent] model entries for {}: agent ctx {} / planning ctx {} / device workers {} / hands workers {} / web {}",
             slug,
             agent_ctx,
             plan_ctx,
             device_workers,
+            hands_ctx.map(|c| format!("at {c}")).unwrap_or_else(|| "off".to_string()),
             if web_allowed { "on (this AI's switch, or a once-only consent)" } else { "off (this AI's switch)" }
         );
-        ensure_agent_model_entry(&home, slug, agent_ctx, plan_ctx, device_workers, web_allowed)?;
+        ensure_agent_model_entry(&home, slug, agent_ctx, plan_ctx, device_workers, hands_ctx, web_allowed)?;
         ensure_agent_permission_config(&home)?;
         ensure_agent_compact_config(&home, auto_compact.unwrap_or(true))?;
         tool_result_cap = Some(tool_result_cap_bytes(agent_ctx));

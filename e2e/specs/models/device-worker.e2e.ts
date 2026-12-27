@@ -64,6 +64,28 @@ describe("a helper's call on this device", () => {
     console.log(`e2e: pair routes ${JSON.stringify(pairRoutes)}`);
     expect(pairRoutes.length).toBe(2);
     for (const r of pairRoutes) expect(["this computer", "the leader's route", "this computer (the AI is offline only)"]).toContain(r.where ?? "");
+    // A hands-on helper's call (file changes, builds, tests): on this
+    // computer or the person's server only when a model there is graded for
+    // it. The small models of this run are not, so it takes the leader's
+    // route: whatever the leader's own call gets here, it gets too.
+    const as = async (kind: string) => {
+      const r = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer local" },
+        body: JSON.stringify({ model: `${ai}:${kind}`, messages: [{ role: "user", content: "Reply with the number 4 and nothing else." }], max_tokens: 8, stream: false }),
+      });
+      return r.status;
+    };
+    const before = (await routes()).filter((r) => r.role === "device-worker").length;
+    const [hands, leader] = [await as("agent-hands"), await as("agent")];
+    console.log(`e2e: hands-on call ${hands}, the leader's own ${leader}`);
+    expect(hands).toBe(leader);
+    // Placed nowhere of its own: no helper is counted on this computer.
+    expect((await routes()).filter((r) => r.role === "device-worker" && r.where === "this computer").length).toBe(0);
+    console.log(`e2e: helper routes before ${before}, after ${(await routes()).filter((r) => r.role === "device-worker").length}`);
+    const said = readFileSync(resolve(import.meta.dirname ?? ".", "../../profile/.local/share/com.solar.yourowai/logs/Your Own AI.log"), "utf8");
+    expect(said).toContain("hands-on helper for");
+    expect(said).toContain("takes the leader's route");
     // The app's own account of each decision.
     const appLog = resolve(import.meta.dirname ?? ".", "../../profile/.local/share/com.solar.yourowai/logs/Your Own AI.log");
     const lines = readFileSync(appLog, "utf8").split("\n").filter((l) => l.includes("device worker for"));

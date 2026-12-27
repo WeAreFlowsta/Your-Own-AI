@@ -5,6 +5,22 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 
 /** The finished turn's one line: "Read 4 files, ran 3 commands, edited 2 files". */
+/** Where a turn's helpers ran, in words: "2 helpers on this computer, 1 on
+ *  your server, 3 online". The first place named carries the word. Empty
+ *  when there were none. */
+export function helpersText(helpers?: { device: number; online: number; server?: number } | null): string {
+  if (!helpers) return "";
+  const places: [number, string][] = [
+    [helpers.device, "on this computer"],
+    [helpers.server ?? 0, "on your server"],
+    [helpers.online, "online"],
+  ];
+  return places
+    .filter(([n]) => n > 0)
+    .map(([n, where], i) => (i === 0 ? `${n} helper${n === 1 ? "" : "s"} ${where}` : `${n} ${where}`))
+    .join(", ");
+}
+
 export function summaryOf(log: AgentLogItem[]): string {
   const counts: Record<string, number> = {};
   for (const item of log) {

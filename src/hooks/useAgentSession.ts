@@ -136,7 +136,7 @@ export interface AgentSessionState {
   /** Why routing picked the serving model (from the agent-route event). */
   routeReason: string;
   /** Helpers this turn spawned, by where their model calls ran (agent-route events with a role). */
-  helpers: { device: number; online: number };
+  helpers: { device: number; online: number; server: number };
   /** The project's rules file the harness reads, for the rail chip ("Rules: AGENTS.md · 14 lines"). */
   rulesFile: { name: string; lines: number } | null;
   /** Generation tok/s of the latest model call, from the engine's own timings. */
@@ -412,7 +412,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
     struggleShown: false,
     smallCoderText: "",
     routeReason: "",
-    helpers: { device: 0, online: 0 },
+    helpers: { device: 0, online: 0, server: 0 },
     rulesFile: null,
     /** Generation tok/s of the latest model call, from the engine's own timings. */
     lastCallTps: 0,
@@ -885,7 +885,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
     state.status = "working";
     state.lastFinishedAt = null;
     state.lastRouteServer = false;
-    state.helpers = { device: 0, online: 0 };
+    state.helpers = { device: 0, online: 0, server: 0 };
     state.liveStatus = "Thinking..";
     uiLog("[send] agent: preparing the wire");
     props.chatState.isLoading = true;
@@ -2352,8 +2352,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
       // A helper's call: count it where it ran and leave the leader's
       // waiting line and reason alone.
       if (e.payload?.role === "device-worker") {
-        const onDevice = !(e.payload?.online || e.payload?.server);
-        state.helpers = { device: state.helpers.device + (onDevice ? 1 : 0), online: state.helpers.online + (onDevice ? 0 : 1) };
+        const where = e.payload?.server ? "server" : e.payload?.online ? "online" : "device";
+        state.helpers = { ...state.helpers, [where]: state.helpers[where] + 1 };
         return;
       }
       // The pearl names what the turn waits on: an online model, or the

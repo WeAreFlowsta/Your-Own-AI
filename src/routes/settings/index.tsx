@@ -1514,13 +1514,15 @@ export default component$(() => {
                       />
                       <span>
                         <span class="block text-sm text-[var(--text-primary)]">
-                          Do simple project side-work on this device
+                          Do project work on this device when a model here can
                         </span>
                         <span class="block text-xs text-[var(--text-muted)]">
-                          Searching and reading fan-outs run on your device when a
-                          capable model runs comfortably on your hardware - free
-                          and private. Otherwise they use the session's online
-                          model. Takes effect next project open.
+                          The online model plans and leads. Searching and reading,
+                          and with a stronger model the file changes, builds and
+                          tests, run on this device or your own server when a
+                          capable model runs comfortably there - free and private.
+                          Otherwise they use the session's online model. Takes
+                          effect next project open.
                         </span>
                       </span>
                     </label>

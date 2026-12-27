@@ -27,6 +27,7 @@ import { SentLine } from './memory/SentLine';
 import { KeptLine } from './KeptLine';
 import { KEPT_EVENT, keysOf, type Kept, type KeptEventDetail } from '../utils/memoryKeep';
 import { answerOffer, openProjectId, ruleKeptWords, type RuleFor } from '../utils/ruleOffers';
+import { helpersText } from '../utils/agentSummary';
 
 // Markdown rendering imported from shared utility (renderMarkdown)
 
@@ -142,7 +143,7 @@ interface ChatMessageProps {
   agentWaitingOn?: string;
   agentFolderName?: string;
   /** Live helper counts for the running agent turn (header note). */
-  agentHelpers?: { device: number; online: number };
+  agentHelpers?: { device: number; online: number; server?: number };
   agentRulesFile?: { name: string; lines: number } | null;
   isDesktop: boolean;
   theme: 'light' | 'dark';
@@ -285,18 +286,12 @@ const isInsideIncompleteCodeBlock = (text: string): boolean => {
  *  in use and the helpers running. Empty when there is neither. */
 export function workingWith(
   rulesFile?: { name: string; lines: number } | null,
-  helpers?: { device: number; online: number },
+  helpers?: { device: number; online: number; server?: number },
 ): string {
   const parts: string[] = [];
   if (rulesFile) parts.push(`Rules: ${rulesFile.name} · ${rulesFile.lines} line${rulesFile.lines === 1 ? "" : "s"}`);
-  if (helpers && helpers.device + helpers.online > 0) {
-    parts.push(
-      [
-        helpers.device ? `${helpers.device} helper${helpers.device === 1 ? "" : "s"} on this computer` : "",
-        helpers.online ? `${helpers.online} online` : "",
-      ].filter(Boolean).join(", "),
-    );
-  }
+  const ran = helpersText(helpers);
+  if (ran) parts.push(ran);
   return parts.join(" · ");
 }
 

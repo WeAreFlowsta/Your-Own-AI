@@ -27,7 +27,7 @@ import { AgentDiffBlock } from "./AgentDiffBlock";
 import { ActionIcon, formatElapsed, iconForKind } from "./ActionIcon";
 import { renderMarkdown } from "../utils/renderMarkdown";
 import { waitingLine } from "../utils/actionLabels";
-import { summaryOf } from "../utils/agentSummary";
+import { helpersText, summaryOf } from "../utils/agentSummary";
 import {
   AGENT_VIEW_EVENT,
   getAgentView,
@@ -85,7 +85,7 @@ interface AgentWorkingBoxProps {
   aiName?: string;
   folderName?: string;
   /** Helpers this turn spawned and where their model calls ran (live). */
-  helpers?: { device: number; online: number };
+  helpers?: { device: number; online: number; server?: number };
   /** The project's rules file the harness read ("Rules: AGENTS.md · 14 lines"). */
   rulesFile?: { name: string; lines: number } | null;
   /** Passages from the AI's documents rode with the prompt: a turn with no
@@ -644,13 +644,10 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                       {" · Rules: "}{rulesFile.name}{` · ${rulesFile.lines} line${rulesFile.lines === 1 ? "" : "s"}`}
                     </span>
                   ) : null}
-                  {helpers && helpers.device + helpers.online > 0 ? (
+                  {helpersText(helpers) ? (
                     <span class="text-[var(--text-muted)]">
                       {" · "}
-                      {[
-                        helpers.device ? `${helpers.device} helper${helpers.device === 1 ? "" : "s"} on this computer` : "",
-                        helpers.online ? `${helpers.online} online` : "",
-                      ].filter(Boolean).join(", ")}
+                      {helpersText(helpers)}
                     </span>
                   ) : null}
                 </span>
