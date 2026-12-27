@@ -16,20 +16,20 @@ const GENEROUS_MAX_TOKENS = 8192;
 export const responseLengthOptions: ResponseLengthOption[] = [
   {
     id: 'conversational',
-    name: 'Conversational',
-    description: 'Rests short and chatty, but opens up fully when a question needs it',
+    name: 'Short',
+    description: 'Short replies; opens up when a question asks to explain or compare',
     maxTokens: GENEROUS_MAX_TOKENS,
   },
   {
     id: 'balanced',
     name: 'Balanced',
-    description: 'Natural length, no strong lean either way',
+    description: 'A natural length for each question',
     maxTokens: GENEROUS_MAX_TOKENS,
   },
   {
     id: 'thorough',
-    name: 'Thorough',
-    description: 'Leans into depth and structure, reasoning things through',
+    name: 'Detailed',
+    description: 'Full, in-depth answers with structure',
     maxTokens: GENEROUS_MAX_TOKENS,
   },
 ];
@@ -45,7 +45,7 @@ export function getDefaultResponseLength(): ResponseLengthOption {
 
 export function getResponseLengthName(id: string): string {
   const option = getResponseLengthById(id);
-  return option?.name || 'Conversational';
+  return option?.name || 'Short';
 }
 
 /** Default for new/seeded AIs. */

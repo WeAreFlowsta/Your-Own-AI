@@ -116,7 +116,7 @@ interface ChatMessageProps {
   onGround$?: QRL<() => void>;
   onScrollNeeded$?: QRL<() => void>;
   /** Redo this turn on the other side ("Try online" / "Redo on your device"). */
-  onRouteRetry$?: QRL<(target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further') => void>;
+  onRouteRetry$?: QRL<(target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further' | 'more-detail') => void>;
   /** Whether this AI may go online at all (auto online-offline mode). */
   canRouteOnline?: boolean;
   /** This AI carries tools (a direct reply offers them). */
@@ -314,7 +314,7 @@ interface ActionBarProps {
   theme: 'light' | 'dark';
   onGround$?: QRL<() => void>;
   isLast?: boolean;
-  onRouteRetry$?: QRL<(target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further') => void>;
+  onRouteRetry$?: QRL<(target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further' | 'more-detail') => void>;
   canRouteOnline?: boolean;
   /** This AI carries tools (a direct reply offers them). */
   canUseTools?: boolean;
@@ -634,6 +634,25 @@ const ActionBar = component$<ActionBarProps>((props) => {
                   title="Ask the same question again, this time with this AI's tools"
                 >
                   <span>Answer again with tools</span>
+                </LiquidMetalButton>
+              )}
+            {/* The reply was shorter than the person wanted: the same
+                question again, answered in full, for this one turn. */}
+            {props.isLast &&
+              props.onRouteRetry$ &&
+              props.message.role === 'assistant' &&
+              !props.message.agentTurn &&
+              !props.message.moreDetail &&
+              (props.message.turnMode ?? 'chat') === 'chat' &&
+              !!props.message.content && (
+                <LiquidMetalButton
+                  variant="secondary"
+                  onClick$={() => props.onRouteRetry$!('more-detail')}
+                  class="px-3 py-1 text-xs flex items-center"
+                  title="Ask the same question again for a fuller answer"
+                  testId="reply-more-detail"
+                >
+                  <span>More detail</span>
                 </LiquidMetalButton>
               )}
             {hasModelInfo && (

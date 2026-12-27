@@ -31,7 +31,7 @@ interface ConversationViewProps {
   tipRef?: Signal<HTMLDivElement | undefined>;
   /** The reply that ends with the offer to look further, if any. */
   furtherFor?: string;
-  retry$: QRL<(id: string, target?: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further') => void>;
+  retry$: QRL<(id: string, target?: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further' | 'more-detail') => void>;
   canRouteOnline: boolean;
   /** This AI carries tools: a direct reply offers "Answer again with tools". */
   canUseTools?: boolean;
@@ -101,7 +101,7 @@ export default component$<ConversationViewProps>(({
           agentRulesFile={agentRulesFile}
           onUndoTurn$={onUndoTurn$}
           onRetry$={message.id ? $(() => retry$(message.id!)) : undefined}
-          onRouteRetry$={message.id ? $((target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further') => retry$(message.id!, target)) : undefined}
+          onRouteRetry$={message.id ? $((target: 'online' | 'device' | 'alt' | 'tools' | 'web-once' | 'web-on' | 'web-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further' | 'more-detail') => retry$(message.id!, target)) : undefined}
           canRouteOnline={canRouteOnline}
           canUseTools={canUseTools}
           onGround$={message.groundingSource && message.id ? $(() => onGround$?.(message.id!)) : undefined}

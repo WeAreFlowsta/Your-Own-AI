@@ -1947,6 +1947,8 @@ export default component$(() => {
   const webOnceNext = useSignal(false);
   // "Dig deeper" under a page reply: the next submit goes to the agent.
   const digDeeperNext = useSignal(false);
+  // "More detail" under a reply: the next submit asks for a full answer.
+  const moreDetailNext = useSignal(false);
   // ...and the exchange it replaces: where it starts in the list, or -1. The
   // old question and reply stay on screen until the new turn is actually
   // sent (a session takes a couple of seconds to open; an empty list in the
@@ -2244,9 +2246,11 @@ export default component$(() => {
     dropReplacedTurn();
     const webOnce = webOnceNext.value;
     webOnceNext.value = false;
+    const moreDetail = moreDetailNext.value;
+    moreDetailNext.value = false;
     const readAsText = picturesReadAsText.value.filter((u) => images.includes(u));
     picturesReadAsText.value = [];
-    sendMessage(finalInput, selectedAction.value, fileContext, images, undefined, false, { ...(webOnce ? { webOnce: true } : {}), ...(readAsText.length ? { readAsText } : {}) });
+    sendMessage(finalInput, selectedAction.value, fileContext, images, undefined, false, { ...(webOnce ? { webOnce: true } : {}), ...(moreDetail ? { moreDetail: true } : {}), ...(readAsText.length ? { readAsText } : {}) });
     input.value = "";
     selectedAction.value = null;
     attachedImages.value = []; // image is per-turn — don't silently re-send it
@@ -2255,7 +2259,7 @@ export default component$(() => {
   // Retry, redo on the other side, or - for an AI that carries tools -
   // "Answer again with tools": the direct reply and its question leave the
   // list (as any retry does) and the same question goes through a session.
-  const retryOrTools$ = $(async (id: string, target?: "online" | "device" | "alt" | "tools" | "web-once" | "web-on" | "web-never" | "live-online" | "live-use-online" | "live-never" | "project-online" | "project-local" | "project-never" | "build-install" | "build-dismiss" | "build-never" | "dig-deeper" | "look-further") => {
+  const retryOrTools$ = $(async (id: string, target?: "online" | "device" | "alt" | "tools" | "more-detail" | "web-once" | "web-on" | "web-never" | "live-online" | "live-use-online" | "live-never" | "project-online" | "project-local" | "project-never" | "build-install" | "build-dismiss" | "build-never" | "dig-deeper" | "look-further") => {
     // An open offer's button: its words go as the person's message, by
     // the same path as typing them.
     if (target === "look-further") {
@@ -2361,7 +2365,7 @@ export default component$(() => {
         selectedAi.value = { ...ai, aiConfig: { ...ai.aiConfig, webAccess: true } };
       }
     }
-    if (target !== "tools" && target !== "web-once" && target !== "web-on" && target !== "live-use-online" && target !== "dig-deeper") return retry(id, target);
+    if (target !== "tools" && target !== "web-once" && target !== "web-on" && target !== "live-use-online" && target !== "dig-deeper" && target !== "more-detail") return retry(id, target);
     const at = chatState.messages.findIndex((m) => m.id === id);
     const asked = at > 0 ? chatState.messages[at - 1] : undefined;
     uiLog(`[web] ${target} on ${id.slice(0, 8)}: at ${at}, asked ${asked?.role ?? "-"}, loading ${chatState.isLoading}`);
@@ -2377,12 +2381,14 @@ export default component$(() => {
     // the web for this turn too (an AI on "just this once" stayed web-off
     // and the agent read nothing, dev 10-14).
     if (target === "dig-deeper") { digDeeperNext.value = true; webOnceNext.value = true; }
+    if (target === "more-detail") moreDetailNext.value = true;
     try {
       await handleSubmit();
     } finally {
       replaceTurnFrom.value = -1; // a submit that sent nothing replaces nothing
       webOnceNext.value = false;
       digDeeperNext.value = false;
+      moreDetailNext.value = false;
     }
   });
 

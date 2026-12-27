@@ -10,6 +10,14 @@
 
 import type { TurnMode } from '../types';
 
+/** The one-turn length a press of "More detail" asks for. Never stored on an AI. */
+export const MORE_DETAIL = 'more-detail';
+/** What goes with the question itself on that turn (never shown or
+ *  recorded): a small local model follows a line beside the question far
+ *  better than one inside its instructions (a 2B model wrote 134 words,
+ *  then 128, with the instructions alone). */
+export const MORE_DETAIL_ASK = "\n\n(They pressed \"More detail\": answer this in full, with the background behind it and an example where one helps.)";
+
 const HONOR_EXPLICIT =
   " Match your length to what's actually being asked, and honor any explicit length or format the user requests in their message.";
 
@@ -19,14 +27,21 @@ const HONOR_EXPLICIT =
 export function getDispositionPrompt(disposition: string): string {
   switch (disposition) {
     case 'thorough':
-      return "Response Length: This is a depth-first AI — give thorough, genuinely complete answers every time. Don't just answer the surface question: develop it fully — the background and context, every relevant angle, the reasoning and evidence behind each point, concrete examples, the trade-offs, the implications, and the caveats. Organize a longer answer into clear sections so it stays readable. Always prefer developing a point to summarizing it, and don't stop short — finish so the reader is left with nothing important missing. This depth applies to any kind of answer, code and explanations included. (Depth and completeness, never filler, padding, or repetition.)" + HONOR_EXPLICIT;
+      return "Response Length: This is a depth-first AI — give thorough, genuinely complete answers. Don't just answer the surface question: develop it fully — the background and context, every relevant angle, the reasoning and evidence behind each point, concrete examples, the trade-offs, the implications, and the caveats. Organize a longer answer into clear sections so it stays readable. Always prefer developing a point to summarizing it, and don't stop short — finish so the reader is left with nothing important missing. This depth applies to any kind of answer, code and explanations included. (Depth and completeness, never filler, padding, or repetition.) Small talk and a quick fact do not need the full treatment: give the answer and a short paragraph of useful context." + HONOR_EXPLICIT;
+
+    // "More detail" under a reply: the same question again, in full, for
+    // this one turn (the AI's own length is not changed). Measured: a
+    // name-that-thing question gets one line on every length, so the
+    // setting alone never gave a person more on a turn like that.
+    case MORE_DETAIL:
+      return "Response Length: They pressed \"More detail\" on your answer to this question: it was shorter than they wanted. Answer it again in full. Give the direct answer first, then what lies behind it: how it works, where it comes from, who is involved, what it means in practice, and an example where one helps. Let the question set the size: a simple fact needs two or three paragraphs, a how or why question several well-developed ones; headings only if the answer is long enough to need them. Do not mention the earlier answer or the button.";
 
     case 'balanced':
       return "Response Length: Answer at a natural length for the question — neither clipped nor padded." + HONOR_EXPLICIT;
 
     case 'conversational':
     default:
-      return "Response Length: Rest short and conversational — a sentence or a couple of short paragraphs for everyday questions — but open up fully and go deep when the question genuinely calls for it." + HONOR_EXPLICIT;
+      return "Response Length: Keep it short and conversational. Small talk gets a line or two; a quick fact gets the answer first, then a sentence or two of useful context. When a question asks you to explain, compare, advise or teach, open up and give a full answer." + HONOR_EXPLICIT;
   }
 }
 

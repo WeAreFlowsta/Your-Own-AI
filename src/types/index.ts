@@ -204,6 +204,8 @@ export interface Message {
    *  reply used none of it: "Look further" asks the question (kept here)
    *  again with everything found. */
   lookFurther?: { question: string };
+  /** This reply answers a press of "More detail" (the button is not offered on it again). */
+  moreDetail?: boolean;
   turnMode?: TurnMode; // the mode this message was generated under — drives thinking-window presentation + live-thinking gate
   turnModeAuto?: boolean; // true when turnMode was chosen by the classifier (not a sparkle/default) — for the auto badge
   /** True when this turn routed to a web-search model: it researches for a

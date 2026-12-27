@@ -11,6 +11,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Copy an answer, and export a conversation as plain text.** (Conversations)
 - **Importing from other AI tools is one step**, says where the conversations went, and shows them on the Memory map at once. Imports can be found from Settings. (Conversations)
 - **Mistral Large 4 online**, from Mistral AI in France and run in the EU. (Online models)
+- **"More detail" under a reply**, and Response Length renamed Short, Balanced and Detailed. (Replies)
+- **Memory keeps unrelated past conversations out of a reply.** (Memory)
 
 ### Updates
 - **Updates install on Fedora 45 again.** Fedora's package tool now
@@ -30,6 +32,15 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **"Projects helper: Installing..." no longer stays on screen** while an update waits. The helper for the new version had been fetched; the row was never told.
 - **The same for the NVIDIA engine** fetched ahead of an update: its row ends with "Ready for the update".
 - **Updates install on Fedora Silverblue and other image-based systems** (Kinoite, Bazzite and the like). The system there is read-only, so "Restart to update" asked for the password and failed every time. The button now reads "Install update": the new version is put in place with the system's own tool, Your Own AI stays open, and it says "Restart your computer to finish". To get this version on such a system, install it once by hand: `rpm-ostree install --uninstall=your-own-ai ./Your.Own.AI-<version>-Linux.rpm`, then restart the computer.
+
+### Replies
+- **"More detail" under a reply.** When an answer is shorter than you wanted, one press asks the same question again for a fuller answer. It applies to that one reply; the AI's own length stays as you set it.
+- **Response Length is now Short, Balanced and Detailed.** The same three settings under clearer names (they were Conversational, Balanced and Thorough). Short gives a quick fact a sentence or two of context and opens up when a question asks to explain or compare. Detailed no longer writes a long answer to a quick fact.
+
+### Memory
+- **A reply is no longer given past conversations that have nothing to do with the question.** When one past exchange was related, every other one the search found came along with it, and a reply could answer from them. Each one now has to be related itself.
+- **"Tell me more" no longer brings up the other times you said it.** A message that only carries the conversation on is looked up together with the question before it.
+
 
 ### Online models
 - **Mistral Large 4** is in the online catalog: Mistral AI's flagship, based in France, with our requests run inside the EU. It reads pictures and has a 1M context.
