@@ -26,7 +26,7 @@ import { useVisionDownload } from "../contexts/VisionDownloadContext";
 import { useAiData } from "../contexts/AiDataContext";
 import { ActionIcon } from "./ActionIcon";
 import { ACTIVITY_EVENT, labelForFile, formatBytes, homeForFile, type ActivityNote } from "../utils/activity";
-import { firstModelInFlight } from "../utils/firstModel";
+import { firstModelInFlight, agentModelQueued } from "../utils/firstModel";
 import type { CorpusProgress } from "../utils/corpus";
 import type { DownloadProgress, DownloadComplete } from "../utils/modelManager";
 import { machineStatus, runsWhen } from "../utils/machine";
@@ -154,7 +154,9 @@ export const ActivityTray = component$(() => {
     const downloadTitle = (filename: string) => {
       const f = first();
       if (engineArriving && filename.toLowerCase().startsWith("llama-server-cuda-")) return "Finishing the update: NVIDIA engine";
-      return f && f.filename === filename ? `Your first model: ${f.label}` : labelForFile(filename);
+      if (f && f.filename === filename) return `Your first model: ${f.label}`;
+      const q = agentModelQueued();
+      return q && q.filename === filename ? `For agent work: ${q.label}` : labelForFile(filename);
     };
 
     // Already on its way when this page opened (the fetch starts with the

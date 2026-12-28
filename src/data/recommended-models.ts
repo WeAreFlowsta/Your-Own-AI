@@ -2245,6 +2245,9 @@ export const EVERYDAY_CLOSE = 3;
 /** The agent grade from which a model is taken to drive project tools
  *  (Rust: the small-coder notice in agent_bridge.rs says so below it). */
 export const PROJECT_ABLE = 6;
+/** The agent grade from which a model on this computer does the hands-on
+ *  steps of a project an online model leads (Rust `router::HANDS_BAR`). */
+export const HANDS_ABLE = 8;
 export interface CatalogPick { family: ModelFamily; variant: ModelVariant }
 
 /** A mixture-of-experts artifact: its experts (most of the file) can live in
@@ -2445,6 +2448,35 @@ export function rankPicks(
     if (a.variant.size !== b.variant.size) return b.variant.size - a.variant.size;
     return a.family.name.localeCompare(b.family.name);
   });
+}
+
+/** Whether a file does agent work where it runs here: graded able to drive
+ *  a project's tools, and on the card or a split model (quick enough that
+ *  the steps do not crawl). */
+export function doesAgentWork(v: ModelVariant, modes: CatalogModes | null, bar = PROJECT_ABLE): boolean {
+  const m = getRunMode(v, modes);
+  return (m === 'gpu' || m === 'moe-split') && gradeOf(v, modes, 'agent') >= bar;
+}
+
+/**
+ * The model for agent work offered beside the first model at first launch:
+ * of the general families the agent mode drives, each one's best-graded
+ * file that runs wholly on the card and is graded able for projects, in
+ * the one order (`rankPicks` on the agent grade). Never the first model's
+ * own family. Null when nothing qualifies. Room on the disk is the
+ * caller's check.
+ */
+export function agentCompanionPick(firstFamilyId: string, modes: CatalogModes | null): CatalogPick | null {
+  if (!modes) return null;
+  const picks: CatalogPick[] = [];
+  for (const family of modelFamilies) {
+    if (family.id === firstFamilyId || family.category === 'specialist' || !family.capabilities.includes('agentic')) continue;
+    const variant = family.variants
+      .filter((v) => getRunMode(v, modes) === 'gpu' && gradeOf(v, modes, 'agent') >= PROJECT_ABLE)
+      .sort((a, b) => gradeOf(b, modes, 'agent') - gradeOf(a, modes, 'agent') || b.size - a.size)[0];
+    if (variant) picks.push({ family, variant });
+  }
+  return rankPicks(picks, modes, 'agent')[0] ?? null;
 }
 
 /** Each family's best variant for this machine, for the families that have one. */

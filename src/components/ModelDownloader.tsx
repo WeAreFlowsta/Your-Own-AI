@@ -29,6 +29,8 @@ import {
   rankPicks,
   picksFor,
   pickReason,
+  doesAgentWork,
+  HANDS_ABLE,
   type GradeKey,
   type CatalogModes,
   shardFilename,
@@ -1238,9 +1240,9 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
   const activityPicks = [
     {
       key: 'coding',
-      job: 'project work',
-      title: 'Projects and code',
-      blurb: 'The strongest model for project work that fits this machine.',
+      job: 'agent work',
+      title: 'Agent work',
+      blurb: 'Uses tools and works in your folders. The strongest for it that fits this machine.',
       // 'agentic' = the agent mode drives it (a unit test holds the catalog
       // to the agent gate); a coding model it does not drive is no pick here.
       pick: pickFor(f => f.capabilities.includes('agentic'), 'agent'),
@@ -1429,6 +1431,15 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
               {isBestPick && (
                 <span title={pickReason(selectedVariant, store.catalogModes, 'everyday use')} class="px-2 py-0.5 bg-[var(--bg-button-primary)] text-[var(--text-button-primary)] text-[10px] rounded-full font-semibold whitespace-nowrap">
                   Best for you
+                </span>
+              )}
+              {doesAgentWork(selectedVariant, store.catalogModes, HANDS_ABLE) && (
+                <span
+                  data-testid="agent-beside-online"
+                  title="In a project an online model leads, this model does the hands-on steps on your computer."
+                  class="px-2 py-0.5 border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[10px] rounded-full font-semibold whitespace-nowrap"
+                >
+                  Can do agent work beside an online model
                 </span>
               )}
               {family.traits.map(trait => {
