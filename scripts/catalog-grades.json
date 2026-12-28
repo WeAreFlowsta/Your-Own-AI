@@ -263,7 +263,7 @@
     "everyday": 58,
     "keeps": true
   },
-  "Muse-Glimmer-30B-UD-Q2_K_XL.gguf": {
+  "Muse-Glimmer-1.5-30B-UD-Q2_K_XL.gguf": {
     "overall": 8,
     "coding": 8,
     "reasoning": 8,
@@ -275,7 +275,7 @@
     "everyday": 66,
     "keeps": false
   },
-  "Muse-Glimmer-30B-UD-Q4_K_XL.gguf": {
+  "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf": {
     "overall": 8,
     "coding": 8,
     "reasoning": 8,
@@ -287,7 +287,7 @@
     "everyday": 66,
     "keeps": false
   },
-  "Muse-Glimmer-30B-mmproj-Q8_0.gguf": {
+  "Muse-Glimmer-1.5-30B-mmproj-Q8_0.gguf": {
     "overall": 6,
     "coding": 6,
     "reasoning": 6,
@@ -730,6 +730,18 @@
     "known": true,
     "everyday": 60,
     "keeps": true
+  },
+  "dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf": {
+    "overall": 8,
+    "coding": 8,
+    "reasoning": 8,
+    "math": 7,
+    "vision": 7,
+    "medical": 3,
+    "agent": 3,
+    "known": true,
+    "everyday": 66,
+    "keeps": false
   },
   "dspark-DeepSeek-V4-Flash-0731-Q8_0.gguf": {
     "overall": 8,

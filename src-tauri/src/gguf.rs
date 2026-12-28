@@ -77,6 +77,9 @@ pub struct GgufMeta {
     /// reads itself: the word to send for a direct answer (see
     /// `template_direct_answer_effort`). None for every other template.
     pub template_direct_effort: Option<&'static str>,
+    /// For such a template: the effort words it names, of the ones callers
+    /// send (see `template_effort_words`). Empty for every other template.
+    pub template_effort_words: Vec<&'static str>,
     /// For such a template: the vocabulary id of the one token that opens
     /// a thinking block, when the template names it. A direct answer
     /// keeps the model from writing it (see `llm::apply_direct_answer`).
@@ -628,6 +631,7 @@ fn read_meta_uncached(path: &std::path::Path, file_len: u64) -> Result<GgufMeta,
         template_reasoning_strength: false,
         template_enable_thinking: false,
         template_direct_effort: None,
+        template_effort_words: Vec::new(),
         thought_opener_token: None,
         template_forced_thought: false,
         tool_call_marker: None,
@@ -694,6 +698,7 @@ fn read_meta_uncached(path: &std::path::Path, file_len: u64) -> Result<GgufMeta,
             m.template_reasoning_strength = tpl.contains("reasoning_strength");
             m.template_enable_thinking = tpl.contains("enable_thinking");
             m.template_direct_effort = template_direct_answer_effort(&tpl);
+            m.template_effort_words = template_effort_words(&tpl);
             m.template_forced_thought = template_forces_thought(&tpl);
             template_text = tpl;
         } else if key == "tokenizer.ggml.tokens" && vtype == 9 {
@@ -1162,6 +1167,37 @@ pub fn template_direct_answer_effort(tpl: &str) -> Option<&'static str> {
     Some(if tpl.contains("\"none\"") || tpl.contains("'none'") { "none" } else { "low" })
 }
 
+/// The effort words callers send, lowest first.
+pub const EFFORT_LADDER: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
+
+/// The effort words a template steered only by `reasoning_effort` names
+/// (as quoted words), lowest first; empty for every other template. Such
+/// a template can refuse a word it does not name, or read it as its own
+/// default, which can be its highest (measured 2026-12-28 on a template
+/// that takes low, medium, high and xhigh: "minimal" failed the request
+/// and "none" thought at xhigh).
+pub fn template_effort_words(tpl: &str) -> Vec<&'static str> {
+    if template_direct_answer_effort(tpl).is_none() {
+        return Vec::new();
+    }
+    EFFORT_LADDER.iter().copied().filter(|w| tpl.contains(&format!("'{w}'")) || tpl.contains(&format!("\"{w}\""))).collect()
+}
+
+/// The word to send in place of `asked` to a template that names `words`:
+/// the word itself when it is named, else the nearest one it names on the
+/// ladder (the lower one on a tie). None when `asked` is not an effort
+/// word at all, or the template names none: then nothing is sent.
+pub fn effort_the_template_takes(asked: &str, words: &[&'static str]) -> Option<&'static str> {
+    let asked = asked.trim().to_lowercase();
+    let at = EFFORT_LADDER.iter().position(|w| *w == asked)?;
+    words
+        .iter()
+        .copied()
+        .filter_map(|w| EFFORT_LADDER.iter().position(|l| *l == w).map(|i| (w, i)))
+        .min_by_key(|(_, i)| (i.abs_diff(at), *i))
+        .map(|(w, _)| w)
+}
+
 /// Does this template open a thinking block in its generation prompt
 /// without a switch to close it? Read from the `add_generation_prompt`
 /// branch: a template WITH `enable_thinking` also writes `<think>` there
@@ -1563,6 +1599,30 @@ mod tests {
         let strict = excerpt.contains("raise_exception") && excerpt.contains("alternate");
         assert!(tools, "Muse template must register as tool-capable");
         assert!(!strict, "Muse's argument-type raise_exception must not read as strict alternation");
+    }
+
+    /// Muse Glimmer 1.5's REAL template (first lines, from the Unsloth GGUF
+    /// header, 2026-12-28) dropped `reasoning_strength` for
+    /// `reasoning_effort`, defaults to its highest ("xhigh") and refuses any
+    /// word outside its four. A chat turn must ask it for "low": "none"
+    /// would be refused and the turn would fail.
+    #[test]
+    fn muse_glimmer_1_5_template_is_asked_for_low_effort() {
+        let excerpt = "{%- set reasoning_effort = reasoning_effort | default('xhigh', true) -%}{%- set reasoning_effort_map = {'low': 8, 'medium': 32, 'high': 256, 'xhigh': 512} -%}{%- if not (reasoning_effort is string and reasoning_effort in reasoning_effort_map) -%}{{- raise_exception('Unsupported reasoning_effort: ' ~ reasoning_effort ~ '. Expected one of: low, medium, high, xhigh.') -}}{%- endif -%}{%- set tools = tools | default(none) -%}";
+        assert_eq!(super::template_direct_answer_effort(excerpt), Some("low"));
+        // A caller's word it does not name is moved to the nearest it does:
+        // "minimal" would fail the request and "none" would think at xhigh.
+        let words = super::template_effort_words(excerpt);
+        assert_eq!(words, vec!["low", "medium", "high", "xhigh"]);
+        assert_eq!(super::effort_the_template_takes("none", &words), Some("low"));
+        assert_eq!(super::effort_the_template_takes("minimal", &words), Some("low"));
+        assert_eq!(super::effort_the_template_takes("High", &words), Some("high"));
+        assert_eq!(super::effort_the_template_takes("max", &words), None);
+        assert_eq!(super::effort_the_template_takes("low", &[]), None);
+        // A template with a thinking switch is not steered this way.
+        assert!(super::template_effort_words("{{ enable_thinking }}{{ reasoning_effort }} 'low'").is_empty());
+        let strict = excerpt.contains("raise_exception") && excerpt.contains("alternate");
+        assert!(!strict, "its effort check must not read as strict alternation");
     }
 
     /// The embedding model must be flagged (it 500s the chat server), the chat

@@ -1273,6 +1273,16 @@ pub(crate) fn chat_stop_strings(model_name: &str) -> serde_json::Value {
 }
 
 /// The template-declared end-of-turn closer for a model in the models dir.
+/// The effort words this model's template names, when effort is its only
+/// thinking control (`gguf::template_effort_words`); empty otherwise.
+pub(crate) fn effort_words_for_current(model_name: &str) -> Vec<&'static str> {
+    (|| {
+        let dir = CURRENT_MODELS_DIR.lock().ok()?.clone()?;
+        Some(crate::gguf::read_meta(&dir.join(model_name)).ok()?.template_effort_words)
+    })()
+    .unwrap_or_default()
+}
+
 pub(crate) fn turn_end_for_current(model_name: &str) -> Option<&'static str> {
     let dir = CURRENT_MODELS_DIR.lock().ok()?.clone()?;
     crate::gguf::read_meta(&dir.join(model_name)).ok()?.turn_end_marker

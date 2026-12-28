@@ -364,16 +364,17 @@ export const VISION_PROJECTORS: CapabilityModel[] = [
   },
   {
     id: 'muse-glimmer-vision',
-    name: 'Muse Glimmer vision',
+    name: 'Muse Glimmer 1.5 vision',
     role: 'vision-projector',
     description:
-      'Lets Muse Glimmer see images you attach — screenshots, charts, documents. Needs the Muse Glimmer model downloaded.',
+      'Lets Muse Glimmer 1.5 see images you attach - screenshots, charts, documents. Needs the Muse Glimmer 1.5 model downloaded.',
     // Saved under OUR model-first name: the projector pairing matches by
     // "<key>-mmproj" prefixing the model filename; Unsloth's mmproj-first
     // upstream name would never pair.
-    filename: 'Muse-Glimmer-30B-mmproj-Q8_0.gguf',
+    filename: 'Muse-Glimmer-1.5-30B-mmproj-Q8_0.gguf',
     downloadUrl:
-      'https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF/resolve/c3ac2ebf47426591b4c6d408103c8c15a1e2afd6/mmproj-Muse-Glimmer-30B-Q8_0.gguf',
+      'https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/91b71c79963419d649aa68f33f03e6926ff8ac19/mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf',
+    sha256: 'c4710bf65bd1434e801932207a8912944b0b00153c748949fd76b266f7e5eb48',
     size: 2.1,
   },
   {
@@ -569,18 +570,21 @@ export const DOCUMENT_READER: CapabilityModel = {
 export const modelFamilies: ModelFamily[] = [
   // ─── Recommended / Balanced ────────────────────────────────────────────
   {
-    // Meta's agent-first local model (2026-08-10, Apache 2.0). EARLY
-    // SUPPORT: llama.cpp landed the architecture the day it released;
-    // treat field reports accordingly. Template verified tool-capable +
-    // blessed (gguf.rs test); reasoning_strength dial wired in llm.rs.
+    // Meta's agent-first local model, second release (1.5, 2026-12-18,
+    // Apache 2.0; the first was 2026-08-10). Needs engine b13735 or later:
+    // picture input for 1.5 landed upstream on 12-18. Its template takes
+    // `reasoning_effort` (low, medium, high, xhigh; its own default is
+    // xhigh) where the first release took `reasoning_strength`; the app
+    // reads either from the file (gguf.rs). The family id is unchanged so
+    // the site's page keeps its address.
     id: 'muse-glimmer',
     maker: 'Meta',
     quantizedBy: 'Unsloth',
-    contextWindow: 131072,
-    released: '2026-08-10',
-    name: 'Muse Glimmer',
+    contextWindow: 1048576,
+    released: '2026-12-18',
+    name: 'Muse Glimmer 1.5',
     description:
-      'Meta\'s new agent-first model, built for tool use and recovering from its own mistakes. Sees images too. Brand-new, with early support: Your Own AI uses it for chat and images for now, and for project work once it passes our agent tests.',
+      'Meta\'s agent-first model, built for tool use and recovering from its own mistakes. Sees images too. Your Own AI uses it for chat and images for now, and for project work once it passes our agent tests.',
     category: 'quality',
     recommended: true,
     capabilities: ['coding', 'reasoning', 'chat'],
@@ -592,28 +596,36 @@ export const modelFamilies: ModelFamily[] = [
         size: 12.4,
         minRAM: 16,
         downloadUrl:
-          'https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF/resolve/2d6f03e44141daeb68c0f2c181f23338acc3af7e/Muse-Glimmer-30B-UD-Q2_K_XL.gguf',
-        filename: 'Muse-Glimmer-30B-UD-Q2_K_XL.gguf',
+          'https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/4ba6399f16010f45e675c0eaef6f0930a4212c65/Muse-Glimmer-1.5-30B-UD-Q2_K_XL.gguf',
+        filename: 'Muse-Glimmer-1.5-30B-UD-Q2_K_XL.gguf',
+        sha256: '757a054e63a25605232c29a333909737d67536b99e1ba04416fdcd706ce95b26',
+        // Unsloth's DFlash drafter for this model: several drafted tokens
+        // verified per pass.
+        draft: {
+          type: 'draft-dflash',
+          filename: 'dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf',
+          downloadUrl: 'https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/514d15474f9e5823270f01b2c45e83bb85a18b74/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf',
+          size: 1.9,
+          sha256: '06617fd223cfaaa9ced6eb06d926a63e28b91f3ddfe9601de39933203f0e4be9',
+        },
         quantization: 'Q2_K_XL'
       },
       {
         parameterCount: '30B',
-        size: 15.9,
+        size: 15.7,
         minRAM: 32,
         downloadUrl:
-          'https://huggingface.co/unsloth/Muse-Glimmer-30B-GGUF/resolve/2d6f03e44141daeb68c0f2c181f23338acc3af7e/Muse-Glimmer-30B-UD-Q4_K_XL.gguf',
-        filename: 'Muse-Glimmer-30B-UD-Q4_K_XL.gguf',
-        // MLX artifact (preview): revision-pinned; verified via the
-        // model-addition pre-flight 2026-08-24.
-        artifacts: {
-          mlx: {
-            filename: 'mlx-Muse-Glimmer-30B-4bit',
-            downloadUrl: 'https://huggingface.co/mlx-community/Muse-Glimmer-30B-4bit',
-            hfRepo: 'mlx-community/Muse-Glimmer-30B-4bit',
-            revision: '3e7677d7a40d348a3daba263a2b1c0aa41910710',
-            sizeGb: 19.4,
-            quantization: '4-bit',
-          },
+          'https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/66843ea6254594d1c9bcec8d82cf15e602ebf967/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf',
+        filename: 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf',
+        sha256: '638bff03d01a73b9a6efb869f8044e629f42664e947d1fc41956cdc192d584fa',
+        // Unsloth's DFlash drafter for this model: several drafted tokens
+        // verified per pass.
+        draft: {
+          type: 'draft-dflash',
+          filename: 'dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf',
+          downloadUrl: 'https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/514d15474f9e5823270f01b2c45e83bb85a18b74/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf',
+          size: 1.9,
+          sha256: '06617fd223cfaaa9ced6eb06d926a63e28b91f3ddfe9601de39933203f0e4be9',
         },
         quantization: 'Q4_K_XL'
       }
