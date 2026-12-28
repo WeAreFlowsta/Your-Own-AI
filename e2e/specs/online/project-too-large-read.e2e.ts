@@ -37,9 +37,20 @@ describe("a read too large for one call", () => {
     await setAiModel(key, "auto:online-offline");
     await setRoutingPrefs({ routingOnlineAgent: "online:gpt-6-luna", routingOnlineShare: "frontier", routingProjectThrifty: "0" });
     mkdirSync(FOLDER, { recursive: true });
-    // About 900 KB of plain lines, each different, the word asked for last.
+    // About 1.6 MB of long lines, each different, the word asked for last.
+    // The lines are long on purpose: a read gives up to 1,000 lines, and
+    // it is the size of those lines that the tool turns away.
     const lines: string[] = [];
-    for (let i = 0; i < 12_000; i++) lines.push(`Entry ${i}: the stock count for shelf ${i % 97} was ${(i * 7919) % 1000} units on day ${i % 365}.`);
+    for (let i = 0; i < 2_400; i++) {
+      const parts: string[] = [];
+      for (let j = 0; j < 10; j++) parts.push(`shelf ${(i + j) % 97} held ${((i + j) * 7919) % 1000} units on day ${(i * 3 + j) % 365} of the year`);
+      lines.push(`Entry ${i}: ${parts.join("; ")}.`);
+    }
+    // One line, as a minified data file is: a read of it cannot be cut
+    // down by lines.
+    const whole = lines.join(" | ");
+    lines.length = 0;
+    lines.push(whole);
     lines.push(`The closing word of this ledger is ${LAST}.`);
     writeFileSync(resolve(FOLDER, "ledger.txt"), lines.join("\n") + "\n");
     await browser.execute((p: string) => localStorage.setItem("build-binary-path", p), HELPER);
@@ -70,9 +81,6 @@ describe("a read too large for one call", () => {
     await ask("Read the whole file ledger.txt with one read call first, with no offset and no limit. If that is turned away, read the end of the file. Then reply with only the closing word of the ledger.");
     await browser.waitUntil(async () => (await lastReply())?.state === "done", { timeout: 480_000, interval: 3000, timeoutMsg: "the turn never ended" });
     await browser.pause(1500);
-    // Every step row, with the steps opened if the turn folded them.
-    await browser.execute(() => document.querySelectorAll<HTMLElement>('[data-testid="agent-steps-toggle"], [data-testid="agent-family-toggle"]').forEach((b) => b.click()));
-    await browser.pause(500);
     const seen = await browser.execute(() => ({
       tooLarge: document.querySelectorAll('[data-testid="step-too-large"]').length,
       failedRows: Array.from(document.querySelectorAll<HTMLElement>(".text-red-500")).map((e) => e.innerText.trim()).filter((t) => /^Failed/.test(t)).length,
