@@ -80,7 +80,7 @@ const STEPS = ["Your first model", "Meet your AIs", "Ready"];
 // Each step's buttons sit in one bar pinned to the bottom of the window, so
 // the next press is always in view and in the same place, whatever the
 // step holds above it. Buttons only: no sentence goes in the bar.
-const ACTION_BAR = "fixed bottom-0 inset-x-0 z-20 px-6 md:px-10 py-3 bg-[var(--bg-main)] border-t border-[var(--border-subtle)]";
+const ACTION_BAR = "fixed bottom-0 inset-x-0 z-20 px-6 md:px-10 pt-4 pb-6 bg-[var(--bg-main)] border-t border-[var(--border-subtle)]";
 const ACTION_ROW = "mx-auto w-full max-w-3xl flex items-center gap-4";
 
 export default component$(() => {
@@ -624,7 +624,7 @@ export default component$(() => {
         )}
       </header>
 
-      <main class="relative z-10 flex-1 flex flex-col items-center px-6 md:px-10 pb-28">
+      <main class="relative z-10 flex-1 flex flex-col items-center px-6 md:px-10 pb-24">
         <div class="w-full max-w-3xl">
           {/* ---------------- Step 1: first model ---------------- */}
           {step.value === 1 && (
@@ -752,10 +752,6 @@ export default component$(() => {
                           : "Download and continue"}
                 </LiquidMetalButton>
               </div></div>
-              <p class="text-xs text-[var(--text-muted)] max-w-2xl">
-                Used Your Own AI before, with a Flowsta Vault backup? You can restore your AIs and
-                conversations any time from Settings, under Your Flowsta Identity.
-              </p>
             </section>
           )}
 
@@ -801,29 +797,6 @@ export default component$(() => {
                   </div>
                   <p class="mt-2 text-sm text-[var(--text-muted)]" data-testid="welcome-preset-blurb">{DEFAULT_AI_PRESET_LABELS[preset.value].blurb}</p>
                 </div>
-              )}
-
-              {/* One quiet line for someone who already uses Your Own AI on
-                  another computer, shown only when a Vault is running here.
-                  A first-time person with no Vault never sees it. */}
-              {!fromAccount.value && vault.value?.installed && session.value && !session.value.signed_in && (
-                <p class="text-sm text-[var(--text-muted)] mb-4 max-w-2xl" data-testid="welcome-bring-ais">
-                  Used Your Own AI before?{" "}
-                  {vault.value.unlocked ? (
-                    <button
-                      type="button"
-                      disabled={bringing.value}
-                      data-testid="welcome-bring-ais-sign-in"
-                      onClick$={bringMyAis$}
-                      class="underline text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-60"
-                    >
-                      {bringing.value ? "Waiting for your Vault.." : "Sign in to bring your AIs here."}
-                    </button>
-                  ) : (
-                    <span>Unlock your Vault, then sign in to bring your AIs here.</span>
-                  )}
-                  {bringError.value && <span class="block mt-1 text-red-400">{bringError.value}</span>}
-                </p>
               )}
 
               <div class="grid gap-4 sm:grid-cols-3">
@@ -886,14 +859,28 @@ export default component$(() => {
                 )}
               </div>
 
-              <p class="mt-6 text-sm text-[var(--text-secondary)] max-w-2xl" data-testid="welcome-memory-sentence">
-                Your AIs can look through your past conversations. All of that happens on this computer. An online AI is
-                shown only what was found for the question you ask it, and you can turn that off.
-              </p>
-
-              <p class="mt-3 text-sm text-[var(--text-muted)] max-w-2xl">
-                Click Edit on the Your AIs page to change these and other options later.
-              </p>
+              {/* One quiet line for someone who already uses Your Own AI on
+                  another computer, shown only when a Vault is running here.
+                  A first-time person with no Vault never sees it. */}
+              {!fromAccount.value && vault.value?.installed && session.value && !session.value.signed_in && (
+                <p class="mt-5 text-sm text-[var(--text-muted)] max-w-2xl" data-testid="welcome-bring-ais">
+                  Used Your Own AI before?{" "}
+                  {vault.value.unlocked ? (
+                    <button
+                      type="button"
+                      disabled={bringing.value}
+                      data-testid="welcome-bring-ais-sign-in"
+                      onClick$={bringMyAis$}
+                      class="underline text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-60"
+                    >
+                      {bringing.value ? "Waiting for your Vault.." : "Sign in to import your existing AIs."}
+                    </button>
+                  ) : (
+                    <span>Unlock your Vault, then sign in to import your existing AIs.</span>
+                  )}
+                  {bringError.value && <span class="block mt-1 text-red-400">{bringError.value}</span>}
+                </p>
+              )}
 
               <div class={ACTION_BAR}><div class={`${ACTION_ROW} justify-between`}>
                 <button

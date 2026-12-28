@@ -18,6 +18,20 @@ const inView = (testId: string) =>
     return { found: true, ok: r.top >= 0 && r.bottom <= window.innerHeight && !!hit && b.contains(hit), bottom: Math.round(r.bottom), height: window.innerHeight };
   }, testId);
 
+// Nothing of the step is outside the window as it opened: the page has no
+// more height than the window, and every piece of text ends above the bar.
+const nothingToScroll = (buttonId: string) =>
+  browser.execute((id) => {
+    const bar = (document.querySelector(`[data-testid="${id}"]`) as HTMLElement).closest(".fixed") as HTMLElement;
+    const top = bar.getBoundingClientRect().top;
+    const main = document.querySelector("main") as HTMLElement;
+    const low = [...main.querySelectorAll("section > *, section p, section label, section h1, section h2")]
+      .filter((e) => !bar.contains(e) && (e as HTMLElement).offsetParent !== null)
+      .map((e) => Math.round((e as HTMLElement).getBoundingClientRect().bottom));
+    const lowest = Math.max(0, ...low);
+    return { ok: lowest <= top && document.documentElement.scrollHeight <= window.innerHeight, lowest, barTop: Math.round(top), page: document.documentElement.scrollHeight, window: window.innerHeight };
+  }, buttonId);
+
 describe("launch", () => {
   it("a fresh profile lands on the welcome screen", async () => {
     const title = await $('[data-testid="welcome-title"]');
@@ -158,6 +172,9 @@ describe("a model for agent work beside the first", () => {
     console.log(`e2e: step 1 button in view: ${JSON.stringify(fit)}; cards above it: ${cards}`);
     expect(fit.ok).toBe(true);
     expect(cards).toBe(true);
+    const whole1 = await nothingToScroll("welcome-download");
+    console.log(`e2e: step 1 nothing to scroll: ${JSON.stringify(whole1)}`);
+    expect(whole1.ok).toBe(true);
     await shot("03c-agent-offer");
   });
 
@@ -216,6 +233,9 @@ describe("step 2: meet your AIs", () => {
     });
     console.log(`e2e: step 2 AI cards whole above the button: ${names2}`);
     expect(names2).toBe(true);
+    const whole2 = await nothingToScroll("welcome-next");
+    console.log(`e2e: step 2 nothing to scroll: ${JSON.stringify(whole2)}`);
+    expect(whole2.ok).toBe(true);
     await shot("04-meet-your-ais");
     const names = await browser.execute(() =>
       [...document.querySelectorAll('[data-testid="welcome-ai-card"] input')].map((i) => (i as HTMLInputElement).value),
@@ -224,14 +244,10 @@ describe("step 2: meet your AIs", () => {
     for (const n of names) expect(n.length).toBeGreaterThan(0);
   });
 
-  it("says once, in plain words, what memory does and where it happens", async () => {
-    const said = await browser.execute(() => [...document.querySelectorAll('[data-testid="welcome-memory-sentence"]')].map((p) => (p as HTMLElement).innerText.replace(/\s+/g, " ").trim()));
-    expect(said.length).toBe(1);
-    expect(said[0]).toContain("Your AIs can look through your past conversations.");
-    expect(said[0]).toContain("on this computer");
-    expect(said[0]).toContain("you can turn that off");
-    // Nothing on the step asks about memory: no switch, no box to answer.
+  it("asks nothing about memory", async () => {
+    // No switch, no box to answer, and no paragraph to read before going on.
     expect(await $('[data-testid="memory-download"]').isExisting()).toBe(false);
+    expect(await $('[data-testid="welcome-memory-sentence"]').isExisting()).toBe(false);
   });
 
   it("shows the Work set first, applied by itself, and swaps the AIs on pick", async () => {
@@ -358,6 +374,9 @@ describe("step 3: ready", () => {
     await next.click();
     await (await $('[data-testid="welcome-finish"]')).waitForDisplayed({ timeout: 30_000 });
     await browser.waitUntil(async () => (await inView("welcome-finish")).ok, { timeout: 15_000, timeoutMsg: "step 3's button is not in view without scrolling" });
+    const whole3 = await nothingToScroll("welcome-finish");
+    console.log(`e2e: step 3 nothing to scroll: ${JSON.stringify(whole3)}`);
+    expect(whole3.ok).toBe(true);
     await shot("07-ready");
   });
 });
