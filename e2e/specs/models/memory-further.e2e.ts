@@ -7,8 +7,11 @@
 // found. Saying it in other words does the same. Any other message is an
 // ordinary message and the offer is gone.
 //
-// Launch with a slow reading speed, in tokens a second:
-//   YOAI_TEST_READ_SPEED=30
+// Launch with a very slow reading speed, in tokens a second, so that the
+// wait holds one or two of the few related exchanges a question finds
+// (at 30 all four of a question's related exchanges fitted, and nothing
+// was held back to look further into):
+//   YOAI_TEST_READ_SPEED=6
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { waitForChat, ask, waitForReplyDone, invoke, shot } from "./_helpers";
@@ -63,6 +66,13 @@ const ASKS = [
   "What did we decide about opening a second shop in Rosedale?",
   "Which accountant did we switch to after Bellamy?",
   "What price did we set for the Croissant Loaf?",
+  // More of the same: each test asks until one is offered, and a question
+  // asked in an earlier test now finds that earlier asking first (the
+  // reply uses it, and nothing is offered), so the later tests need
+  // questions of their own.
+  "What delivery fee did we agree for orders going to the next town?",
+  "Which new oven did we decide to buy, and what did it cost?",
+  "What did we decide to charge for the Saturday delivery slot?",
 ];
 
 /** Ask in a new conversation until a reply is offered "Look further";
@@ -81,7 +91,14 @@ async function untilOffered(): Promise<{ question: string; given: number; found:
       expect(await (await offer()).isExisting()).toBe(false);
       continue;
     }
-    expect(s.closest_only).toBe(true);
+    // Everything related that was found fitted the wait (memory gives only
+    // what is itself related, so a question can find few): nothing was
+    // held back and there is nothing further to offer. The next question.
+    if (s.closest_only !== true) {
+      expect(s.given).toBe(s.found);
+      expect(await (await offer()).isExisting()).toBe(false);
+      continue;
+    }
     expect(s.given!).toBeLessThan(s.found!);
     if (await (await offer()).isExisting()) return { question, given: s.given!, found: s.found! };
   }
