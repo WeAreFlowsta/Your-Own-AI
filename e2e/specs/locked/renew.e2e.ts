@@ -37,8 +37,11 @@ describe("a sign-in that ran out, with the Vault open", () => {
 
     await authStore("set", ["refresh_token", "ended.by.test"]);
     await authStore("set", ["expires_at", 0]);
-    // The models list is one of the callers that needs the sign-in.
-    await invokeLong("list_online_models", {}, 120_000).catch((e) => console.log(`e2e: renew | the models list said: ${String(e).slice(0, 120)}`));
+    // The plan's usage is one of the calls that need the sign-in (the
+    // models list is public, and the app's own session read comes on its
+    // own timer: neither is waited for).
+    const usage = await invokeLong("flowsta_usage", {}, 180_000).then(() => "answered", (e) => `said: ${String(e).slice(0, 120)}`);
+    console.log(`e2e: renew | the usage call ${usage}`);
     let after = "";
     await browser.waitUntil(async () => {
       after = ((await authStore("get", ["refresh_token"])) as string | null) ?? "";
