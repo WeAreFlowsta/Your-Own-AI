@@ -12,6 +12,7 @@ import LiquidMetalButton from "./LiquidMetalButton";
 import { ActionIcon } from "./ActionIcon";
 import { AgentDiffBlock } from "./AgentDiffBlock";
 import type { AgentPermission } from "../types";
+import { alwaysTick } from "../utils/alwaysLabel";
 
 interface AgentPermissionCardProps {
   permission: AgentPermission;
@@ -96,17 +97,14 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
     });
 
     const alwaysOption = permission.options.find((o) => o.kind === "allow_always" && o.optionId !== "enable-always-approve");
-    // What "don't ask again" will really cover, said as it is. A download
-    // from one site is kept by site (the app keeps it); for any other
-    // command the helper remembers the command, not everything like it.
+    // What the tick will really cover, said as it is (alwaysLabel.ts).
     const site = permission.downloadHost;
-    const alwaysLabel = site
-      ? `Always allow downloads from ${site} in this project`
-      : alwaysOption?.name.toLowerCase().includes("session")
-        ? "Always allow edits this session"
-        : permission.command
-          ? "Always allow this exact command in this project"
-          : "Always allow this in this project";
+    const tick = alwaysTick({
+      command: permission.command,
+      downloadHost: site,
+      sessionOnly: alwaysOption?.name.toLowerCase().includes("session"),
+    });
+    const alwaysLabel = tick.label;
 
     const expired = permission.state === "expired";
     const allowed =
@@ -217,7 +215,7 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
             </div>
           )}
 
-          {(alwaysOption || site) && (
+          {(alwaysOption || site) && !tick.none && (
             // A real control, not a footnote: big box, full-row hit target,
             // and a visible checked state - the small default box was easy
             // to miss and hard to hit.

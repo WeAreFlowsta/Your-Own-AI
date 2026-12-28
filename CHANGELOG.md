@@ -50,6 +50,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **A turn's line says where its helpers ran**, now with "on your server".
 - **A request to run a command is one card.** It was shown twice with Detailed on: in the work and above the message box. It is above the message box now, and the work shows where it is waiting.
 - **Always allow downloads from a site.** When a command only downloads from one site, the card offers "Always allow downloads from (the site) in this project", and later downloads from it run without a card. Before, the tick remembered one exact command, so the next address asked again. The Permissions menu lists the sites, each with "Ask again".
+- **The tick on a request says what it covers**: "Always allow this exact command in this project", or, for a script handed to Python, "Always allow Python scripts in this project", because every later script is then allowed. Where the reach cannot be told, there is no tick.
 - A request no longer says "Auto stopped here" while permissions are set to Ask.
 
 ### Replies
