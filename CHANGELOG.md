@@ -13,6 +13,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Mistral Large 4 online**, from Mistral AI in France and run in the EU. (Online models)
 - **"More detail" under a reply**, and Response Length renamed Short, Balanced and Detailed. (Replies)
 - **Memory keeps unrelated past conversations out of a reply.** (Memory)
+- **In a project, a frontier model can lead while your own computer or server does the file changes, builds and tests.** (Projects)
 
 ### Updates
 - **Updates install on Fedora 45 again.** Fedora's package tool now
@@ -32,6 +33,11 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **"Projects helper: Installing..." no longer stays on screen** while an update waits. The helper for the new version had been fetched; the row was never told.
 - **The same for the NVIDIA engine** fetched ahead of an update: its row ends with "Ready for the update".
 - **Updates install on Fedora Silverblue and other image-based systems** (Kinoite, Bazzite and the like). The system there is read-only, so "Restart to update" asked for the password and failed every time. The button now reads "Install update": the new version is put in place with the system's own tool, Your Own AI stays open, and it says "Restart your computer to finish". To get this version on such a system, install it once by hand: `rpm-ostree install --uninstall=your-own-ai ./Your.Own.AI-<version>-Linux.rpm`, then restart the computer.
+
+### Projects
+- **A frontier model leads a project and your own hardware does the rest.** With an online model leading, the helpers that change files, build and test now run on this computer or your own server when a model there is strong enough for it, free and private; the online model keeps the planning and the hard parts. Before, only helpers that read and search could run on your hardware. Where no model qualifies, nothing changes. "Project work runs on" in Settings decides between this computer and your server.
+- **Reading helpers use your server too**, before anything online, when this computer cannot take them.
+- **A turn's line says where its helpers ran**, now with "on your server".
 
 ### Replies
 - **"More detail" under a reply.** When an answer is shorter than you wanted, one press asks the same question again for a fuller answer. It applies to that one reply; the AI's own length stays as you set it.

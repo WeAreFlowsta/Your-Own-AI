@@ -1727,10 +1727,130 @@ pub async fn device_subagents_enabled(app: &AppHandle) -> bool {
     if store_pref(app, "routingProjectDeviceSubagents").as_deref() == Some("0") {
         return false;
     }
+    if store_pref(app, "projectServerPref").as_deref() != Some("device") && worker_server_pick(app).is_some() {
+        return true;
+    }
     crate::fit::assess(app)
         .await
         .iter()
-        .any(|f| crate::model_caps::agent_caps(&f.name) >= 6 && agent_ready(f))
+        .any(|f| crate::model_caps::agent_caps(&f.name) >= DEVICE_WORKER_BAR && agent_ready(f))
+}
+
+/// The agent grade a model on the person's own hardware needs before the
+/// HANDS-ON steps of a project (file changes, builds, tests) are given to
+/// it. Reading and searching ask for 6; changing files asks for more, since
+/// a wrong edit costs more than a wrong search. First figure (2026-12-28),
+/// to be set from real project runs.
+pub const HANDS_BAR: u8 = 8;
+
+/// Where a hands-on helper runs on the person's own hardware.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HandsPlace {
+    Device(String),
+    Server(String),
+}
+
+/// Which of the person's own machines takes a hands-on helper, from what
+/// each can offer now (a model at `HANDS_BAR` or above, with its grade) and
+/// Settings > Routing "Project work runs on". On Auto the stronger model
+/// wins and this computer wins a tie (no trip over the network). None =
+/// neither qualifies: the helper takes the leader's route, as before.
+pub(crate) fn hands_place(pref: ServerPref, device: Option<(String, u8)>, server: Option<(String, u8)>) -> Option<HandsPlace> {
+    let device = device.filter(|(_, g)| *g >= HANDS_BAR);
+    let server = server.filter(|(_, g)| *g >= HANDS_BAR);
+    match pref {
+        ServerPref::Device => device.map(|(m, _)| HandsPlace::Device(m)),
+        ServerPref::Server => server.map(|(m, _)| HandsPlace::Server(m)),
+        ServerPref::Auto => match (device, server) {
+            (Some((d, dg)), Some((s, sg))) => Some(if sg > dg { HandsPlace::Server(s) } else { HandsPlace::Device(d) }),
+            (Some((d, _)), None) => Some(HandsPlace::Device(d)),
+            (None, Some((s, _))) => Some(HandsPlace::Server(s)),
+            (None, None) => None,
+        },
+    }
+}
+
+/// The model on this computer a hands-on helper would use: graded at
+/// `HANDS_BAR` or above for agent work, a fast fit here, not paused. The
+/// loaded model wins among equals, so no load is paid for nothing.
+pub(crate) async fn hands_local_pick(app: &AppHandle, loaded: Option<&str>) -> Option<(String, u8)> {
+    let paused = paused_models(app);
+    crate::fit::assess(app)
+        .await
+        .iter()
+        .filter(|f| !paused.contains(&f.name) && f.agent_template_ok && agent_ready(f))
+        // Bounded by size, as every local grade is: a small model named
+        // for coding is not given a project's file changes on its name.
+        // A file whose size the header cannot tell gets no ceiling from
+        // `size_capped`, so it is left out here.
+        .filter(|f| f.params_b > 0.0)
+        .map(|f| (f.name.clone(), size_capped(crate::model_caps::agent_caps(&f.name), f.params_b)))
+        .filter(|(_, g)| *g >= HANDS_BAR)
+        .max_by_key(|(name, g)| (*g, loaded == Some(name.as_str())))
+}
+
+/// The model on the person's own server a hands-on helper would use: a
+/// family we recognize, graded at `HANDS_BAR` or above. From the cached
+/// list; whether the server answers is asked per call.
+pub(crate) fn hands_server_pick(app: &AppHandle) -> Option<(String, u8)> {
+    let (ext_models, _) = crate::engine::external_models_cached(app);
+    best_agent_external(&ext_models, HANDS_BAR)
+}
+
+/// The agent grade reading and searching helpers ask of a model.
+pub const DEVICE_WORKER_BAR: u8 = 6;
+
+/// The model on the person's own server a reading and searching helper
+/// would use when this computer cannot take it.
+pub(crate) fn worker_server_pick(app: &AppHandle) -> Option<(String, u8)> {
+    let (ext_models, _) = crate::engine::external_models_cached(app);
+    best_agent_external(&ext_models, DEVICE_WORKER_BAR)
+}
+
+/// The server's best model for agent work at `bar` or above. A name we do
+/// not recognize is never given a project's work on its name alone, and
+/// the grade is bounded by the size the name states, as a local file's is
+/// by its header ("Qwen2.5-Coder-1.5B" is a coder by name and too small to
+/// be given file changes). For hands-on work a name that states no size
+/// is left out.
+fn best_agent_external(models: &[String], bar: u8) -> Option<(String, u8)> {
+    models
+        .iter()
+        .filter(|id| crate::model_caps::known_caps(id).is_some())
+        .filter_map(|id| {
+            let size = params_b_in_name(id);
+            if bar >= HANDS_BAR && size <= 0.0 {
+                return None;
+            }
+            Some((id.clone(), size_capped(crate::model_caps::agent_caps(id), size)))
+        })
+        .filter(|(_, g)| *g >= bar)
+        .max_by_key(|(_, g)| *g)
+}
+
+/// The parameter count a model's name states, in billions: the largest
+/// "<number>B" part ("Qwen3-Coder-30B-A3B" is 30; the "A3B" is the active
+/// share and "E4B" an edition, neither a size). 0 when the name states none.
+pub(crate) fn params_b_in_name(name: &str) -> f64 {
+    name.to_lowercase()
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+        .filter_map(|part| part.strip_suffix('b')?.parse::<f64>().ok())
+        .filter(|n| n.is_finite() && *n > 0.0 && *n < 2000.0)
+        .fold(0.0, f64::max)
+}
+
+/// Where hands-on helpers would run when a project session opens, or None
+/// when the switch is off or nothing on the person's own hardware
+/// qualifies (then they inherit the leader's model, as before).
+pub async fn hands_place_at_open(app: &AppHandle) -> Option<HandsPlace> {
+    if store_pref(app, "routingProjectDeviceSubagents").as_deref() == Some("0") {
+        return None;
+    }
+    let pref = server_pref(store_pref(app, "projectServerPref").as_deref());
+    let loaded = app.state::<crate::llm::LLMState>().first().current_model.lock().await.clone();
+    let device = if pref == ServerPref::Server { None } else { hands_local_pick(app, loaded.as_deref()).await };
+    let server = if pref == ServerPref::Device { None } else { hands_server_pick(app) };
+    hands_place(pref, device, server)
 }
 
 /// A slot preference from the Rust-readable settings store (mirrored there
@@ -4339,6 +4459,53 @@ mod tests {
         // The live web's bar is Balanced's; it never decides on grades.
         assert_eq!(threshold_for("hard"), threshold_for("balanced"));
         assert!(!local_wins("hard", 10, 1));
+    }
+
+    #[test]
+    fn hands_on_work_goes_to_the_stronger_of_the_persons_own_machines() {
+        let d = |g| Some(("Ornith.gguf".to_string(), g));
+        let s = |g| Some(("qwen3.8-27b".to_string(), g));
+        let device = Some(HandsPlace::Device("Ornith.gguf".to_string()));
+        let server = Some(HandsPlace::Server("qwen3.8-27b".to_string()));
+        // Nothing at the bar: the leader keeps the work.
+        assert_eq!(hands_place(ServerPref::Auto, d(7), s(7)), None);
+        assert_eq!(hands_place(ServerPref::Auto, None, None), None);
+        // One qualifies.
+        assert_eq!(hands_place(ServerPref::Auto, d(8), s(7)), device);
+        assert_eq!(hands_place(ServerPref::Auto, d(6), s(8)), server);
+        // Both: the stronger, and this computer on a tie.
+        assert_eq!(hands_place(ServerPref::Auto, d(8), s(9)), server);
+        assert_eq!(hands_place(ServerPref::Auto, d(8), s(8)), device);
+        // The person's word: never the other machine.
+        assert_eq!(hands_place(ServerPref::Device, d(7), s(9)), None);
+        assert_eq!(hands_place(ServerPref::Device, d(8), s(9)), device);
+        assert_eq!(hands_place(ServerPref::Server, d(9), s(8)), server);
+        assert_eq!(hands_place(ServerPref::Server, d(9), None), None);
+    }
+
+    #[test]
+    fn a_server_model_takes_hands_on_work_only_when_recognized_and_at_the_bar() {
+        let models = vec![
+            "mystery.bin".to_string(),
+            "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf".to_string(),
+            "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf".to_string(),
+        ];
+        let (id, grade) = best_agent_external(&models, HANDS_BAR).unwrap();
+        assert_eq!(id, "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf");
+        assert!(grade >= HANDS_BAR);
+        // A name we do not recognize is never trusted with file changes,
+        // nor is a recognized model below the bar.
+        assert!(best_agent_external(&["mystery.bin".to_string()], DEVICE_WORKER_BAR).is_none());
+        // A coder by name, too small for file changes; and one that states
+        // no size at all.
+        assert_eq!(params_b_in_name("Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf"), 30.0);
+        assert_eq!(params_b_in_name("Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf"), 1.5);
+        assert_eq!(params_b_in_name("gemma-4-E4B-it-Q4_K_M.gguf"), 0.0);
+        assert_eq!(params_b_in_name("devstral-latest"), 0.0);
+        assert!(best_agent_external(&["Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf".to_string()], HANDS_BAR).is_none());
+        assert!(best_agent_external(&["devstral-latest".to_string()], HANDS_BAR).is_none());
+        assert!(best_agent_external(&["devstral-latest".to_string()], DEVICE_WORKER_BAR).is_some());
+        assert!(best_agent_external(&["Ministral-3-8B-Instruct-2512-Q4_K_M.gguf".to_string()], HANDS_BAR).is_none());
     }
 
     #[test]
