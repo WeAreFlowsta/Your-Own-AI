@@ -466,6 +466,15 @@ pub async fn models_disk_info(app_handle: AppHandle) -> Result<ModelsDiskInfo, S
     let dir = get_models_dir(&app_handle)?;
     log::info!("[models] disk info requested - dir {}", dir.display());
     let (free, total) = disk_space_for(&dir).unwrap_or((0, 0));
+    // Test builds only: room on the models drive to pretend, in GB, so the
+    // welcome step can be seen as on a computer with space for two models.
+    #[cfg(feature = "e2e")]
+    let free = std::env::var("YOAI_TEST_PRETEND_FREE_GB")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| *v > 0.0)
+        .map(|gb| (gb * 1e9) as u64)
+        .unwrap_or(free);
     let is_custom = app_handle
         .store("settings.json")
         .ok()
@@ -5761,6 +5770,41 @@ fn get_gpu_info() -> (Option<String>, Option<f64>) {
     (Some(name), Some(biggest_gb))
 }
 
+/// Test builds only: a graphics card memory size to pretend, in GB
+/// (`YOAI_TEST_PRETEND_VRAM_GB`), so the welcome step and the catalog can
+/// be seen as on a computer with a larger card. It changes what is
+/// recommended, never how a model is loaded. Always `None` in a release.
+pub(crate) fn pretend_vram_gb() -> Option<f64> {
+    #[cfg(feature = "e2e")]
+    {
+        std::env::var("YOAI_TEST_PRETEND_VRAM_GB")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| *v > 0.0)
+    }
+    #[cfg(not(feature = "e2e"))]
+    {
+        None
+    }
+}
+
+/// Test builds only: a main memory size to pretend, in GB
+/// (`YOAI_TEST_PRETEND_RAM_GB`), beside `pretend_vram_gb`: a larger card
+/// is only recommended for when the computer's memory can stage the file.
+pub(crate) fn pretend_ram_gb() -> Option<f64> {
+    #[cfg(feature = "e2e")]
+    {
+        std::env::var("YOAI_TEST_PRETEND_RAM_GB")
+            .ok()
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| *v > 0.0)
+    }
+    #[cfg(not(feature = "e2e"))]
+    {
+        None
+    }
+}
+
 /**
  * Get system information (RAM, CPU, OS, GPU, VRAM)
  */
@@ -5776,6 +5820,10 @@ pub fn get_system_info() -> Result<SystemInfo, String> {
     let total_memory_gb = total_memory as f64 / (1024_f64.powi(3));
     let used_memory_gb = used_memory as f64 / (1024_f64.powi(3));
     let available_memory_gb = available_memory_bytes() as f64 / (1024_f64.powi(3));
+    let (total_memory_gb, available_memory_gb) = match pretend_ram_gb() {
+        Some(gb) => (gb, gb * 0.85),
+        None => (total_memory_gb, available_memory_gb),
+    };
     
     // Get GPU info via Vulkan. Apple Silicon has NO Vulkan (get_gpu_info
     // returns nothing there), but its GPU shares unified memory - so report
@@ -5795,6 +5843,10 @@ pub fn get_system_info() -> Result<SystemInfo, String> {
     );
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     let (gpu_name, total_vram_gb) = get_gpu_info();
+    let (gpu_name, total_vram_gb) = match pretend_vram_gb() {
+        Some(gb) => (Some(gpu_name.unwrap_or_else(|| "Test graphics card".to_string())), Some(gb)),
+        None => (gpu_name, total_vram_gb),
+    };
     // How many discrete cards the engine last saw (0 until a probe ran).
     let gpu_count = discrete_card_count();
 

@@ -7,6 +7,17 @@ import { SHOTS } from "../../wdio.conf";
 
 const shot = (name: string) => browser.saveScreenshot(resolve(SHOTS, `${name}.png`));
 
+// The step's main button is wholly inside the window as it opened: nothing
+// to scroll for before the next press.
+const inView = (testId: string) =>
+  browser.execute((id) => {
+    const b = document.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
+    if (!b) return { found: false, ok: false, bottom: 0, height: window.innerHeight };
+    const r = b.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { found: true, ok: r.top >= 0 && r.bottom <= window.innerHeight && !!hit && b.contains(hit), bottom: Math.round(r.bottom), height: window.innerHeight };
+  }, testId);
+
 describe("launch", () => {
   it("a fresh profile lands on the welcome screen", async () => {
     const title = await $('[data-testid="welcome-title"]');
@@ -133,6 +144,20 @@ describe("a model for agent work beside the first", () => {
       await browser.waitUntil(async () => !(await (await $('[data-testid="welcome-download"]')).getText()).includes("both"), { timeout: 10_000, timeoutMsg: "unticking did not change the button" });
       await box.click();
     }
+    // One model or two, the button is in view without scrolling, and so is
+    // everything a person reads before pressing it.
+    await browser.execute(() => window.scrollTo(0, 0));
+    // (The app's own start-up notices pass over the page for a moment.)
+    await browser.waitUntil(async () => (await inView("welcome-download")).ok, { timeout: 30_000, timeoutMsg: "step 1's button is not in view without scrolling" });
+    const fit = await inView("welcome-download");
+    const cards = await browser.execute(() => {
+      const els = [...document.querySelectorAll('[data-testid="welcome-recommended"], [data-testid="welcome-agent-take"]')] as HTMLElement[];
+      const bar = (document.querySelector('[data-testid="welcome-download"]') as HTMLElement).getBoundingClientRect().top;
+      return els.every((e) => e.getBoundingClientRect().bottom <= bar);
+    });
+    console.log(`e2e: step 1 button in view: ${JSON.stringify(fit)}; cards above it: ${cards}`);
+    expect(fit.ok).toBe(true);
+    expect(cards).toBe(true);
     await shot("03c-agent-offer");
   });
 
@@ -181,6 +206,16 @@ describe("step 2: meet your AIs", () => {
       timeout: 60_000,
       timeoutMsg: "the three AI cards never appeared on step 2",
     });
+    await browser.execute(() => window.scrollTo(0, 0));
+    // (The button is held for a moment while the set is applied.)
+    await browser.waitUntil(async () => (await inView("welcome-next")).ok, { timeout: 15_000, timeoutMsg: "step 2's button is not in view without scrolling" });
+    // The three AIs are in view whole: picture, name and personality.
+    const names2 = await browser.execute(() => {
+      const bar = (document.querySelector('[data-testid="welcome-next"]') as HTMLElement).getBoundingClientRect().top;
+      return [...document.querySelectorAll('[data-testid="welcome-ai-card"]')].every((i) => (i as HTMLElement).getBoundingClientRect().bottom <= bar);
+    });
+    console.log(`e2e: step 2 AI cards whole above the button: ${names2}`);
+    expect(names2).toBe(true);
     await shot("04-meet-your-ais");
     const names = await browser.execute(() =>
       [...document.querySelectorAll('[data-testid="welcome-ai-card"] input')].map((i) => (i as HTMLInputElement).value),
@@ -312,5 +347,17 @@ describe("step 2: changing a personality", () => {
     await second.click();
     await browser.waitUntil(async () => (await change.getText()).includes(label), { timeout: 15_000, timeoutMsg: `the card never showed personality ${label}` });
     await shot("06-personality-changed");
+  });
+});
+
+describe("step 3: ready", () => {
+  it("the last press is in view, like the ones before it", async () => {
+    await browser.execute(() => window.scrollTo(0, 0));
+    const next = await $('[data-testid="welcome-next"]');
+    await next.waitForEnabled({ timeout: 30_000 });
+    await next.click();
+    await (await $('[data-testid="welcome-finish"]')).waitForDisplayed({ timeout: 30_000 });
+    await browser.waitUntil(async () => (await inView("welcome-finish")).ok, { timeout: 15_000, timeoutMsg: "step 3's button is not in view without scrolling" });
+    await shot("07-ready");
   });
 });

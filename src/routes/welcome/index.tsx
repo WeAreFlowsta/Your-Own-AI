@@ -77,6 +77,11 @@ const FACES: { name: string; path: string }[] = (() => {
 const COLORS = THUMBNAIL_GALLERY.filter((t) => t.group === "colors" || t.group === "gradients");
 
 const STEPS = ["Your first model", "Meet your AIs", "Ready"];
+// Each step's buttons sit in one bar pinned to the bottom of the window, so
+// the next press is always in view and in the same place, whatever the
+// step holds above it. Buttons only: no sentence goes in the bar.
+const ACTION_BAR = "fixed bottom-0 inset-x-0 z-20 px-6 md:px-10 py-3 bg-[var(--bg-main)] border-t border-[var(--border-subtle)]";
+const ACTION_ROW = "mx-auto w-full max-w-3xl flex items-center gap-4";
 
 export default component$(() => {
   const nav = useNavigate();
@@ -538,6 +543,16 @@ export default component$(() => {
     (companion.kind === "second" ? `${companion.familyName} ${companion.variant.parameterCount}` : null);
   const showAgent = !recommended.pending && agentLabel !== null && (companion.kind === "second" || !!agentQueued.value || !!agentDone.value);
   const agentTicked = started ? !!agentQueued.value : wantAgent.value;
+  const firstState = ready.value
+    ? "Ready"
+    : downloading.value
+      ? `Downloading${pct !== null ? ` · ${pct}%` : ""}`
+      : `${recommended.variant.size} GB download`;
+  const firstStateCls = ready.value
+    ? "border-green-600/40 bg-green-500/10 text-green-500"
+    : downloading.value
+      ? "border-[var(--bg-button-primary)] bg-[var(--bg-main)] text-[var(--text-primary)]"
+      : "border-[var(--border-subtle)] bg-[var(--bg-main)] text-[var(--text-secondary)]";
   const personalities = WIZARD_PERSONALITY_IDS
     .map((id) => bundledArchetypes.find((a) => a.id === id))
     .filter((a): a is NonNullable<typeof a> => !!a);
@@ -557,7 +572,8 @@ export default component$(() => {
       <header class="relative z-10 flex items-center justify-between gap-4 px-6 md:px-10 py-5">
         <img src={theme.value === "dark" ? logoLight : logo} alt="Your Own AI" width={160} height={40} class="h-8 w-auto" />
         <ol class="hidden sm:flex items-center gap-3 text-xs">
-          {STEPS.map((label, i) => {
+          {STEPS.map((step1, i) => {
+            const label = i === 0 && showAgent ? "Your first models" : step1;
             const n = (i + 1) as 1 | 2 | 3;
             const done = step.value > n || (n === 3 && ready.value);
             const current = step.value === n;
@@ -582,10 +598,17 @@ export default component$(() => {
         </ol>
         {(downloading.value || ready.value) && (
           <div data-testid="welcome-progress" class="flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 text-xs">
-            {ready.value ? (
+            {ready.value && agentQueued.value && agentPct.value !== null && !agentDone.value ? (
+              <>
+                <span class="inline-block w-2 h-2 rounded-full bg-[var(--highlight-solid)] animate-pulse" />
+                <span>
+                  {agentQueued.value.label} · {agentPct.value}% · 2 of 2
+                </span>
+              </>
+            ) : ready.value ? (
               <>
                 <LuCheck class="w-3.5 h-3.5 text-green-500" />
-                <span>{downloadLabel.value} ready</span>
+                <span>{agentDone.value ? "Both models ready" : `${downloadLabel.value} ready`}</span>
               </>
             ) : (
               <>
@@ -593,6 +616,7 @@ export default component$(() => {
                 <span>
                   {downloadLabel.value}
                   {pct !== null ? ` · ${pct}%` : ""}
+                  {agentQueued.value ? " · 1 of 2" : ""}
                 </span>
               </>
             )}
@@ -600,13 +624,13 @@ export default component$(() => {
         )}
       </header>
 
-      <main class="relative z-10 flex-1 flex flex-col items-center px-6 md:px-10 pb-16">
+      <main class="relative z-10 flex-1 flex flex-col items-center px-6 md:px-10 pb-28">
         <div class="w-full max-w-3xl">
           {/* ---------------- Step 1: first model ---------------- */}
           {step.value === 1 && (
-            <section class="pt-6 md:pt-14">
+            <section class="pt-6">
               <p class="text-sm uppercase tracking-widest text-[var(--text-muted)] mb-3">Step 1 of 3</p>
-              <h1 data-testid="welcome-title" class="font-varela text-3xl md:text-5xl font-bold leading-tight mb-4">
+              <h1 data-testid="welcome-title" class="font-varela text-3xl md:text-4xl font-bold leading-tight mb-4">
                 {showAgent ? "Welcome. Let's get your first models." : "Welcome. Let's get your first model."}
               </h1>
               <p class="text-base md:text-lg text-[var(--text-secondary)] mb-8 max-w-2xl">
@@ -614,94 +638,90 @@ export default component$(() => {
                 {showAgent ? "These are the two we picked for your hardware." : "This is the one we picked for your hardware."}
               </p>
 
-              <div class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 md:p-8 mb-6">
-                <div class="flex items-start justify-between gap-4 flex-wrap">
-                  <div>
-                    <p class="text-xs uppercase tracking-widest text-[var(--text-muted)] mb-1">{showAgent ? "For everyday chat" : "Recommended for this computer"}</p>
-                    <h2 data-testid="welcome-recommended" data-pending={recommended.pending ? "1" : "0"} class="font-varela text-2xl md:text-3xl font-bold">
-                      {recommended.pending ? "One moment.." : modelLabel}
-                    </h2>
-                  </div>
-                  {!recommended.pending && (
-                    <span
-                      data-testid="welcome-model-state"
-                      class={`rounded-full border px-3 py-1 text-xs ${
-                        ready.value
-                          ? "border-green-600/40 bg-green-500/10 text-green-500"
-                          : downloading.value
-                            ? "border-[var(--bg-button-primary)] bg-[var(--bg-main)] text-[var(--text-primary)]"
-                            : "border-[var(--border-subtle)] bg-[var(--bg-main)] text-[var(--text-secondary)]"
-                      }`}
-                    >
-                      {ready.value
-                        ? "Ready"
-                        : downloading.value
-                          ? `Downloading${pct !== null ? ` · ${pct}%` : ""}`
-                          : `${recommended.variant.size} GB download`}
-                    </span>
-                  )}
-                </div>
-                <p class="mt-4 text-sm md:text-base text-[var(--text-secondary)] leading-relaxed">
-                  {recommended.reason}
-                  {companion.kind === "same" && <span data-testid="welcome-agent-same">{" "}It does agent work too.</span>}
-                </p>
-                {downloading.value && pct !== null && (
-                  <div class="mt-4 w-full h-2 rounded-full bg-[var(--bg-main)] border border-[var(--border-subtle)] overflow-hidden">
-                    <div class="h-full highlight-fill transition-all duration-300" style={{ width: `${pct}%` }} />
-                  </div>
-                )}
-                {recommended.tight && (
-                  <p class="mt-3 text-xs text-amber-500">
-                    Expect slow answers on this machine. Online models run at full speed on any computer; they are
-                    an optional paid service, on the Online Models page after this download. Everything offline
-                    stays free.
-                  </p>
-                )}
-              </div>
-
-              {showAgent && (
-                <div data-testid="welcome-agent-card" class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 md:p-8 mb-6">
+              {/* One pick: one wide card with the reason in full. Two picks:
+                  two equal cards side by side, a short line each. */}
+              <div class={showAgent ? "grid gap-4 sm:grid-cols-2 mb-6" : "mb-6"}>
+                <div class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 md:p-8 flex flex-col">
                   <div class="flex items-start justify-between gap-4 flex-wrap">
                     <div>
-                      <p class="text-xs uppercase tracking-widest text-[var(--text-muted)] mb-1">For agent work</p>
-                      <h2 data-testid="welcome-agent-model" class="font-varela text-2xl md:text-3xl font-bold">{agentLabel}</h2>
+                      <p class="text-xs uppercase tracking-widest text-[var(--text-muted)] mb-1">{showAgent ? "For everyday chat" : "Recommended for this computer"}</p>
+                      <h2 data-testid="welcome-recommended" data-pending={recommended.pending ? "1" : "0"} class="font-varela text-2xl md:text-3xl font-bold">
+                        {recommended.pending ? "One moment.." : modelLabel}
+                      </h2>
                     </div>
-                    <span
-                      data-testid="welcome-agent-state"
-                      class={`rounded-full border px-3 py-1 text-xs ${
-                        agentDone.value
-                          ? "border-green-600/40 bg-green-500/10 text-green-500"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-main)] text-[var(--text-secondary)]"
-                      }`}
-                    >
-                      {agentDone.value
-                        ? "Ready"
-                        : agentPct.value !== null
-                          ? `Downloading · ${agentPct.value}%`
-                          : started && agentQueued.value
-                            ? "Downloads next"
-                            : companion.kind === "second"
-                              ? `${companion.variant.size} GB download`
-                              : "Not included"}
-                    </span>
+                    {!recommended.pending && !showAgent && (
+                      <span data-testid="welcome-model-state" class={`rounded-full border px-3 py-1 text-xs ${firstStateCls}`}>{firstState}</span>
+                    )}
                   </div>
                   <p class="mt-4 text-sm md:text-base text-[var(--text-secondary)] leading-relaxed">
-                    Uses tools and works in your folders, step by step.
+                    {showAgent
+                      ? recommended.hasGPU
+                        ? "Runs on your graphics card, so answers come fast."
+                        : "Runs on your processor: good for everyday chat."
+                      : recommended.reason}
+                    {companion.kind === "same" && <span data-testid="welcome-agent-same">{" "}It does agent work too.</span>}
                   </p>
-                  {!agentDone.value && agentPct.value === null && (
-                    <label class="mt-4 inline-flex items-center gap-2 text-sm text-[var(--text-primary)] cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        data-testid="welcome-agent-take"
-                        class="w-4 h-4 accent-[var(--bg-button-primary)]"
-                        checked={agentTicked}
-                        onChange$={(_, el) => toggleAgent$(el.checked)}
-                      />
-                      Get this one too
-                    </label>
+                  {downloading.value && pct !== null && (
+                    <div class="mt-4 w-full h-2 rounded-full bg-[var(--bg-main)] border border-[var(--border-subtle)] overflow-hidden">
+                      <div class="h-full highlight-fill transition-all duration-300" style={{ width: `${pct}%` }} />
+                    </div>
+                  )}
+                  {showAgent && !recommended.pending && (
+                    <div class="mt-auto pt-6 flex items-center min-h-[3.25rem]">
+                      <span data-testid="welcome-model-state" class={`rounded-full border px-3 py-1 text-xs ${firstStateCls}`}>{firstState}</span>
+                    </div>
+                  )}
+                  {recommended.tight && (
+                    <p class="mt-3 text-xs text-amber-500">
+                      Expect slow answers on this machine. Online models run at full speed on any computer; they are
+                      an optional paid service, on the Online Models page after this download. Everything offline
+                      stays free.
+                    </p>
                   )}
                 </div>
-              )}
+
+                {showAgent && (
+                  <div data-testid="welcome-agent-card" class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 md:p-8 flex flex-col">
+                    <p class="text-xs uppercase tracking-widest text-[var(--text-muted)] mb-1">For agent work</p>
+                    <h2 data-testid="welcome-agent-model" class="font-varela text-2xl md:text-3xl font-bold">{agentLabel}</h2>
+                    <p class="mt-4 text-sm md:text-base text-[var(--text-secondary)] leading-relaxed">
+                      Uses tools and works in your folders, step by step.
+                    </p>
+                    <div class="mt-auto pt-6 flex items-center justify-between gap-4 flex-wrap min-h-[3.25rem]">
+                      <span
+                        data-testid="welcome-agent-state"
+                        class={`rounded-full border px-3 py-1 text-xs ${
+                          agentDone.value
+                            ? "border-green-600/40 bg-green-500/10 text-green-500"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-main)] text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {agentDone.value
+                          ? "Ready"
+                          : agentPct.value !== null
+                            ? `Downloading · ${agentPct.value}%`
+                            : started && agentQueued.value
+                              ? "Downloads next"
+                              : companion.kind === "second"
+                                ? `${companion.variant.size} GB download`
+                                : "Not included"}
+                      </span>
+                      {!agentDone.value && agentPct.value === null && (
+                        <label class="inline-flex items-center gap-2 text-sm text-[var(--text-primary)] cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            data-testid="welcome-agent-take"
+                            class="w-4 h-4 accent-[var(--bg-button-primary)]"
+                            checked={agentTicked}
+                            onChange$={(_, el) => toggleAgent$(el.checked)}
+                          />
+                          Get this one too
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {error.value && (
                 <div class="mb-6 p-4 rounded-xl border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/30 flex items-start gap-3">
@@ -713,7 +733,7 @@ export default component$(() => {
                 </div>
               )}
 
-              <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-4">
+              <div class={ACTION_BAR}><div class={`${ACTION_ROW} justify-end`}>
                 <LiquidMetalButton
                   onClick$={downloadAndContinue$}
                   disabled={!!recommended.pending}
@@ -731,8 +751,8 @@ export default component$(() => {
                           ? "Download both and continue"
                           : "Download and continue"}
                 </LiquidMetalButton>
-              </div>
-              <p class="mt-8 text-xs text-[var(--text-muted)] max-w-2xl">
+              </div></div>
+              <p class="text-xs text-[var(--text-muted)] max-w-2xl">
                 Used Your Own AI before, with a Flowsta Vault backup? You can restore your AIs and
                 conversations any time from Settings, under Your Flowsta Identity.
               </p>
@@ -741,9 +761,9 @@ export default component$(() => {
 
           {/* ---------------- Step 2: meet your AIs ---------------- */}
           {step.value === 2 && (
-            <section class="pt-6 md:pt-10">
+            <section class="pt-6">
               <p class="text-sm uppercase tracking-widest text-[var(--text-muted)] mb-3">Step 2 of 3</p>
-              <h1 class="font-varela text-3xl md:text-5xl font-bold leading-tight mb-3">
+              <h1 class="font-varela text-3xl md:text-4xl font-bold leading-tight mb-3">
                 {fromAccount.value ? "Your AIs are here." : "Meet your AIs."}
               </h1>
               {fromAccount.value ? (
@@ -751,9 +771,36 @@ export default component$(() => {
                   They came from {fromAccount.value.device ?? "your other computer"}, with their names and pictures. Their conversations follow.
                 </p>
               ) : (
-                <p class="text-base md:text-lg text-[var(--text-secondary)] mb-6 max-w-2xl">
-                  You start with three. Which set?
-                </p>
+                <div class="mb-5">
+                  {/* The set is one small choice; the AIs below are the step. */}
+                  <div class="flex items-center gap-4 flex-wrap">
+                    <p class="text-base md:text-lg text-[var(--text-secondary)]">You start with three. Which set?</p>
+                    <div class="inline-flex rounded-full border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1">
+                      {(["work", "personal"] as DefaultAiPreset[]).map((k) => {
+                        const on = preset.value === k;
+                        return (
+                          <button
+                            key={k}
+                            type="button"
+                            disabled={applying.value}
+                            aria-pressed={on}
+                            data-testid="welcome-preset-option"
+                            data-preset={k}
+                            onClick$={() => { pickedByHand.value = true; return applyPreset$(k); }}
+                            class={`rounded-full px-4 py-1.5 text-sm font-semibold transition ${
+                              on
+                                ? "bg-[var(--bg-button-primary)] text-[var(--text-button-primary)]"
+                                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {DEFAULT_AI_PRESET_LABELS[k].title}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <p class="mt-2 text-sm text-[var(--text-muted)]" data-testid="welcome-preset-blurb">{DEFAULT_AI_PRESET_LABELS[preset.value].blurb}</p>
+                </div>
               )}
 
               {/* One quiet line for someone who already uses Your Own AI on
@@ -779,32 +826,6 @@ export default component$(() => {
                 </p>
               )}
 
-              <div class={`grid gap-3 sm:grid-cols-2 mb-6 max-w-2xl ${fromAccount.value ? "hidden" : ""}`}>
-                {(["work", "personal"] as DefaultAiPreset[]).map((k) => {
-                  const on = preset.value === k;
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      disabled={applying.value}
-                      aria-pressed={on}
-                      data-testid="welcome-preset-option"
-                      data-preset={k}
-                      onClick$={() => { pickedByHand.value = true; return applyPreset$(k); }}
-                      class={`text-left rounded-xl border-2 p-4 transition hover:border-[var(--text-primary)] ${
-                        on ? "border-[var(--bg-button-primary)] bg-[var(--bg-card)]" : "border-[var(--border-subtle)]"
-                      }`}
-                    >
-                      <div class="flex items-center justify-between">
-                        <span class="font-varela font-bold text-base">{DEFAULT_AI_PRESET_LABELS[k].title}</span>
-                        {on && <LuCheck class="w-5 h-5 text-green-500" />}
-                      </div>
-                      <p class="mt-1 text-sm text-[var(--text-secondary)]">{DEFAULT_AI_PRESET_LABELS[k].blurb}</p>
-                    </button>
-                  );
-                })}
-              </div>
-
               <div class="grid gap-4 sm:grid-cols-3">
                 {slotIds.value.map((id) => {
                   const ai = aiData.userDefinedAis.find((a) => a.id === id);
@@ -815,7 +836,7 @@ export default component$(() => {
                     <div key={id} data-testid="welcome-ai-card" data-ai-id={id} class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 flex flex-col gap-3">
                       <button
                         type="button"
-                        class="relative group rounded-xl overflow-hidden aspect-square w-full"
+                        class="relative group rounded-xl overflow-hidden aspect-[3/2] w-full"
                         title="Change picture"
                         onClick$={() => {
                           galleryTab.value = preset.value === "work" ? "colors" : "faces";
@@ -874,7 +895,7 @@ export default component$(() => {
                 Click Edit on the Your AIs page to change these and other options later.
               </p>
 
-              <div class="mt-8 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div class={ACTION_BAR}><div class={`${ACTION_ROW} justify-between`}>
                 <button
                   type="button"
                   class="text-sm text-[var(--text-muted)] hover:text-[var(--text-secondary)] text-left"
@@ -889,29 +910,33 @@ export default component$(() => {
                     step.value = 3;
                   }}
                   disabled={applying.value}
+                  testId="welcome-next"
                   class="px-6 py-3 font-semibold text-base flex items-center justify-center gap-2"
                 >
                   Looks good
                   <LuArrowRight class="w-5 h-5" />
                 </LiquidMetalButton>
-              </div>
+              </div></div>
             </section>
           )}
 
           {/* ---------------- Step 3: ready ---------------- */}
           {step.value === 3 && (
-            <section class="pt-6 md:pt-14">
+            <section class="pt-6">
               <p class="text-sm uppercase tracking-widest text-[var(--text-muted)] mb-3">Step 3 of 3</p>
               {ready.value ? (
                 <>
-                  <h1 class="font-varela text-3xl md:text-5xl font-bold leading-tight mb-4">You're all set.</h1>
+                  <h1 class="font-varela text-3xl md:text-4xl font-bold leading-tight mb-4">You're all set.</h1>
                   <p class="text-base md:text-lg text-[var(--text-secondary)] mb-8 max-w-2xl">
                     {downloadLabel.value} is on this computer and your three AIs are using it. Ask anything.
+                    {agentQueued.value && !agentDone.value && (
+                      <span data-testid="welcome-agent-follows">{" "}{agentQueued.value.label}, for agent work, is downloading and will be ready by itself.</span>
+                    )}
                   </p>
                 </>
               ) : error.value ? (
                 <>
-                  <h1 class="font-varela text-3xl md:text-5xl font-bold leading-tight mb-4">The download stopped.</h1>
+                  <h1 class="font-varela text-3xl md:text-4xl font-bold leading-tight mb-4">The download stopped.</h1>
                   <p class="text-base md:text-lg text-[var(--text-secondary)] mb-3 max-w-2xl">{error.value}</p>
                   <p class="text-sm text-[var(--text-muted)] mb-8 max-w-2xl">
                     Your AIs are ready; they just need a model. Try again here, or pick one on the Offline Models page later.
@@ -919,11 +944,14 @@ export default component$(() => {
                 </>
               ) : (
                 <>
-                  <h1 class="font-varela text-3xl md:text-5xl font-bold leading-tight mb-4">Your AIs are ready. The model is on its way.</h1>
+                  <h1 class="font-varela text-3xl md:text-4xl font-bold leading-tight mb-4">Your AIs are ready. {agentQueued.value ? "The models are on their way." : "The model is on its way."}</h1>
                   <p class="text-base md:text-lg text-[var(--text-secondary)] mb-3 max-w-2xl">
                     {downloadLabel.value}
                     {pct !== null ? ` is ${pct}% downloaded.` : " is downloading."} You don't have to wait: go ahead and ask
                     any of your AIs a question. The answer arrives the moment the model lands.
+                    {agentQueued.value && (
+                      <span data-testid="welcome-agent-follows">{" "}{agentQueued.value.label}, for agent work, downloads after it.</span>
+                    )}
                   </p>
                   <p class="text-sm text-[var(--text-muted)] mb-8 max-w-2xl">
                     The message field shows the progress while you wait, and a note appears when the model is ready.
@@ -936,7 +964,7 @@ export default component$(() => {
                 </>
               )}
               <FlowstaWizardStep />
-              <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div class={ACTION_BAR}><div class={`${ACTION_ROW} justify-between`}>
                 <button
                   type="button"
                   class="text-sm text-[var(--text-muted)] hover:text-[var(--text-secondary)] text-left"
@@ -946,18 +974,18 @@ export default component$(() => {
                 >
                   Back to my AIs
                 </button>
-                <div class="flex flex-col-reverse sm:flex-row gap-3">
+                <div class="flex flex-row gap-3">
                   {error.value && !downloading.value && (
                     <LiquidMetalButton variant="secondary" onClick$={startDownload$} class="px-6 py-3 font-semibold text-base">
                       Try the download again
                     </LiquidMetalButton>
                   )}
-                  <LiquidMetalButton onClick$={() => nav("/chat")} class="px-6 py-3 font-semibold text-base flex items-center justify-center gap-2">
+                  <LiquidMetalButton onClick$={() => nav("/chat")} testId="welcome-finish" class="px-6 py-3 font-semibold text-base flex items-center justify-center gap-2">
                     {ready.value ? "Start chatting" : "Take me to my AIs"}
                     <LuArrowRight class="w-5 h-5" />
                   </LiquidMetalButton>
                 </div>
-              </div>
+              </div></div>
             </section>
           )}
         </div>

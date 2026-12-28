@@ -6,6 +6,12 @@
 # download is in flight; check for finished files before deleting it.
 #   npm run walkthrough                # scratch home: e2e/walkthrough-home
 #   WALK_HOME=/some/dir npm run walkthrough
+#   YOAI_TEST_PRETEND_RAM_GB=16 YOAI_TEST_PRETEND_VRAM_GB=8 YOAI_TEST_PRETEND_FREE_GB=100 npm run walkthrough
+#       recommends as on a computer with 16 GB of memory and an 8 GB
+#       graphics card (the welcome step then offers a second model, for
+#       agent work, when the models drive has room, which FREE pretends);
+#       models still load on the real hardware and downloads still need
+#       real room
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$HERE/../src-tauri/target/debug/your-own-ai"
