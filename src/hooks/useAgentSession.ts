@@ -75,7 +75,7 @@ import {
   memoryPromptBlock,
 } from "../utils/workspaceMemory";
 import type { UseChatState } from "./useChat";
-import { extractOnlineError } from "../utils/onlineErrors";
+import { agentProblemText, extractOnlineError } from "../utils/onlineErrors";
 import { autoCompactOn, isProgramCommand } from "../utils/projectContext";
 
 export interface AgentSessionState {
@@ -2077,7 +2077,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
             finishTurn("The online model couldn't continue - details below.");
           } else {
             finishTurn(
-              raw ? `The agent hit a problem: ${raw}` : "The agent hit an error.",
+              agentProblemText(raw) ??
+                (raw ? `The agent hit a problem: ${raw}` : "The agent hit an error."),
             );
           }
         }

@@ -2548,6 +2548,23 @@ async fn chat_completions(
         .unwrap_or("application/json")
         .to_string();
 
+    // An online failure goes back as it came, and one the service marks as
+    // not worth sending again (the provider refused the request itself)
+    // says so in the header the project program reads, whichever way the
+    // AI's model was chosen: an AI set to one model used to get the same
+    // refused request sent fifteen times.
+    if online_id.is_some() && !status.is_success() {
+        let bytes = match upstream.bytes().await {
+            Ok(b) => b,
+            Err(e) => return err(StatusCode::BAD_GATEWAY, &format!("upstream read: {e}"), "upstream_error"),
+        };
+        let mut b = Response::builder().status(status).header(header::CONTENT_TYPE, content_type);
+        if says_do_not_retry(&bytes) {
+            b = b.header("x-should-retry", "false");
+        }
+        return b.body(Body::from(bytes)).unwrap_or_else(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e}"), "internal_error"));
+    }
+
     // Branch on the RESPONSE shape, not the request flag — the online proxy
     // always streams SSE even when the caller asked for stream:false.
     if content_type.contains("event-stream") {

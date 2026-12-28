@@ -60,6 +60,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 
 ### Online models
 - **Mistral Large 4** is in the online catalog: Mistral AI's flagship, based in France, with our requests run inside the EU. It reads pictures and has a 1M context.
+- **A request the model's provider refuses now stops at once in a project, on every AI.** An AI set to one online model used to send the same refused request up to fifteen times before saying so; only AIs that choose their model automatically stopped. The turn now ends with what to do, in plain words.
 
 ### Offline models
 - **A loaded model no longer makes a small graphics card look larger.** Where the driver's figure for free memory did not fall when a model loaded, the room handed back for that model was added on top, and a model too big for the card could be marked as fitting it. The figure is now held to the card's own size.
