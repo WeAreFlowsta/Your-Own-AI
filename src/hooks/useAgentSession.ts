@@ -19,7 +19,8 @@ import { hearInstruction, setOpenProject } from "../utils/ruleOffers";
 import { skillNameFromPath } from "../utils/skills";
 import { maskText } from "../utils/secretMask";
 import { invoke } from "@tauri-apps/api/core";
-import { describeAction, subjectOfLabel, errorOf, tooLargeToRead, noRoomWords, refusedForRoom, type NoRoom } from "../utils/actionLabels";
+import { describeAction, subjectOfLabel, errorOf, tooLargeToRead, noRoomWords, refusedForRoom, type NoRoom, type ProjectDoor } from "../utils/actionLabels";
+import { projectDoor } from "../utils/projectDoor";
 import { MCP_PRESETS } from "../utils/mcp";
 import { summaryOf } from "../utils/agentSummary";
 import { uiLog } from "../utils/uiLog";
@@ -365,7 +366,7 @@ function actionOutput(update: any): { output?: string; outputLines?: number } {
 /** A project turn that had no room to start: the reason goes in the turn
  *  (never as an error), the way up on the line above the message field
  *  unless the person asked not to be offered it for this AI. */
-function sayNoRoom(props: { chatState: { messages: Message[] }; selectedAi: { value: { id?: string } } }, id: string | null, short: NoRoom) {
+function sayNoRoom(props: { chatState: { messages: Message[] }; selectedAi: { value: { id?: string } } }, id: string | null, short: NoRoom, door: ProjectDoor = { kind: "none" }) {
   if (!id) return;
   let entitled = false;
   let off = false;
@@ -375,7 +376,8 @@ function sayNoRoom(props: { chatState: { messages: Message[] }; selectedAi: { va
   } catch {
     /* unknown = no plan, offer shown */
   }
-  const { reason, offer } = noRoomWords(short, entitled);
+  const { reason, offer } = noRoomWords(short, entitled, door);
+  const get = !short.bigger && door.kind === "get" ? { filename: door.filename, label: door.label, sizeGb: door.sizeGb } : undefined;
   props.chatState.messages = props.chatState.messages.map((m) =>
     m.id === id
       ? {
@@ -383,7 +385,7 @@ function sayNoRoom(props: { chatState: { messages: Message[] }; selectedAi: { va
           isLoading: false,
           error: undefined,
           agentLog: [...(m.agentLog ?? []).filter((i) => i.id !== "hint-no-room"), { id: "hint-no-room", type: "notice" as const, text: reason }],
-          projectOffer: off ? undefined : { text: offer, bigger: short.bigger ?? undefined, plan: entitled },
+          projectOffer: off ? undefined : { text: offer, bigger: short.bigger ?? undefined, plan: entitled, get },
         }
       : m,
   );
@@ -912,7 +914,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
       if (short) {
         const id = turnId.value;
         uiLog(`[send] agent: not sent, no room (${short.model} holds ${short.window}; a model here that can: ${short.bigger ?? "none"})`);
-        sayNoRoom(props, id, short);
+        // Nothing here can run it: what the catalog has for this computer.
+        sayNoRoom(props, id, short, short.bigger ? undefined : await projectDoor());
         state.status = "ready";
         state.liveStatus = "";
         props.chatState.isLoading = false;
@@ -2977,9 +2980,9 @@ export function useAgentSession(props: UseAgentSessionProps) {
       if (id && state.mode === "project" && (refusedForRoom(errorText) || /API error/i.test(errorText ?? ""))) {
         const refused = refusedForRoom(errorText);
         invokeTauri("agent_room")
-          .then((short) => {
+          .then(async (short) => {
             const s = short as NoRoom | null;
-            if (s) sayNoRoom(props, id, s);
+            if (s) sayNoRoom(props, id, s, s.bigger ? undefined : await projectDoor());
             else if (refused) uiLog("[rail] the engine refused a request for room, and the window reads large enough");
           })
           .catch(() => {});

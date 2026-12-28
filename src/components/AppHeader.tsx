@@ -365,7 +365,7 @@ export default component$<AppHeaderProps>(
             {buildInstalled && folderPath && (
               <span
                 data-testid="project-pill"
-                class="relative text-xs text-[var(--btn-secondary-text)] flex items-center gap-2 px-3 h-9 bg-[var(--bg-dropdown)] rounded-full border border-[var(--btn-secondary-border)] cursor-pointer"
+                class="relative text-xs text-[var(--btn-secondary-text)] flex items-center gap-2 px-3 h-9 bg-[var(--bg-dropdown)] rounded-full border border-[var(--btn-secondary-border)] cursor-pointer hover:text-[var(--text-primary)] hover:border-[var(--highlight-solid)] transition-colors"
                 onClick$={() => (workspaceMenuOpen.value = !workspaceMenuOpen.value)}
                 title={
                   folderStatus === 'starting'

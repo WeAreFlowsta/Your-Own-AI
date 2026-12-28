@@ -12,7 +12,7 @@
 // the reference 4 GB card counts as running on a card.
 // `node scripts/check-model-picks.mjs --print` shows every pick.
 import { readFileSync } from 'node:fs';
-import { modelFamilies, rankPicks, picksFor, isMoeVariant, getModality, MEASURED_SPEED, agentCompanionPick, doesAgentWork } from '../src/data/recommended-models.ts';
+import { modelFamilies, rankPicks, picksFor, isMoeVariant, getModality, MEASURED_SPEED, agentCompanionPick, doesAgentWork, projectDoorPick } from '../src/data/recommended-models.ts';
 
 const grades = JSON.parse(readFileSync(new URL('./catalog-grades.json', import.meta.url), 'utf8'));
 const MACHINES = [
@@ -45,6 +45,18 @@ const AGENT = {
   '64 GB, 24 GB card': 'same',
 };
 
+// The model offered for download at a project's door, per example
+// computer, when only the first model is installed ('none' = the line says
+// no offline model that runs projects fits).
+const DOOR = {
+  '8 GB, no card': 'none',
+  '16 GB, no card': 'none',
+  '16 GB, 4 GB card': 'none',
+  '16 GB, 8 GB card': 'ornith-1',
+  '32 GB, 16 GB card': 'ornith-1',
+  '64 GB, 24 GB card': 'ornith-1',
+};
+
 function modesFor(m) {
   const modes = {};
   for (const f of modelFamilies) for (const v of f.variants) {
@@ -52,7 +64,10 @@ function modesFor(m) {
     const mode = m.vram > 0 && (v.size + 1.5 <= m.vram || (m.vram >= 4 && MEASURED_SPEED[v.filename]?.gpu)) ? 'gpu'
       : m.vram > 0 && isMoeVariant(v) && v.minRAM <= m.ram ? 'moe-split'
       : v.minRAM <= m.ram ? 'cpu' : 'too-big';
-    modes[v.filename] = { mode, fit: 'green', grades: grades[v.filename] };
+    // Room for a project: wholly on the card with the larger window counted
+    // (the app's grader adds 0.25 GB to its own stand-in).
+    const project = mode === 'gpu' && v.size + 1.75 <= m.vram;
+    modes[v.filename] = { mode, fit: 'green', grades: grades[v.filename], project };
   }
   return modes;
 }
@@ -77,7 +92,12 @@ for (const m of MACHINES) {
   const beside = first && !doesAgentWork(first.variant, modes) ? agentCompanionPick(first.family.id, modes) : null;
   const agent = first && doesAgentWork(first.variant, modes) ? 'same' : beside ? beside.family.id : 'none';
   if (print) console.log(`  at the start, for agent work: ${agent === 'same' ? 'the first model does it' : beside ? show(beside, modes, 'agent') : 'nothing offered'}`);
+  // At a project's door with only the first model installed and it cannot
+  // run the project: the model the line offers to download.
+  const door = projectDoorPick(modes, new Set(first ? [first.variant.filename] : []));
+  if (print) console.log(`  at a project's door:          ${door ? show(door, modes, 'agent') : 'no model to offer'}`);
+  if ((door?.family.id ?? 'none') !== DOOR[m.name]) wrong.push(`${m.name}: at a project's door the offer is ${door?.family.id ?? 'none'}, the table says ${DOOR[m.name]}`);
   if (agent !== AGENT[m.name]) wrong.push(`${m.name}: at the start, agent work is ${agent}, the table says ${AGENT[m.name]}`);
 }
 if (wrong.length) { console.error('check-model-picks:\n  ' + wrong.join('\n  ')); process.exit(1); }
-if (!print) console.log(`check-model-picks: ${MACHINES.length} example computers get the first model and the agent model the table names`);
+if (!print) console.log(`check-model-picks: ${MACHINES.length} example computers get the first model, the agent model and the offer at a project door the table names`);

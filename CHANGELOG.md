@@ -34,6 +34,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **"Projects helper: Installing..." no longer stays on screen** while an update waits. The helper for the new version had been fetched; the row was never told.
 - **The same for the NVIDIA engine** fetched ahead of an update: its row ends with "Ready for the update".
 - **Updates install on Fedora Silverblue and other image-based systems** (Kinoite, Bazzite and the like). The system there is read-only, so "Restart to update" asked for the password and failed every time. The button now reads "Install update": the new version is put in place with the system's own tool, Your Own AI stays open, and it says "Restart your computer to finish". To get this version on such a system, install it once by hand: `rpm-ostree install --uninstall=your-own-ai ./Your.Own.AI-<version>-Linux.rpm`, then restart the computer.
+- **On Windows, an install on a second drive that never offers an update:** version 0.9.6 and earlier could not start their updater there, so they cannot fix themselves. Install this version once from the download page, over the top of the old one; updates arrive by themselves from then on.
+- **Nothing is left running after Your Own AI closes.** A memory search in the same moment as closing could start a helper just after the app had stopped the others, and it stayed running with no app.
 
 ### Getting started
 - **The welcome step offers a second model, for agent work.** Where the graphics card runs one well and the drive has room for both, the first step shows two models: one for everyday chat and one that uses tools and works in your folders. One button downloads both; the everyday model arrives first and the second follows by itself, also after a restart. Untick "Get this one too" to take only the first. Where the first model already does agent work, the step says so and there is one download, as before.
@@ -42,6 +44,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 
 ### Projects
 - **A frontier model leads a project and your own hardware does the rest.** With an online model leading, the helpers that change files, build and test now run on this computer or your own server when a model there is strong enough for it, free and private; the online model keeps the planning and the hard parts. Before, only helpers that read and search could run on your hardware. Where no model qualifies, nothing changes. "Project work runs on" in Settings decides between this computer and your server.
+- **A project no model here can run offers the download of one that can.** When the model on this computer cannot hold a project, the line above the message field used to point to the Offline Models page. It now names the model that would run the project on this computer, with one Download button, says so when that model is already downloading, and says plainly when no offline model that runs projects fits this computer.
 - **Reading helpers use your server too**, before anything online, when this computer cannot take them.
 - **A turn's line says where its helpers ran**, now with "on your server".
 
@@ -58,6 +61,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Mistral Large 4** is in the online catalog: Mistral AI's flagship, based in France, with our requests run inside the EU. It reads pictures and has a 1M context.
 
 ### Offline models
+- **A loaded model no longer makes a small graphics card look larger.** Where the driver's figure for free memory did not fall when a model loaded, the room handed back for that model was added on top, and a model too big for the card could be marked as fitting it. The figure is now held to the card's own size.
 - **A newer engine for offline models** (llama.cpp build b13735, from v1.1.1). It is needed for Muse Glimmer 1.5's picture input and brings upstream fixes and speed work for models that split between the graphics card and memory. The optional NVIDIA engine is updated with it.
 - **Muse Glimmer 1.5** replaces Muse Glimmer in the offline catalog: Meta's second release of its agent-first model, in the same two sizes, with its picture part and a small draft model that speeds up replies. A Muse Glimmer file you already have keeps working.
 - **An effort setting a model does not take no longer fails a turn.** Some models accept only certain thinking levels; a tool or project step that asked such a model for another one could fail the turn or set it thinking at its longest. The nearest level the model takes is now used.
@@ -74,6 +78,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Imported conversations reach the Memory map on a laptop held at a charge limit.** A battery kept at, say, 60 percent reports that it is draining while the charger is in. Your Own AI took that for running on battery and left the imported conversations unread, so they never showed on the map (Linux). A connected charger now counts as plugged in, and an import's conversations are shown on the map and in search at once, on battery too.
 - **A wireless mouse no longer makes a Linux desktop count as on battery.** Background work such as reading conversations into memory waited for no reason.
 - **Background work that has waited a day says what it waits for.** The line in the activity list said it runs "when you step away" even when the reason was the battery or memory.
+- **Dates in an attached spreadsheet are read as dates.** A date or time cell reached the AI as "[unsupported]".
+- **The project's name in the header answers the pointer**, like the buttons beside it.
 - **A project answer is no longer split by a second "Thought" row** when a model's last thinking and first words arrive together.
 
 ## [0.9.7] - 2026-12-16

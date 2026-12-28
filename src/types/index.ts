@@ -190,7 +190,7 @@ export interface Message {
   liveOffer?: boolean;
   /** Project work on a model this computer runs gave up (steps went red, or it answered a question
    *  about the folder without reading it): the one line above the composer with the way up. */
-  projectOffer?: { text: string; bigger?: string; plan: boolean };
+  projectOffer?: { text: string; bigger?: string; plan: boolean; get?: { filename: string; label: string; sizeGb: number } };
   /** An AI pinned to an online model that failed before its first word: the
    *  error line offers this model, from another provider, one tap away. */
   altModel?: { model: string; name: string };

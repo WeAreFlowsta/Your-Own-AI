@@ -402,6 +402,27 @@ pub(crate) fn extract_pdf_text(path: &std::path::Path) -> Result<String, String>
 }
 
 /// Extract text from an Excel/ODS spreadsheet
+/// A date or time cell as a person reads it: `2026-03-14`, with the time
+/// when the cell has one; a length of time as hours, minutes and seconds.
+/// (It reached the chat as "[unsupported]" before.)
+pub(crate) fn spreadsheet_date_text(d: &calamine::ExcelDateTime) -> String {
+    if d.is_duration() {
+        let secs = (d.as_f64() * 86_400.0).round() as i64;
+        let (sign, secs) = if secs < 0 { ("-", -secs) } else { ("", secs) };
+        return format!("{sign}{}:{:02}:{:02}", secs / 3600, secs % 3600 / 60, secs % 60);
+    }
+    let (y, mo, day, h, mi, sec, _) = d.to_ymd_hms_milli();
+    // A time of day with no date: the serial number is under one day.
+    if d.as_f64() < 1.0 {
+        return format!("{h:02}:{mi:02}:{sec:02}");
+    }
+    if h == 0 && mi == 0 && sec == 0 {
+        format!("{y:04}-{mo:02}-{day:02}")
+    } else {
+        format!("{y:04}-{mo:02}-{day:02} {h:02}:{mi:02}:{sec:02}")
+    }
+}
+
 pub(crate) fn extract_spreadsheet_text(path: &std::path::Path) -> Result<String, String> {
     use calamine::{Reader, open_workbook_auto};
 
@@ -427,7 +448,8 @@ pub(crate) fn extract_spreadsheet_text(path: &std::path::Path) -> Result<String,
                         calamine::Data::Int(i) => i.to_string(),
                         calamine::Data::Bool(b) => b.to_string(),
                         calamine::Data::Error(e) => format!("#ERR:{:?}", e),
-                        _ => String::from("[unsupported]"),
+                        calamine::Data::DateTime(d) => spreadsheet_date_text(d),
+                        calamine::Data::DateTimeIso(s) | calamine::Data::DurationIso(s) => s.clone(),
                     }
                 }).collect();
 
@@ -601,6 +623,14 @@ static WEBVIEW_FIX: std::sync::OnceLock<flowsta_hc_lines::webview::Outcome> = st
 
 /// Set as the quit sequence begins; the log filter reads it.
 static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The quit sequence has begun. A helper process is not started from here
+/// on, and one whose start was already under way is stopped as soon as it
+/// is held: a memory search in the same second as the quit left an
+/// embedding helper running with no app (12-28).
+pub(crate) fn is_closing() -> bool {
+    CLOSING.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -1490,6 +1520,29 @@ pub(crate) fn resolve_resource_dir(
 
 #[cfg(test)]
 mod multi_device_live; // two real conductors, one seed (the design notes §9)
+
+#[cfg(test)]
+mod spreadsheet_date_tests {
+    use super::spreadsheet_date_text;
+    use calamine::{ExcelDateTime, ExcelDateTimeType};
+
+    #[test]
+    fn a_date_cell_reads_as_a_date() {
+        // 46095 is 2026-03-14 in the 1900 system.
+        let d = ExcelDateTime::new(46095.0, ExcelDateTimeType::DateTime, false);
+        assert_eq!(spreadsheet_date_text(&d), "2026-03-14");
+        let d = ExcelDateTime::new(46095.75, ExcelDateTimeType::DateTime, false);
+        assert_eq!(spreadsheet_date_text(&d), "2026-03-14 18:00:00");
+    }
+
+    #[test]
+    fn a_time_and_a_length_of_time() {
+        let t = ExcelDateTime::new(0.5, ExcelDateTimeType::DateTime, false);
+        assert_eq!(spreadsheet_date_text(&t), "12:00:00");
+        let d = ExcelDateTime::new(1.5, ExcelDateTimeType::TimeDelta, false);
+        assert_eq!(spreadsheet_date_text(&d), "36:00:00");
+    }
+}
 
 #[cfg(test)]
 mod attachment_extractor_smoke {

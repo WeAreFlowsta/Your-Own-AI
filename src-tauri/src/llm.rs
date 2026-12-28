@@ -841,6 +841,9 @@ pub(crate) async fn claim_engine_port(app: &AppHandle, engine: crate::ports::Eng
 
 /// How long a port is given to come free before a server moves off it.
 const PORT_RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// What a start gives back once the app is closing: no engine or helper is
+/// started then, and one already started is stopped (`crate::is_closing`).
+pub(crate) const CLOSING_NO_START: &str = "Your Own AI is closing";
 
 /// Whether `port` can be bound within `wait`, asked every quarter second.
 async fn port_comes_free(port: u16, wait: std::time::Duration) -> bool {
@@ -3703,6 +3706,12 @@ async fn start_mlx_server(
     let mlx_pid = child.pid();
     chat_server_started(seat, mlx_pid);
     *state.seat(seat).server_process.lock().await = Some(child);
+    if crate::is_closing() {
+        if let Some(child) = state.seat(seat).server_process.lock().await.take() {
+            let _ = child.kill();
+        }
+        return Err(CLOSING_NO_START.to_string());
+    }
     **is_running = true;
     *state.seat(seat).spawned_backend.lock().await = Some("mlx".to_string());
     crate::gpu_safety::note_gpu_started(app_handle);
@@ -4290,6 +4299,12 @@ pub(crate) async fn start_engine(
     SEAT_FLAGS[seat].held_vram_mib.store(load_plan.map_or(0, |(predicted, _, _)| (predicted * 1024.0) as u64), std::sync::atomic::Ordering::SeqCst);
 
     *state.seat(seat).server_process.lock().await = Some(child);
+    if crate::is_closing() {
+        if let Some(child) = state.seat(seat).server_process.lock().await.take() {
+            let _ = child.kill();
+        }
+        return Err(CLOSING_NO_START.to_string());
+    }
     *is_running = true;
     *state.seat(seat).spawned_backend.lock().await = Some(
         match backend {
@@ -4767,6 +4782,9 @@ async fn ensure_embedding_server(
     state: &State<'_, LLMState>,
     model_filename: &str,
 ) -> Result<(), String> {
+    if crate::is_closing() {
+        return Err(CLOSING_NO_START.to_string());
+    }
     // The file first, before any stop/port work: a missing model must fail
     // in microseconds, not after spawning netstat and waiting on the port
     // (the Windows beta.16 matrix made thousands of such attempts).
@@ -4897,6 +4915,12 @@ async fn ensure_embedding_server(
 
     helper_started(&OUR_EMBED_SERVER, child_pid);
     *state.embed_process.lock().await = Some(child);
+    if crate::is_closing() {
+        if let Some(child) = state.embed_process.lock().await.take() {
+            let _ = child.kill();
+        }
+        return Err(CLOSING_NO_START.to_string());
+    }
     *state.embed_running.lock().await = true;
     *state.embed_model.lock().await = Some(model_filename.to_string());
     *state.embed_place.lock().await = place;
@@ -5302,6 +5326,12 @@ async fn ensure_utility_server(
 
     helper_started(&OUR_UTIL_SERVER, child_pid);
     *state.util_process.lock().await = Some(child);
+    if crate::is_closing() {
+        if let Some(child) = state.util_process.lock().await.take() {
+            let _ = child.kill();
+        }
+        return Err(CLOSING_NO_START.to_string());
+    }
     *state.util_running.lock().await = true;
     *state.util_model.lock().await = Some(model_filename.to_string());
     *state.util_place.lock().await = place;
@@ -5680,6 +5710,19 @@ pub(crate) fn gpu_summary_name(cards: &[(String, u64)]) -> String {
  * Get GPU information using Vulkan
  */
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+/// The size of the biggest card, as last read (`get_gpu_info`); 0 before
+/// the first read and on a computer with no card.
+static CARD_TOTAL_MIB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The size of the card models are sized against, in GB, when it has been
+/// read: no figure for free memory on it can be larger.
+pub(crate) fn card_total_gb() -> Option<f64> {
+    match CARD_TOTAL_MIB.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => None,
+        mib => Some(mib as f64 / 1024.0),
+    }
+}
+
 fn get_gpu_info() -> (Option<String>, Option<f64>) {
     use ash::{vk, Entry};
     use std::ffi::CStr;
@@ -5769,6 +5812,7 @@ fn get_gpu_info() -> (Option<String>, Option<f64>) {
     // name lists every distinct card with its own size - "2× RTX 5060 Ti"
     // named the FIRST card twice on a box with one of them.
     let biggest_gb = selected.iter().map(|(_, _, v)| *v).max().unwrap_or(0) as f64 / 1024_f64.powi(3);
+    CARD_TOTAL_MIB.store((biggest_gb * 1024.0) as u64, std::sync::atomic::Ordering::Relaxed);
     let name = gpu_summary_name(&selected.iter().map(|(_, n, v)| (n.clone(), *v)).collect::<Vec<_>>());
     log::info!(
         "[LLM] GPU detected: {} - {:.1} GB on the biggest card is what models are sized against ({} device(s))",

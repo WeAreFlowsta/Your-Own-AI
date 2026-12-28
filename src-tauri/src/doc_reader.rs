@@ -147,6 +147,11 @@ impl Reader {
             *held = Some(child);
         }
         let engine = KillOnDrop;
+        // Started as the app was closing: the quit's own stop may have run
+        // before the engine was held. Dropping `engine` stops it.
+        if crate::is_closing() {
+            return Err(crate::llm::CLOSING_NO_START.to_string());
+        }
         let client = crate::llm::local_http();
         let deadline = Instant::now() + Duration::from_secs(180);
         loop {

@@ -479,7 +479,7 @@ export function modelLabel(file: string): string {
 /** The words for a project turn that was not sent because the model's
  *  window cannot hold it: why (said in the turn), and the way up (the line
  *  above the message field, with its buttons). */
-export function noRoomWords(short: NoRoom, entitled: boolean): { reason: string; offer: string } {
+export function noRoomWords(short: NoRoom, entitled: boolean, door: ProjectDoor = { kind: "none" }): { reason: string; offer: string } {
   const k = Math.max(1, Math.round(short.window / 1024));
   const reason = `This was not sent. ${modelLabel(short.model)} holds about ${k}k tokens at a time on this computer, and a project's own instructions take more than that before your question is read.`;
   const online = entitled
@@ -487,8 +487,41 @@ export function noRoomWords(short: NoRoom, entitled: boolean): { reason: string;
     : " Online models can too. They are an optional paid service, and everything offline stays free.";
   const offer = short.bigger
     ? `${modelLabel(short.bigger)} on this computer can run this project.${online}`
-    : `A model marked "Agentic" on the Offline Models page can run projects, if this computer can hold one.${online}`;
+    : `${doorWords(door)}${online}`;
   return { reason, offer };
+}
+
+/** What the catalog has for a project that nothing installed can run
+ *  (`projectDoor`): a model to download, one already on its way, one the
+ *  drive has no room for, or none that fits this computer. */
+export type ProjectDoor =
+  | { kind: "get"; filename: string; label: string; sizeGb: number }
+  | { kind: "getting"; label: string }
+  | { kind: "no-space"; label: string; needGb: number }
+  | { kind: "none" };
+
+/** The first sentence of the offer when no installed model can run the
+ *  project. The download itself is the button beside it. */
+export function doorWords(door: ProjectDoor): string {
+  switch (door.kind) {
+    case "get":
+      return `${door.label} can run this project on this computer.`;
+    case "getting":
+      return `${door.label} is downloading and can run this project. Ask again when it is ready.`;
+    case "no-space":
+      return `${door.label} can run this project, and its download needs ${door.needGb} GB free on the drive your models are on.`;
+    default:
+      return "No offline model that runs projects fits this computer.";
+  }
+}
+
+/** The offer once its Download button is pressed: the same line, saying
+ *  the model is on its way, with the button gone. */
+export function offerOnceDownloading<T extends { text: string; get?: { filename: string; label: string; sizeGb: number } }>(offer: T): T {
+  if (!offer.get) return offer;
+  const was = doorWords({ kind: "get", ...offer.get });
+  const now = doorWords({ kind: "getting", label: offer.get.label });
+  return { ...offer, get: undefined, text: offer.text.startsWith(was) ? now + offer.text.slice(was.length) : `${now} ${offer.text}` };
 }
 
 /** An engine's refusal of a request larger than the model's window, as the
