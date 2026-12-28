@@ -12,7 +12,7 @@
  */
 
 import type { SystemInfo } from '../components/ModelDownloader';
-import { modelFamilies, getBestFamilyForRAM, getBestVariantForSystem, getRunMode, rankPicks, type CatalogPick, type ModelVariant, type CatalogModes } from '../data/recommended-models';
+import { modelFamilies, getBestFamilyForRAM, getBestVariantForSystem, getRunMode, rankPicks, agentCompanionPick, doesAgentWork, type CatalogPick, type ModelVariant, type CatalogModes } from '../data/recommended-models';
 
 export interface RecommendedModel {
   familyId: string;
@@ -129,6 +129,37 @@ export function getRecommendedModel(
   };
 }
 
+/** Room left on the drive after both first downloads, in GB, below which
+ *  the second model is not offered. */
+export const AGENT_MODEL_SPARE_GB = 10;
+
+/** What the welcome step says about agent work:
+ *  - `second`: a model for it is offered beside the first one;
+ *  - `same`: the first model does it;
+ *  - `none`: nothing is said (no card, a small card, or no room). */
+export type AgentCompanion =
+  | { kind: 'none' }
+  | { kind: 'same' }
+  | { kind: 'second'; familyId: string; familyName: string; variant: ModelVariant };
+
+/**
+ * The agent model beside the first model. `freeGb` is the room on the
+ * models drive (null = not known, so nothing is offered: a second download
+ * of several GB is never started on a guess).
+ */
+export function getAgentCompanion(
+  first: RecommendedModel,
+  modes: CatalogModes | null,
+  freeGb: number | null,
+): AgentCompanion {
+  if (!modes || first.pending || first.tight) return { kind: 'none' };
+  if (doesAgentWork(first.variant, modes)) return { kind: 'same' };
+  const pick = agentCompanionPick(first.familyId, modes);
+  if (!pick || freeGb === null) return { kind: 'none' };
+  if (freeGb < first.variant.size + pick.variant.size + AGENT_MODEL_SPARE_GB) return { kind: 'none' };
+  return { kind: 'second', familyId: pick.family.id, familyName: pick.family.name, variant: pick.variant };
+}
+
 /**
  * Convert technical error messages to user-friendly messages
  */
@@ -186,6 +217,37 @@ export function markFirstModelInFlight(filename: string, label: string): void {
 export function clearFirstModelInFlight(): void {
   try { localStorage.removeItem(FIRST_MODEL_KEY); } catch { /* nothing to clear */ }
   window.dispatchEvent(new CustomEvent(FIRST_MODEL_CHANGED));
+}
+
+/** localStorage key: JSON { filename, label } of the agent model that
+ *  downloads once the first model has landed. Kept until that file is on
+ *  disk, so a restart picks the download back up. */
+export const AGENT_MODEL_KEY = 'agentModelQueued';
+/** window event: the queued agent model changed (marked or cleared). */
+export const AGENT_MODEL_CHANGED = 'agentModelChanged';
+
+export function agentModelQueued(): FirstModelInFlight | null {
+  try {
+    const raw = localStorage.getItem(AGENT_MODEL_KEY);
+    if (!raw) return null;
+    const v = JSON.parse(raw);
+    if (v && typeof v.filename === 'string' && typeof v.label === 'string') return v;
+  } catch {
+    /* unreadable = nothing queued */
+  }
+  return null;
+}
+
+export function markAgentModelQueued(filename: string, label: string): void {
+  try {
+    localStorage.setItem(AGENT_MODEL_KEY, JSON.stringify({ filename, label }));
+  } catch { /* storage off - the first model still arrives; the second is on the models page */ }
+  window.dispatchEvent(new CustomEvent(AGENT_MODEL_CHANGED));
+}
+
+export function clearAgentModelQueued(): void {
+  try { localStorage.removeItem(AGENT_MODEL_KEY); } catch { /* nothing to clear */ }
+  window.dispatchEvent(new CustomEvent(AGENT_MODEL_CHANGED));
 }
 
 /** What the chat shows in the message field while the first model downloads. */

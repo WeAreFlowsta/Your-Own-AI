@@ -99,6 +99,77 @@ describe("a download in flight on the wizard", () => {
   });
 });
 
+describe("a model for agent work beside the first", () => {
+  const AGENT = { filename: "e2e-fake-agent-model.gguf", label: "Test agent model" };
+  const open = async () => {
+    // Both markers: the queued model is only fetched once the first has
+    // landed, so with the first "in flight" nothing is started here.
+    await browser.execute((a) => {
+      localStorage.setItem("firstModelDownloading", JSON.stringify({ filename: "e2e-fake-model.gguf", label: "Test model" }));
+      localStorage.setItem("agentModelQueued", JSON.stringify(a));
+    }, AGENT);
+    await browser.url("tauri://localhost/welcome/");
+    await (await $('[data-testid="welcome-title"]')).waitForDisplayed({ timeout: 60_000 });
+    await (await $('[data-testid="welcome-agent-card"]')).waitForDisplayed({ timeout: 60_000 });
+  };
+
+  it("what this computer is offered at the start", async () => {
+    // Which case this machine is in depends on its card and drive; the
+    // report says which, and the words on screen must match it.
+    const rec = await $('[data-testid="welcome-recommended"]');
+    await browser.waitUntil(async () => (await rec.getAttribute("data-pending")) === "0", { timeout: 60_000, timeoutMsg: "the recommendation never resolved" });
+    const second = await $('[data-testid="welcome-agent-card"]').isExisting();
+    const same = await $('[data-testid="welcome-agent-same"]').isExisting();
+    const title = await (await $('[data-testid="welcome-title"]')).getText();
+    const button = await (await $('[data-testid="welcome-download"]')).getText();
+    console.log(`e2e: at the start, agent work: ${second ? `second model ${await (await $('[data-testid="welcome-agent-model"]')).getText()}` : same ? "the first model does it" : "nothing offered"}; button "${button}"`);
+    expect(second && same).toBe(false);
+    expect(title.includes("first models")).toBe(second);
+    expect(button.includes("Download both")).toBe(second);
+    if (second) {
+      const box = await $('[data-testid="welcome-agent-take"]');
+      expect(await box.isSelected()).toBe(true);
+      await box.click();
+      await browser.waitUntil(async () => !(await (await $('[data-testid="welcome-download"]')).getText()).includes("both"), { timeout: 10_000, timeoutMsg: "unticking did not change the button" });
+      await box.click();
+    }
+    await shot("03c-agent-offer");
+  });
+
+  it("queued behind the first model, it says so and can still be dropped", async () => {
+    await open();
+    expect(await (await $('[data-testid="welcome-agent-model"]')).getText()).toBe(AGENT.label);
+    expect(await (await $('[data-testid="welcome-agent-state"]')).getText()).toBe("Downloads next");
+    expect(await (await $('[data-testid="welcome-title"]')).getText()).toContain("first models");
+    const box = await $('[data-testid="welcome-agent-take"]');
+    expect(await box.isSelected()).toBe(true);
+    await shot("03d-agent-queued");
+    await box.click();
+    await browser.waitUntil(async () => (await browser.execute(() => localStorage.getItem("agentModelQueued"))) === null, { timeout: 10_000, timeoutMsg: "unticking left the second download queued" });
+    // The first model's own download is untouched.
+    expect(await browser.execute(() => localStorage.getItem("firstModelDownloading"))).not.toBeNull();
+  });
+
+  it("shows its own progress once it is downloading", async () => {
+    await open();
+    await browser.execute(async (a) => {
+      const t = (window as any).__TAURI__;
+      await t.event.emit("model-download-progress", { filename: a.filename, downloaded: 400_000_000, total: 5_600_000_000, percent: 7 });
+    }, AGENT);
+    const state = await $('[data-testid="welcome-agent-state"]');
+    await browser.waitUntil(async () => (await state.getText()).includes("7%"), { timeout: 10_000, timeoutMsg: "the second card never showed its progress" });
+    // Under way, it is no longer a box to untick.
+    expect(await $('[data-testid="welcome-agent-take"]').isExisting()).toBe(false);
+    await shot("03e-agent-downloading");
+    await browser.execute(() => {
+      localStorage.removeItem("firstModelDownloading");
+      localStorage.removeItem("agentModelQueued");
+    });
+    await browser.url("tauri://localhost/welcome/");
+    await (await $('[data-testid="welcome-title"]')).waitForDisplayed({ timeout: 60_000 });
+  });
+});
+
 describe("step 2: meet your AIs", () => {
   it("shows the three AIs to edit after Download and continue", async () => {
     // Downloads are switched off for test launches (YOAI_BLOCK_MODEL_DOWNLOADS
