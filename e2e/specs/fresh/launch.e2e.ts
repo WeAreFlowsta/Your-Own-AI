@@ -236,6 +236,15 @@ describe("step 2: meet your AIs", () => {
     const whole2 = await nothingToScroll("welcome-next");
     console.log(`e2e: step 2 nothing to scroll: ${JSON.stringify(whole2)}`);
     expect(whole2.ok).toBe(true);
+    // With a Vault running, one more line sits under the AIs ("Used Your
+    // Own AI before? ..."): there is room for it too, in the window and in
+    // the page's height (a walkthrough found a small scroll here).
+    if (!(await $('[data-testid="welcome-bring-ais"]').isExisting())) {
+      const LINE = 16 + 20; // its top margin and one line of small text
+      expect(whole2.lowest + LINE).toBeLessThanOrEqual(whole2.barTop - 8);
+      const pad = await browser.execute(() => parseFloat(getComputedStyle(document.querySelector("main") as HTMLElement).paddingBottom));
+      expect(whole2.lowest + LINE + pad).toBeLessThanOrEqual(whole2.window);
+    }
     await shot("04-meet-your-ais");
     const names = await browser.execute(() =>
       [...document.querySelectorAll('[data-testid="welcome-ai-card"] input')].map((i) => (i as HTMLInputElement).value),

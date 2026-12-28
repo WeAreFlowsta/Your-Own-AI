@@ -624,7 +624,7 @@ export default component$(() => {
         )}
       </header>
 
-      <main class="relative z-10 flex-1 flex flex-col items-center px-6 md:px-10 pb-24">
+      <main class="relative z-10 flex-1 flex flex-col items-center px-6 md:px-10 pb-[5.75rem]">
         <div class="w-full max-w-3xl">
           {/* ---------------- Step 1: first model ---------------- */}
           {step.value === 1 && (
@@ -757,7 +757,7 @@ export default component$(() => {
 
           {/* ---------------- Step 2: meet your AIs ---------------- */}
           {step.value === 2 && (
-            <section class="pt-6">
+            <section class="pt-4">
               <p class="text-sm uppercase tracking-widest text-[var(--text-muted)] mb-3">Step 2 of 3</p>
               <h1 class="font-varela text-3xl md:text-4xl font-bold leading-tight mb-3">
                 {fromAccount.value ? "Your AIs are here." : "Meet your AIs."}
@@ -767,7 +767,7 @@ export default component$(() => {
                   They came from {fromAccount.value.device ?? "your other computer"}, with their names and pictures. Their conversations follow.
                 </p>
               ) : (
-                <div class="mb-5">
+                <div class="mb-4">
                   {/* The set is one small choice; the AIs below are the step. */}
                   <div class="flex items-center gap-4 flex-wrap">
                     <p class="text-base md:text-lg text-[var(--text-secondary)]">You start with three. Which set?</p>
@@ -863,7 +863,7 @@ export default component$(() => {
                   another computer, shown only when a Vault is running here.
                   A first-time person with no Vault never sees it. */}
               {!fromAccount.value && vault.value?.installed && session.value && !session.value.signed_in && (
-                <p class="mt-5 text-sm text-[var(--text-muted)] max-w-2xl" data-testid="welcome-bring-ais">
+                <p class="mt-4 text-sm text-[var(--text-muted)] max-w-2xl" data-testid="welcome-bring-ais">
                   Used Your Own AI before?{" "}
                   {vault.value.unlocked ? (
                     <button
