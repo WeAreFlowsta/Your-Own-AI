@@ -38,12 +38,13 @@ import {
   getDispositionPrompt,
   MORE_DETAIL,
   MORE_DETAIL_ASK,
+  autoSizeAsk,
   getModePrompt,
   getTurnModeFromAction,
 } from "../utils/responseLengthPrompts";
 import { classifyTurnMode, codeKeywordHint } from "../utils/turnModeClassifier";
 import { resolveRoutingSignals, type RoutingTask } from "../utils/routingTaskClassifier";
-import { responseLengthOptions } from "../data/response-lengths";
+import { responseLengthOptions, lengthSetting } from "../data/response-lengths";
 import { getArchetypeById } from "../data/bundled-archetypes";
 import { MISSION_CORE } from "../data/missionCore";
 import { extractOnlineError, providerErrorCode, providerErrorText, FALLBACK_CODES } from "../utils/onlineErrors";
@@ -452,7 +453,7 @@ export function useChat(props: UseChatProps) {
       //  - disposition: the AI's resting length lean (per-AI, soft).
       //  - turnMode: what kind of answer THIS turn is. Explicit sparkle action
       //    wins; the classifier (Phase D) will slot in where actionMode is null.
-      const disposition = options?.moreDetail ? MORE_DETAIL : (selectedAi.aiConfig.lengthDisposition || "conversational");
+      const disposition = options?.moreDetail ? MORE_DETAIL : lengthSetting(selectedAi.aiConfig.lengthDisposition);
       const actionMode = getTurnModeFromAction(chatAction);
       // Provisional mode for the optimistic bubble below (shown the instant Enter is
       // pressed). The classifier refines it AFTER the bubble is on screen - so Enter
@@ -1878,7 +1879,13 @@ export function useChat(props: UseChatProps) {
             pages: webPagesBlock,
             docs: docContext,
             before: foundMemory?.beforeQuestion,
-            question: options?.moreDetail ? userInput + MORE_DETAIL_ASK : userInput,
+            // Auto: the size for this question goes with it as sent, on a
+            // chat turn (a report or code turn has its own shape).
+            question: options?.moreDetail
+              ? userInput + MORE_DETAIL_ASK
+              : disposition === "balanced" && turnMode === "chat"
+                ? userInput + autoSizeAsk(userInput)
+                : userInput,
             after: foundMemory?.afterQuestion,
           });
           if (typeof last.content === "string") last.content = wire;

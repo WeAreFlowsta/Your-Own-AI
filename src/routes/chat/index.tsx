@@ -172,7 +172,7 @@ export default component$(() => {
       model: "",
       systemPrompt: "",
       status: "active",
-      lengthDisposition: "conversational",
+      lengthDisposition: "balanced",
       defaultMode: "chat",
       useEmojis: false,
     },

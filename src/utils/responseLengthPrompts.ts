@@ -18,6 +18,11 @@ export const MORE_DETAIL = 'more-detail';
  *  then 128, with the instructions alone). */
 export const MORE_DETAIL_ASK = "\n\n(They pressed \"More detail\": answer this in full, with the background behind it and an example where one helps.)";
 
+/** Small models read "conversational" as "keep the chat going" and close
+ *  on a question of their own; said plainly on Auto and Short. */
+const NO_CLOSING_QUESTION =
+  " Do not end a reply with a question of your own unless you need the answer to help.";
+
 const HONOR_EXPLICIT =
   " Match your length to what's actually being asked, and honor any explicit length or format the user requests in their message.";
 
@@ -36,13 +41,61 @@ export function getDispositionPrompt(disposition: string): string {
     case MORE_DETAIL:
       return "Response Length: They pressed \"More detail\" on your answer to this question: it was shorter than they wanted. Answer it again in full. Give the direct answer first, then what lies behind it: how it works, where it comes from, who is involved, what it means in practice, and an example where one helps. Let the question set the size: a simple fact needs two or three paragraphs, a how or why question several well-developed ones; headings only if the answer is long enough to need them. Do not mention the earlier answer or the button.";
 
-    case 'balanced':
-      return "Response Length: Answer at a natural length for the question — neither clipped nor padded." + HONOR_EXPLICIT;
+    // Short, chosen by the person: brief whatever the question, unless the
+    // message itself asks for more.
+    case 'short':
+      return "Response Length: Keep replies brief. Small talk gets a line or two; a quick fact gets the answer first, then a sentence or two of useful context; anything larger gets the essentials in a short paragraph or two." + NO_CLOSING_QUESTION + HONOR_EXPLICIT;
 
+    // Auto ('balanced', and the old default 'conversational'): this line is
+    // the same on every turn, so the instructions a local model has warmed
+    // stay good; the size for the question in hand goes beside the question
+    // (`autoSizeAsk`).
+    case 'balanced':
     case 'conversational':
     default:
-      return "Response Length: Keep it short and conversational. Small talk gets a line or two; a quick fact gets the answer first, then a sentence or two of useful context. When a question asks you to explain, compare, advise or teach, open up and give a full answer." + HONOR_EXPLICIT;
+      return "Response Length: Answer at a natural length for the question — neither clipped nor padded." + NO_CLOSING_QUESTION + HONOR_EXPLICIT;
   }
+}
+
+/** Auto's sizes. */
+export type AutoSize = 'brief' | 'medium' | 'full';
+
+const ASKS_A_LENGTH = /\b(brief(ly)?|short(er|ly)?|quick(ly)?|concise(ly)?|tl;?dr|in (a|one|two|three|a few) (word|sentence|line|paragraph)s?|one[- ]liner|in detail|detailed|in depth|at length|thorough(ly)?|comprehensive|long(er)?|\d+ (words?|sentences?|paragraphs?|lines?|bullet points?|bullets))\b/i;
+const FULL = /\b(explain|compare|comparison|contrast|differences? between|pros and cons|trade-?offs?|advi[cs]e|teach me|walk me through|help me (understand|decide|choose|plan)|what are the (options|ways|steps)|versus|vs\.?|tell me about|history of|overview of|how do(es)? .{1,60} work|how can i get better|how do i get better|how do i (learn|improve|become))\b/i;
+const MEDIUM = /\b(how|why|what causes|what happens|what does .{1,40} mean|should (i|we)|what should (i|we))\b/i;
+const BRIEF_START = /^(who|whom|whose|when|where|which|what(?:'s| is| was| are| were)?|is|are|was|were|do|does|did|can|could|will|would|has|have|how (many|much|old|long|far|tall|big|often))\b/i;
+const SMALL_TALK = /^(hi|hey|hello|yo|hiya|howdy|good (morning|afternoon|evening|night)|thanks?( you)?|thank you|cheers|ok(ay)?|cool|nice|great|bye|goodbye|see you|how are you|how's it going|what's up|sup)\b/i;
+
+/** The size Auto gives a question, from the question's own words: no model
+ *  is asked. `null` when the message sets its own length or format, is long
+ *  (pasted text, a brief of its own), or is nothing these rules know (any
+ *  language but English among them): the instructions' natural-length line
+ *  then stands alone. */
+export function autoSize(question: string): AutoSize | null {
+  const q = question.trim().replace(/\s+/g, ' ');
+  if (!q) return null;
+  const words = q.split(' ').length;
+  if (words > 60 || ASKS_A_LENGTH.test(q)) return null;
+  if (SMALL_TALK.test(q) && words <= 8) return 'brief';
+  if (FULL.test(q)) return 'full';
+  if (MEDIUM.test(q) && !/^how (many|much|old|long|far|tall|big|often)\b/i.test(q)) return 'medium';
+  if (BRIEF_START.test(q) && words <= 18) return 'brief';
+  return null;
+}
+
+const AUTO_ASK: Record<AutoSize, string> = {
+  brief: "\n\n(Length for this one: short. The answer first, then at most a sentence or two of useful context.)",
+  medium: "\n\n(Length for this one: a few short paragraphs. The answer first, then how or why it is so.)",
+  full: "\n\n(Length for this one: a fuller answer, about four to six paragraphs. Cover what matters, with an example where one helps, and stop there.)",
+};
+
+/** What goes with the question as it is sent on an Auto turn (never shown
+ *  or recorded), or "" when the rules give no size. Beside the question
+ *  for the reason `MORE_DETAIL_ASK` is: a small local model follows it
+ *  there. */
+export function autoSizeAsk(question: string): string {
+  const size = autoSize(question);
+  return size ? AUTO_ASK[size] : "";
 }
 
 /**

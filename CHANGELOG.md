@@ -11,7 +11,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Copy an answer, and export a conversation as plain text.** (Conversations)
 - **Importing from other AI tools is one step**, says where the conversations went, and shows them on the Memory map at once. Imports can be found from Settings. (Conversations)
 - **Mistral Large 4 online**, from Mistral AI in France and run in the EU. (Online models)
-- **"More detail" under a reply**, and Response Length renamed Short, Balanced and Detailed. (Replies)
+- **Auto response length**: the app sizes each reply to the question. Response Length is now Auto, Short and Detailed, and there is "More detail" under a reply. (Replies)
 - **Memory keeps unrelated past conversations out of a reply.** (Memory)
 - **In a project, a frontier model can lead while your own computer or server does the file changes, builds and tests.** (Projects)
 - **A model for agent work from the first minute**, offered beside your first model when the computer has the graphics card and the room for it. (Getting started)
@@ -51,7 +51,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 
 ### Replies
 - **"More detail" under a reply.** When an answer is shorter than you wanted, one press asks the same question again for a fuller answer. It applies to that one reply; the AI's own length stays as you set it.
-- **Response Length is now Short, Balanced and Detailed.** The same three settings under clearer names (they were Conversational, Balanced and Thorough). Short gives a quick fact a sentence or two of context and opens up when a question asks to explain or compare. Detailed no longer writes a long answer to a quick fact.
+- **Response Length is now Auto, Short and Detailed.** On Auto the app sizes each reply to the question: a quick fact gets a line or two, a how or why question a few short paragraphs, and a request to explain or compare a fuller answer. A length you ask for in your message still wins. New AIs start on Auto, and AIs that were on Conversational or Balanced are on Auto now; Thorough is now called Detailed. Short keeps replies brief unless you ask for more. Replies on Auto and Short no longer close with a question of the AI's own unless it needs your answer to help.
 
 ### Memory
 - **A reply is no longer given past conversations that have nothing to do with the question.** When one past exchange was related, every other one the search found came along with it, and a reply could answer from them. Each one now has to be related itself.

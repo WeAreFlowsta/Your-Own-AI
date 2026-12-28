@@ -103,8 +103,12 @@ export interface UpdateUserAiData {
   sampling?: { temperature?: number; topP?: number; minP?: number; repeatPenalty?: number };
 }
 
-/** The AI's resting length lean — a soft default, not a cap. */
-export type LengthDisposition = 'conversational' | 'balanced' | 'thorough';
+/** The AI's Response Length. Shown as Auto, Short and Detailed. Auto is
+ *  stored as 'balanced'; 'conversational' (the default until 0.9.8, when it
+ *  was shown as Short) is read as Auto too, so nothing stored is rewritten
+ *  and a device on an earlier release still reads every value. A Short
+ *  chosen from 0.9.8 on is 'short'. See `lengthSetting`. */
+export type LengthDisposition = 'conversational' | 'balanced' | 'short' | 'thorough';
 
 /** What kind of answer this one turn is. Drives the thinking/structure ceremony.
  *  Set by the sparkle action (explicit) → classifier (optional) → 'chat'. */

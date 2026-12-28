@@ -5,6 +5,7 @@
  * server's prompt cache matches the turn's prefix; on a fresh install the
  * two are identical. One warm per (model, AI, memory) - never repeated.
  */
+import { lengthSetting } from "../data/response-lengths";
 import { invoke } from "@tauri-apps/api/core";
 import type { SelectedAiModel } from "../types";
 
@@ -18,7 +19,7 @@ export async function warmSystemPrompt(ai: SelectedAiModel, model: string | null
       import("../utils/memory"),
     ]);
     const memory = await memoryForTurn("", { aiId: ai.id, foundingKey: ai.aiConfig.foundingKey ?? ai.aiConfig.agentPubKey ?? null, conversationHash: null, queryVec: Promise.resolve(null) }).then((m) => m.systemPart).catch(() => "");
-    const disposition = ai.aiConfig.lengthDisposition || "conversational";
+    const disposition = lengthSetting(ai.aiConfig.lengthDisposition);
     const system = buildSystemPrompt(ai, disposition, ai.aiConfig.defaultMode || "chat", memory, false);
     const key = `${model}|${ai.id}|${system.length}`;
     if (warmed.has(key)) return;

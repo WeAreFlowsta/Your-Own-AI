@@ -11,6 +11,7 @@ import {
 import ThinkingMark from './ThinkingMark';
 import { SAMPLING_BOUNDS, samplingAutoValue, samplingPlaceholder } from '../utils/sampling';
 import TuneSlider from './TuneSlider';
+import { lengthSetting } from '../data/response-lengths';
 import type { UserDefinedAI, CreateUserAiData, UpdateUserAiData, LocalModel, LengthDisposition, TurnMode } from '../types';
 import { getCachedModels, refreshLocalModels, refreshFits, refreshOnlineModels } from '../utils/modelCache';
 
@@ -91,7 +92,7 @@ const AiFormModal = component$<AiFormModalProps>(
       description: '',
       isDescriptionCustomized: false,
       descriptionCaret: -1,
-      lengthDisposition: 'conversational' as LengthDisposition,
+      lengthDisposition: 'balanced' as LengthDisposition,
       defaultMode: 'chat' as TurnMode,
       systemPrompt: '',
       model: 'auto:offline',
@@ -442,7 +443,7 @@ const AiFormModal = component$<AiFormModalProps>(
           store.name = editingAi.name;
           store.baseArchetypeId = editingAi.baseArchetypeId;
           store.systemPrompt = editingAi.systemPrompt || '';
-          store.lengthDisposition = editingAi.lengthDisposition || 'conversational';
+          store.lengthDisposition = lengthSetting(editingAi.lengthDisposition);
           store.defaultMode = editingAi.defaultMode || 'chat';
           store.model = editingAi.model || 'auto:offline';
           store.askBlurb = editingAi.askBlurb || '';
@@ -475,7 +476,7 @@ const AiFormModal = component$<AiFormModalProps>(
           store.baseArchetypeId = defaultArchetype?.id || '';
           store.systemPrompt = defaultArchetype?.systemPromptTemplate || '';
           store.description = '';
-          store.lengthDisposition = 'conversational';
+          store.lengthDisposition = 'balanced';
           store.defaultMode = 'chat';
           // New AIs default to Auto (offline) — always valid, router-picked.
           store.model = 'auto:offline';
@@ -1038,6 +1039,7 @@ const AiFormModal = component$<AiFormModalProps>(
                 <LiquidMetalBorder borderRadius="9999px">
                   <div class="relative">
                     <button
+                      data-testid="ai-length"
                       type="button"
                       class="relative w-full cursor-default rounded-full bg-[var(--bg-input)] py-2.5 pl-4 pr-10 text-left text-[var(--text-primary)] focus:outline-none disabled:opacity-70 gradient-border-target"
                       disabled={store.isSubmitting}
