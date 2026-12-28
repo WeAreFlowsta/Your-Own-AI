@@ -819,7 +819,14 @@ pub fn unified_memory_gpu() -> bool {
 #[tauri::command]
 pub async fn grade_catalog(app: AppHandle, variants: Vec<CatalogVariantIn>) -> Result<Vec<CatalogGrade>, String> {
     let dir = models_dir(&app).unwrap_or_else(std::env::temp_dir);
-    let figures = figures_slot_free(&app, &dir).await;
+    let mut figures = figures_slot_free(&app, &dir).await;
+    if let Some(gb) = crate::llm::pretend_vram_gb() {
+        figures.free_vram_gb = Some(gb);
+    }
+    if let Some(gb) = crate::llm::pretend_ram_gb() {
+        figures.total_ram_gb = gb;
+        figures.avail_ram_gb = gb * 0.85;
+    }
     let unified = unified_memory_gpu() && figures.free_vram_gb.is_none();
     let place = crate::memory_answers::place_here(&app).await;
     Ok(variants.iter().map(|v| grade_catalog_variant(v, &figures, unified, place)).collect())

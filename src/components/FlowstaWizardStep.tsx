@@ -72,7 +72,7 @@ export default component$(() => {
     <div class="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4 mb-8 max-w-2xl" data-testid="wizard-flowsta">
       <p class="text-sm font-medium text-[var(--text-primary)]">Optional: connect your Flowsta Vault</p>
       <p class="mt-1 text-xs text-[var(--text-secondary)]">
-        Backs up your AIs and conversations, syncs them between devices, and signs you in to online models. Free, no password.
+        Backs up your AIs, conversations and memories, syncs them between devices, and signs you in to online models.
       </p>
       {error.value && <p class="mt-2 text-xs text-red-300">{error.value}</p>}
       <div class="mt-3 flex flex-wrap items-center gap-3">

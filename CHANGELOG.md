@@ -37,6 +37,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 
 ### Getting started
 - **The welcome step offers a second model, for agent work.** Where the graphics card runs one well and the drive has room for both, the first step shows two models: one for everyday chat and one that uses tools and works in your folders. One button downloads both; the everyday model arrives first and the second follows by itself, also after a restart. Untick "Get this one too" to take only the first. Where the first model already does agent work, the step says so and there is one download, as before.
+- **The welcome steps keep the next button in view.** On each of the three steps the buttons now sit in one bar at the bottom of the window, so there is nothing to scroll for. The second step shows the three AIs whole, with the Work or Personal choice as a small switch above them. The steps say less: the notes about memory, editing later and restoring from a backup are gone from them.
 - **"Agent work" is the name for it on the Offline Models page.** The suggestion that read "Projects and code" now reads "Agent work", and a model strong enough to do the hands-on steps beside an online model is marked "Can do agent work beside an online model". Projects are still called Projects.
 
 ### Projects
