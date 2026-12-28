@@ -138,6 +138,10 @@ pub struct AgentBridgeState {
     /// The open workspace folder - the single source of truth, so every
     /// page (not just the chat route) can render the workspace slot.
     folder: Mutex<Option<String>>,
+    /// Asks on screen that are a download from one site (download_grant):
+    /// request id -> (the site, the option that allows this once). Only the
+    /// site named here can be kept when the person ticks "don't ask again".
+    download_asks: Mutex<std::collections::HashMap<u64, (String, String)>>,
     next_id: AtomicU64,
     /// Responses we await by id (extension requests such as undo). Anything
     /// not registered here keeps flowing to the frontend as `agent-turn`.
@@ -197,6 +201,7 @@ impl AgentBridgeState {
             folder: Mutex::new(None),
             next_id: AtomicU64::new(1),
             pending: Mutex::new(std::collections::HashMap::new()),
+            download_asks: Mutex::new(std::collections::HashMap::new()),
             started_at: std::sync::Mutex::new(None),
             generation: AtomicU64::new(0),
             ready_held: Mutex::new(None),
@@ -1357,6 +1362,50 @@ async fn handle_agent_message(
                     return;
                 }
             }
+            // A download from one site (download_grant reads the command,
+            // strictly). On a site the person allowed for this project it is
+            // answered for them, once, and shown in the record; otherwise the
+            // card can offer to keep the site.
+            let download = msg
+                .pointer("/params/toolCall/rawInput/command")
+                .and_then(Value::as_str)
+                .and_then(crate::download_grant::download_host)
+                .zip(once_option(&msg));
+            if let Some((host, opt)) = &download {
+                let folder = state.folder.lock().await.clone();
+                let kept = match (&folder, crate::profile::root(app)) {
+                    (Some(f), Ok(dir)) => crate::download_grant::allowed(&dir, f, host),
+                    _ => false,
+                };
+                if kept {
+                    log::info!("[agent] auto-allowed a download from {host}: the person allowed this site for the project");
+                    let _ = app.emit(
+                        "agent-permission-auto",
+                        &json!({
+                            "id": req_id,
+                            "params": msg.get("params").cloned().unwrap_or(Value::Null),
+                            "optionId": opt,
+                            "downloadHost": host,
+                        }),
+                    );
+                    let _ = write_line(
+                        &state,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": { "outcome": { "outcome": "selected", "optionId": opt } }
+                        }),
+                    )
+                    .await;
+                    return;
+                }
+                let mut asks = state.download_asks.lock().await;
+                // Asks that were never answered (a stopped turn) do not pile up.
+                if asks.len() > 64 {
+                    asks.clear();
+                }
+                asks.insert(req_id, (host.clone(), opt.clone()));
+            }
             log::info!(
                 "[agent] permission asked: tool {:?}, title {:?}, kind {:?}",
                 tool_name,
@@ -1373,6 +1422,13 @@ async fn handle_agent_message(
                     m
                 }
                 _ => msg.clone(),
+            };
+            let shown = match (&download, shown) {
+                (Some((host, _)), Value::Object(mut m)) => {
+                    m.insert("downloadHost".to_string(), json!(host));
+                    Value::Object(m)
+                }
+                (_, m) => m,
             };
             let _ = app.emit("agent-permission", &shown);
         }
@@ -1740,12 +1796,61 @@ pub async fn cancel_agent_turn(state: State<'_, AgentBridgeState>) -> Result<(),
     .await
 }
 
+/// The option that allows this one action and nothing wider: kind
+/// `allow_once`, and never the helper's "approve everything from now on"
+/// row, which carries that kind too.
+fn once_option(msg: &Value) -> Option<String> {
+    msg.pointer("/params/options")?
+        .as_array()?
+        .iter()
+        .find(|o| {
+            o.get("kind").and_then(Value::as_str) == Some("allow_once")
+                && o.get("optionId").and_then(Value::as_str).is_some_and(|id| id != "enable-always-approve")
+        })?
+        .get("optionId")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// The sites downloads are allowed from without asking, in the open project.
+#[tauri::command]
+pub async fn download_sites(app_handle: AppHandle, state: State<'_, AgentBridgeState>) -> Result<Vec<String>, String> {
+    let Some(folder) = state.folder.lock().await.clone() else { return Ok(Vec::new()) };
+    Ok(crate::download_grant::sites(&crate::profile::root(&app_handle)?, &folder))
+}
+
+/// Ask again before downloads from this site, in the open project.
+#[tauri::command]
+pub async fn forget_download_site(app_handle: AppHandle, state: State<'_, AgentBridgeState>, host: String) -> Result<Vec<String>, String> {
+    let Some(folder) = state.folder.lock().await.clone() else { return Ok(Vec::new()) };
+    let dir = crate::profile::root(&app_handle)?;
+    crate::download_grant::forget(&dir, &folder, &host)?;
+    log::info!("[agent] downloads from {host} are asked about again in this project");
+    Ok(crate::download_grant::sites(&dir, &folder))
+}
+
 #[tauri::command]
 pub async fn respond_agent_permission(
+    app_handle: AppHandle,
     state: State<'_, AgentBridgeState>,
     request_id: u64,
     option_id: Option<String>,
+    remember_site: Option<bool>,
 ) -> Result<(), String> {
+    // "Don't ask again for downloads from <site>": kept only for the site
+    // this app read out of the command when it was asked, and only with the
+    // answer that allows this one download.
+    let asked = state.download_asks.lock().await.remove(&request_id);
+    if let (Some(true), Some((host, once)), Some(chosen)) = (remember_site, asked, &option_id) {
+        if *chosen == once {
+            if let Some(folder) = state.folder.lock().await.clone() {
+                match crate::download_grant::allow(&crate::profile::root(&app_handle)?, &folder, &host) {
+                    Ok(()) => log::info!("[agent] downloads from {host} are allowed without asking in this project"),
+                    Err(e) => log::warn!("[agent] the site could not be kept: {e}"),
+                }
+            }
+        }
+    }
     let outcome = match option_id {
         Some(opt) => json!({ "outcome": "selected", "optionId": opt }),
         None => json!({ "outcome": "cancelled" }),
@@ -1941,6 +2046,28 @@ mod harness_key_tests {
 
 #[cfg(test)]
 mod context_tests {
+    #[test]
+    fn the_answer_given_for_the_person_allows_once_and_never_everything() {
+        let ask = |options: Value| json!({ "params": { "options": options } });
+        // The helper lists its "approve everything from now on" row first,
+        // with the kind of a single allow: it is never the one picked.
+        let offered = ask(json!([
+            { "optionId": "enable-always-approve", "kind": "allow_once", "name": "Always allow on all sessions" },
+            { "optionId": "allow-always-command", "kind": "allow_always", "name": "Always allow this command" },
+            { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" },
+            { "optionId": "reject-once", "kind": "reject_once", "name": "Reject" },
+        ]));
+        assert_eq!(super::once_option(&offered).as_deref(), Some("allow-once"));
+        // With no single allow on offer nothing is answered: the person is asked.
+        let none = ask(json!([
+            { "optionId": "enable-always-approve", "kind": "allow_once" },
+            { "optionId": "allow-always-command", "kind": "allow_always" },
+            { "optionId": "reject-once", "kind": "reject_once" },
+        ]));
+        assert_eq!(super::once_option(&none), None);
+        assert_eq!(super::once_option(&json!({})), None);
+    }
+
     use super::*;
 
     #[test]

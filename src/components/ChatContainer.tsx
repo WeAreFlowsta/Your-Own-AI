@@ -294,6 +294,7 @@ export default component$<ChatContainerProps>((props) => {
           furtherFor={replyOffer?.kind === 'look-further' ? replyOffer.messageId : undefined}
           onPermissionRespond$={props.onPermissionRespond$}
           onPermissionOffscreen$={props.onPermissionOffscreen$}
+          permissionBelow={props.pendingPermission?.requestId ?? null}
           onOpenTerminal$={props.onOpenTerminal$}
           agentRetryStatus={props.agentRetryStatus}
           agentWaitingOn={props.agentWaitingOn}

@@ -425,6 +425,9 @@ export interface AgentPermission {
   /** The edit shown as a real diff (collapsed preview + "show all"). */
   diff?: AgentActionDiff;
   locations?: string[];
+  /** The command is nothing but a download from this one site (the app
+   *  read it, strictly): the card can offer to stop asking for the site. */
+  downloadHost?: string;
   options: { optionId: string; name: string; kind?: string }[];
   state: 'pending' | 'answered' | 'expired';
   /** One-line receipt after answering, e.g. "Allowed: npm install - once". */

@@ -81,6 +81,7 @@ mod terminal;             // open a suggested command in the user's own terminal
 mod inference_server;     // OpenAI-compatible local server (external apps use custom AIs)
 mod web_fetch;            // reads a web page for an AI, on this computer, under the address rules
 mod web_gate;             // the exfiltration gate: which addresses an agent may read without asking
+mod download_grant;       // a download the person can allow by site, per project
 mod inference_memory;     // backend memory assembly for the inference server
 mod router;               // Auto-mode model routing (offline / online+offline)
 mod gguf;                  // minimal GGUF header reader (model metadata for fit)
@@ -876,6 +877,8 @@ pub fn run() {
             agent_bridge::send_agent_prompt,
             agent_bridge::cancel_agent_turn,
             agent_bridge::respond_agent_permission,
+            agent_bridge::download_sites,
+            agent_bridge::forget_download_site,
             agent_bridge::set_agent_permission_mode,
             agent_bridge::stop_build_agent,
             web_fetch::web_read_page,

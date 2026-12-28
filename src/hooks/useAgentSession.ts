@@ -1477,6 +1477,13 @@ export function useAgentSession(props: UseAgentSessionProps) {
       // the whole session to approve-everything. Never pick it here - the
       // card's "always" is a grant for THIS action, nothing wider.
       const choices = perm.options.filter((o) => o.optionId !== "enable-always-approve");
+      // "Don't ask again for downloads from <site>": the app keeps the site
+      // itself and allows this one download. The helper's own "always" would
+      // remember this exact command instead, and ask at the next address.
+      const keepSite = decision === "allow" && always && !!perm.downloadHost;
+      if (keepSite || (decision === "reject" && perm.downloadHost)) {
+        wantKinds.splice(0, wantKinds.length, decision === "allow" ? "allow_once" : "reject_once");
+      }
       let option = undefined as (typeof perm.options)[number] | undefined;
       for (const k of wantKinds) {
         option = choices.find((o) => o.kind === k);
@@ -1487,7 +1494,9 @@ export function useAgentSession(props: UseAgentSessionProps) {
 
       const scoped = option.kind?.endsWith("always");
       const receipt =
-        decision === "allow"
+        keepSite
+          ? `Allowed: ${receiptSubject(perm)} - downloads from ${perm.downloadHost} always allowed in this project`
+          : decision === "allow"
           ? `Allowed: ${receiptSubject(perm)} - ${scoped ? alwaysScope(option.name) : "once"}`
           : `Declined: ${receiptSubject(perm)}${scoped ? ` - ${alwaysScope(option.name)}` : ""}`;
 
@@ -1496,7 +1505,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
         state: "answered",
         receipt,
         decision,
-        scope: scoped ? "always" : "once",
+        scope: scoped || keepSite ? "always" : "once",
         optionKind: option!.kind,
         answeredAt: new Date().toISOString(),
         via: "button",
@@ -1547,6 +1556,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       await invokeTauri("respond_agent_permission", {
         requestId,
         optionId: option.optionId,
+        rememberSite: keepSite,
       });
     },
   );
@@ -2463,6 +2473,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
         })(),
         diff: sentDiff ?? (asked ? diffOf(asked.path, asked.oldText, asked.newText) : undefined),
         locations,
+        downloadHost: typeof e.payload?.downloadHost === "string" ? e.payload.downloadHost : undefined,
         options: (params.options ?? []).map((o: any) => ({
           optionId: o.optionId,
           name: o.name,
@@ -2538,6 +2549,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
       const tc = params.toolCall ?? {};
       const opt = (params.options ?? []).find((o: any) => o.optionId === e.payload?.optionId);
       const scoped = typeof opt?.kind === "string" && opt.kind.endsWith("always");
+      // A download from a site the person allowed for this project.
+      const site = typeof e.payload?.downloadHost === "string" ? (e.payload.downloadHost as string) : undefined;
       const permission: AgentPermission = {
         requestId: e.payload?.id,
         toolCallId: typeof tc.toolCallId === "string" ? tc.toolCallId : undefined,
@@ -2547,10 +2560,14 @@ export function useAgentSession(props: UseAgentSessionProps) {
             : tc.title
           : "Read this project's memory",
         kind: tc.kind,
+        command: site && typeof tc.rawInput?.command === "string" ? tc.rawInput.command : undefined,
+        downloadHost: site,
         locations: (tc.locations ?? []).map((l: any) => l?.path).filter(Boolean),
         options: [],
         state: "answered",
-        receipt: "Allowed automatically - reading this project's memory (app policy)",
+        receipt: site
+          ? `Allowed: download from ${site} - always allowed in this project`
+          : "Allowed automatically - reading this project's memory (app policy)",
         decision: "allow",
         scope: scoped ? "always" : "once",
         optionKind: opt?.kind,

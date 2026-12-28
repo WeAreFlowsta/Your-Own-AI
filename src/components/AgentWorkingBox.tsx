@@ -98,6 +98,9 @@ interface AgentWorkingBoxProps {
     (requestId: number, decision: "allow" | "reject", always: boolean) => void
   >;
   onPermissionOffscreen$?: QRL<(offscreen: boolean) => void>;
+  /** The request whose card is shown above the message box: here it is a
+   *  quiet line, so one request is never two cards. */
+  permissionBelow?: number | null;
 }
 
 /**
@@ -302,6 +305,7 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
     rulesFile,
     onPermissionRespond$,
     onPermissionOffscreen$,
+    permissionBelow,
     onUndoTurn$,
     undone = false,
     headline,
@@ -797,6 +801,17 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                           ? `This request expired - the agent stopped. (${pm.command || pm.title})`
                           : pm.receipt || `${allowed ? "Allowed" : "Declined"}: ${pm.command || pm.title}`}
                       </span>
+                    </div>
+                  </div>
+                );
+              }
+              // One request, one card: it is above the message box, where
+              // the answer is given. Its place in the work stays marked.
+              if (permissionBelow === pm.requestId) {
+                return (
+                  <div key={el.id} class="max-w-4xl mx-auto w-full" data-testid="permission-waiting">
+                    <div class="flex items-center gap-2 px-4 py-2 rounded-lg border border-dashed border-[var(--border-subtle)] text-sm text-[var(--text-muted)]">
+                      <span class="truncate">Waiting for your answer below</span>
                     </div>
                   </div>
                 );

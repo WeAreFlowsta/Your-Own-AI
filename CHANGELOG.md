@@ -48,6 +48,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **A waiting project says who it is waiting on, on every AI.** The line "Waiting on your server - no reply yet", and "Still thinking. A large request can take a minute or two." for an online model, only showed on an AI set to Auto. An AI set to one online model or to your server sat on "Thinking" with no word.
 - **Reading helpers use your server too**, before anything online, when this computer cannot take them.
 - **A turn's line says where its helpers ran**, now with "on your server".
+- **A request to run a command is one card.** It was shown twice with Detailed on: in the work and above the message box. It is above the message box now, and the work shows where it is waiting.
+- **Always allow downloads from a site.** When a command only downloads from one site, the card offers "Always allow downloads from (the site) in this project", and later downloads from it run without a card. Before, the tick remembered one exact command, so the next address asked again. The Permissions menu lists the sites, each with "Ask again".
+- A request no longer says "Auto stopped here" while permissions are set to Ask.
 
 ### Replies
 - **"More detail" under a reply.** When an answer is shorter than you wanted, one press asks the same question again for a fuller answer. It applies to that one reply; the AI's own length stays as you set it.
