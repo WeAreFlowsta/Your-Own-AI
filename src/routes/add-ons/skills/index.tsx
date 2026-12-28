@@ -370,7 +370,7 @@ export default component$(() => {
 
       <div class="flex-1 overflow-y-auto">
         <div class="max-w-4xl mx-auto px-4 py-8">
-          <div class="flex flex-col-reverse gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div class="flex flex-col-reverse gap-3 sm:flex-row sm:items-start sm:justify-between mb-5">
             <div>
               <div class="flex items-center gap-3">
                 <BackButton />
