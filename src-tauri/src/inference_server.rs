@@ -1968,6 +1968,22 @@ async fn chat_completions(
                 )
             }
         }
+    } else if (ai.model.starts_with("online:") || ai.model.starts_with("external:"))
+        && (model.trim().ends_with(":agent") || header_str(&headers, "x-your-own-ai-mode").as_deref() == Some("agent"))
+    {
+        // An AI set to one model: no routing ran, and the screen still
+        // needs to know what a silent turn waits on. Without this a project
+        // on an AI set to an online model or to the person's server sat on
+        // "Thinking" with no word of who had not answered (seen 12-28; the
+        // waiting line of 12-15 only ever showed on an Auto AI).
+        use tauri::Emitter as _;
+        let _ = app.emit(
+            "agent-route",
+            json!({
+                "ai": ai.name, "model": ai.model, "online": ai.model.starts_with("online:"), "server": ai.model.starts_with("external:"),
+                "reason": "", "role": "leader", "where": "",
+            }),
+        );
     }
 
     // An Auto-mode call that carries a picture and resolved to a local model

@@ -45,6 +45,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 ### Projects
 - **A frontier model leads a project and your own hardware does the rest.** With an online model leading, the helpers that change files, build and test now run on this computer or your own server when a model there is strong enough for it, free and private; the online model keeps the planning and the hard parts. Before, only helpers that read and search could run on your hardware. Where no model qualifies, nothing changes. "Project work runs on" in Settings decides between this computer and your server.
 - **A project no model here can run offers the download of one that can.** When the model on this computer cannot hold a project, the line above the message field used to point to the Offline Models page. It now names the model that would run the project on this computer, with one Download button, says so when that model is already downloading, and says plainly when no offline model that runs projects fits this computer.
+- **A waiting project says who it is waiting on, on every AI.** The line "Waiting on your server - no reply yet", and "Still thinking. A large request can take a minute or two." for an online model, only showed on an AI set to Auto. An AI set to one online model or to your server sat on "Thinking" with no word.
 - **Reading helpers use your server too**, before anything online, when this computer cannot take them.
 - **A turn's line says where its helpers ran**, now with "on your server".
 
