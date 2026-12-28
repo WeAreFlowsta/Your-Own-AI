@@ -1203,6 +1203,15 @@ pub(crate) async fn post_backup_json(port: u16, label: &str, data: &serde_json::
     Ok(())
 }
 
+/// True when the Vault's snapshot lists conversations and every one of
+/// them is named by this device's list of deletions: an empty device then
+/// is empty because its person deleted them, not because it lost them.
+pub(crate) fn emptied_by_deletes(snapshot: Option<&serde_json::Value>, ledger: &[crate::conversation_cache::DeletedConversation]) -> bool {
+    let Some(listed) = snapshot.and_then(|m| m["conversations"].as_array()) else { return false };
+    !listed.is_empty()
+        && listed.iter().all(|c| crate::conversation_cache::names_deleted(ledger, c["label"].as_str().unwrap_or(""), c["started_at"].as_i64().unwrap_or(0)))
+}
+
 /// Union by hash, newest deletion first, capped.
 pub(crate) fn merge_tombstones(
     mine: Vec<crate::conversation_cache::DeletedConversation>,
@@ -2699,6 +2708,19 @@ async fn write_incremental_backup(
         }));
     }
 
+    // A conversation deleted on this device is not listed again from the
+    // previous backup: a cell's entries stood "as backed up" when nothing
+    // was written to it, and a delete is not a write there, so the deleted
+    // conversation stayed in this device's backup and showed on the other
+    // devices as its copy (12-28, two test Vaults).
+    let ledger = crate::conversation_cache::deleted_ledger(app);
+    let mut carried = carried;
+    let before_deletes = carried.len();
+    carried.retain(|c| !crate::conversation_cache::names_deleted(&ledger, c["label"].as_str().unwrap_or(""), c["started_at"].as_i64().unwrap_or(0)));
+    if carried.len() < before_deletes {
+        log::info!("[escrow] {} deleted conversation(s) left out of the list carried from the previous backup", before_deletes - carried.len());
+    }
+
     // Conversations listed without a read keep their entries, now stamped
     // with the activity the skip was based on, so the next pass skips them
     // by stamp alone.
@@ -3194,12 +3216,20 @@ async fn write_full_backup_inner(app: &tauri::AppHandle, now: bool) -> Result<se
     match slot_gate(&probes, local_records).await {
         None => {}
         Some(SlotSkip::EmptyWouldOverwrite) => {
-            log::warn!(
-                "[escrow] full backup skipped: no local conversations but the \
-                 Vault snapshot has records - refusing to overwrite it \
-                 (restore conversations from Vault to bring them back)"
-            );
-            return Ok(skipped("empty_would_overwrite"));
+            // A device whose person deleted every conversation is empty on
+            // purpose: when each conversation the Vault's snapshot lists is
+            // one this device deleted, the empty backup is written, and
+            // with it the list of deletions the other devices read.
+            let snapshot = fetch_vault_label(port, MANIFEST_LABEL).await;
+            if !emptied_by_deletes(snapshot.as_ref(), &crate::conversation_cache::deleted_ledger(app)) {
+                log::warn!(
+                    "[escrow] full backup skipped: no local conversations but the \
+                     Vault snapshot has records - refusing to overwrite it \
+                     (restore conversations from Vault to bring them back)"
+                );
+                return Ok(skipped("empty_would_overwrite"));
+            }
+            log::info!("[escrow] no local conversations, and every one the Vault's snapshot lists was deleted here: the backup is written");
         }
         Some(SlotSkip::ProbeFailed(e)) => {
             log::warn!("[escrow] full backup skipped: could not probe the existing snapshot: {}", e);
@@ -3961,6 +3991,21 @@ mod tests {
             slot_gate(&p, 7).await,
             Some(SlotSkip::ProbeFailed("timeout".into()))
         );
+    }
+
+    #[test]
+    fn an_empty_device_writes_only_when_its_deletes_explain_it() {
+        use crate::conversation_cache::DeletedConversation;
+        let snapshot = serde_json::json!({ "conversations": [
+            { "label": "conv-aaaa", "started_at": 5, "records": 3 },
+            { "label": "conv-bbbb", "started_at": 6, "records": 2 },
+        ]});
+        let d = |hash: &str, started: i64| DeletedConversation { hash: hash.into(), started_at: started, deleted_at: 9 };
+        assert!(emptied_by_deletes(Some(&snapshot), &[d("aaaa11", 5), d("zz", 6)]));
+        assert!(!emptied_by_deletes(Some(&snapshot), &[d("aaaa11", 5)]), "one it never deleted: a lost device, not a cleared one");
+        assert!(!emptied_by_deletes(Some(&snapshot), &[]));
+        assert!(!emptied_by_deletes(None, &[d("aaaa11", 5)]), "a snapshot that could not be read explains nothing");
+        assert!(!emptied_by_deletes(Some(&serde_json::json!({ "conversations": [] })), &[d("aaaa11", 5)]));
     }
 
     #[test]

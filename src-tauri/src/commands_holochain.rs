@@ -1794,7 +1794,7 @@ pub async fn get_conversations(
         });
     }
 
-    let cached = crate::conversation_cache::read_cache(&app, &agent_key).unwrap_or_default();
+    let cached = crate::conversation_cache::without_deleted(&app, crate::conversation_cache::read_cache(&app, &agent_key).unwrap_or_default());
     if !unanswered.is_empty() {
         // Keep what the cache knows for the agents that did not answer -
         // a partial live read must never overwrite a fuller saved list.
@@ -1859,7 +1859,7 @@ pub fn get_conversations_cached(
     app: tauri::AppHandle,
     agent_key: String,
 ) -> Vec<ConversationInfo> {
-    crate::conversation_cache::read_cache(&app, &agent_key).unwrap_or_default()
+    crate::conversation_cache::without_deleted(&app, crate::conversation_cache::read_cache(&app, &agent_key).unwrap_or_default())
 }
 
 /// Get all messages in a conversation.

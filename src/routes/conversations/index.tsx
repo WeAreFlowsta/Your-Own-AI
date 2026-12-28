@@ -196,7 +196,7 @@ export default component$(() => {
                 conversations from elsewhere is up here, not under it. */}
             {!loading.value && items.value.length > 0 && (
               <LiquidMetalButton variant="secondary" class="flex-shrink-0 px-4 py-2 text-sm" testId="conversations-bring-in" onClick$={() => nav("/add-ons/imports/")}>
-                Bring in from another AI tool
+                Import
               </LiquidMetalButton>
             )}
           </div>

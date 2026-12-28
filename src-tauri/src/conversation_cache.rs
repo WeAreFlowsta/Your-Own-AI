@@ -267,6 +267,32 @@ pub(crate) struct DeletedConversation {
     pub deleted_at: i64,
 }
 
+/// True when a backup's entry for a conversation (its label `conv-<first
+/// 24 hex of the hash>` and its start time) is one the list of deletions
+/// names: by hash for a backup of the device that deleted it, by start
+/// time for another device's copy (whose hash can differ).
+pub(crate) fn names_deleted(ledger: &[DeletedConversation], label: &str, started_at: i64) -> bool {
+    ledger.iter().any(|d| {
+        (started_at != 0 && d.started_at == started_at)
+            || label.strip_prefix("conv-").is_some_and(|short| !short.is_empty() && d.hash.starts_with(short))
+    })
+}
+
+/// A saved list without the conversations the list of deletions names
+/// (deleted here, or on another device whose backup said so). The saved
+/// list is never replaced by an empty one, so the last conversation of an
+/// AI, deleted on another device, stayed in it (12-28, two test Vaults).
+pub(crate) fn without_deleted(app: &tauri::AppHandle, mut list: Vec<ConversationInfo>) -> Vec<ConversationInfo> {
+    if list.is_empty() {
+        return list;
+    }
+    let ledger = deleted_ledger(app);
+    if !ledger.is_empty() {
+        list.retain(|c| !ledger.iter().any(|d| d.hash == c.hash) && !names_deleted(&ledger, &c.hash, c.started_at));
+    }
+    list
+}
+
 fn ledger_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
     crate::profile::root(&app).ok().map(|d| d.join(DELETED_LEDGER_FILE))
 }
@@ -301,6 +327,30 @@ pub(crate) fn record_deleted(app: &tauri::AppHandle, agent_key: &str, hash: &str
             log::warn!("[conv-cache] could not note the deletion: {}", e);
         }
     }
+}
+
+/// Deletions another device's backup names are kept here too, so this
+/// device never lists those conversations again, in its own backup or as
+/// a copy. Returns how many were new.
+pub(crate) fn fold_deleted(app: &tauri::AppHandle, theirs: Vec<DeletedConversation>) -> usize {
+    if theirs.is_empty() {
+        return 0;
+    }
+    let mut ledger = deleted_ledger(app);
+    let known: std::collections::HashSet<String> = ledger.iter().map(|d| d.hash.clone()).collect();
+    let new: Vec<DeletedConversation> = theirs.into_iter().filter(|d| !d.hash.is_empty() && !known.contains(&d.hash)).collect();
+    if new.is_empty() {
+        return 0;
+    }
+    let n = new.len();
+    ledger.extend(new);
+    if let (Some(p), Ok(json)) = (ledger_path(app), serde_json::to_string(&ledger)) {
+        if let Err(e) = std::fs::write(&p, json) {
+            log::warn!("[conv-cache] could not note another device's deletions: {}", e);
+            return 0;
+        }
+    }
+    n
 }
 
 /// Write-through for a conversation that just started: the cache stays
@@ -404,5 +454,21 @@ mod tests {
         let ai = "recent-test-unread";
         recent_insert(ai, &conv("x"));
         assert!(recent_live(ai).is_none(), "the first read is still live - a list of one would hide the rest");
+    }
+}
+
+#[cfg(test)]
+mod names_deleted_tests {
+    use super::{names_deleted, DeletedConversation};
+
+    #[test]
+    fn a_deleted_conversation_is_named_by_hash_or_by_start_time() {
+        let ledger = vec![DeletedConversation { hash: "842924796f613769cdcba84dffff".into(), started_at: 1798447755944428, deleted_at: 9 }];
+        assert!(names_deleted(&ledger, "conv-842924796f613769cdcba84d", 0), "its own backup's label");
+        assert!(names_deleted(&ledger, "conv-000000000000000000000000", 1798447755944428), "another device's copy, by start time");
+        assert!(!names_deleted(&ledger, "conv-000000000000000000000000", 5));
+        assert!(!names_deleted(&ledger, "conv-", 0));
+        let by_hash_alone = vec![DeletedConversation { hash: "abcd".into(), started_at: 0, deleted_at: 9 }];
+        assert!(!names_deleted(&by_hash_alone, "conv-ffff", 0), "a deletion with no start time names nothing by time");
     }
 }
