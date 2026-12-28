@@ -2280,6 +2280,17 @@ async fn chat_completions(
         log::info!("[inference] a reply limited to {} tokens is asked for without thinking{}", reply_limit(&body).unwrap_or(0), if prefilled { " (its thinking is closed for it)" } else { "" });
     }
 
+    // A caller's effort word, for a local model whose template is steered
+    // only by effort: a word the template does not name is moved to the
+    // nearest it names, so the turn neither fails nor thinks at the
+    // template's own default.
+    if online_id.is_none() && external_id.is_none() {
+        let words = crate::llm::effort_words_for_current(&ai.model);
+        if !words.is_empty() && fit_effort_to_template(&mut body, &words) {
+            log::info!("[inference] the effort asked for is not one {}'s template names: the nearest it names is sent", ai.model);
+        }
+    }
+
     // Recording context: the exchange is recorded to the signed transcript once
     // we have the assistant's reply (grouped by an optional caller-supplied
     // conversation key; tagged with the calling app).
@@ -2654,6 +2665,30 @@ fn reply_limit(body: &Value) -> Option<u64> {
 /// caller that names reasoning in any way keeps what it asked for; so does
 /// one that offers tools (a thinking model answers those at once), and one
 /// whose last message is not the person's (it began the reply itself).
+/// Move a request's `reasoning_effort` (top level, and inside
+/// `chat_template_kwargs`) to a word the model's template names; a value
+/// that is no effort word is taken out. Returns whether anything changed.
+fn fit_effort_to_template(body: &mut Value, words: &[&'static str]) -> bool {
+    let fit = |holder: &mut Value| -> bool {
+        let Some(asked) = holder.get("reasoning_effort").and_then(Value::as_str).map(str::to_string) else { return false };
+        if words.iter().any(|w| *w == asked) {
+            return false;
+        }
+        match crate::gguf::effort_the_template_takes(&asked, words) {
+            Some(w) => holder["reasoning_effort"] = json!(w),
+            None => {
+                if let Some(o) = holder.as_object_mut() {
+                    o.remove("reasoning_effort");
+                }
+            }
+        }
+        true
+    };
+    let top = fit(body);
+    let inner = body.get_mut("chat_template_kwargs").is_some_and(|kw| kw.is_object() && fit(kw));
+    top || inner
+}
+
 fn wants_the_answer_inside_a_small_limit(body: &Value) -> bool {
     if !reply_limit(body).is_some_and(|n| n <= SMALL_REPLY_LIMIT) {
         return false;
@@ -4802,6 +4837,25 @@ mod small_limit_tests {
             body[k.as_str()] = v.clone();
         }
         body
+    }
+
+    #[test]
+    fn a_callers_effort_word_is_moved_to_one_the_template_names() {
+        let words = ["low", "medium", "high", "xhigh"];
+        let mut none = json!({ "reasoning_effort": "none", "chat_template_kwargs": { "reasoning_effort": "minimal", "other": 1 } });
+        assert!(super::fit_effort_to_template(&mut none, &words));
+        assert_eq!(none["reasoning_effort"], "low");
+        assert_eq!(none["chat_template_kwargs"]["reasoning_effort"], "low");
+        assert_eq!(none["chat_template_kwargs"]["other"], 1);
+        // A word it names, or no word, is left as asked.
+        let mut high = json!({ "reasoning_effort": "high" });
+        assert!(!super::fit_effort_to_template(&mut high, &words));
+        assert_eq!(high["reasoning_effort"], "high");
+        assert!(!super::fit_effort_to_template(&mut json!({ "max_tokens": 5 }), &words));
+        // Not an effort word at all: taken out.
+        let mut odd = json!({ "reasoning_effort": "turbo" });
+        assert!(super::fit_effort_to_template(&mut odd, &words));
+        assert!(odd.get("reasoning_effort").is_none());
     }
 
     #[test]

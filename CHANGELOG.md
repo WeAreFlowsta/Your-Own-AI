@@ -54,6 +54,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 ### Offline models
 - **A newer engine for offline models** (llama.cpp build b13735, from v1.1.1). It is needed for Muse Glimmer 1.5's picture input and brings upstream fixes and speed work for models that split between the graphics card and memory. The optional NVIDIA engine is updated with it.
 - **Muse Glimmer 1.5** replaces Muse Glimmer in the offline catalog: Meta's second release of its agent-first model, in the same two sizes, with its picture part and a small draft model that speeds up replies. A Muse Glimmer file you already have keeps working.
+- **An effort setting a model does not take no longer fails a turn.** Some models accept only certain thinking levels; a tool or project step that asked such a model for another one could fail the turn or set it thinking at its longest. The nearest level the model takes is now used.
 
 ### Conversations
 - **Copy an answer.** A Copy button under each answer puts its words on the clipboard, without the model's thinking.
