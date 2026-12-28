@@ -89,6 +89,23 @@ const AUTO_ASK: Record<AutoSize, string> = {
   full: "\n\n(Length for this one: a fuller answer, about four to six paragraphs. Cover what matters, with an example where one helps, and stop there.)",
 };
 
+/** Detailed, on a quick fact or small talk: the instructions already say
+ *  such a question gets the answer and a short paragraph, and a small local
+ *  model wrote 590 to 2,500 words all the same (Ministral 3 3B, 2026-12-29).
+ *  Said beside the question, it is followed. "" for any other question. */
+export function detailedQuickAsk(question: string): string {
+  return autoSize(question) === 'brief'
+    ? "\n\n(Length for this one: it is a quick question. Give the answer, then at most one short paragraph of context.)"
+    : "";
+}
+
+/** What rides with the question as it is sent on a chat turn, for an AI's
+ *  length setting (`lengthSetting`): Auto's size, Detailed's line for a
+ *  quick question, nothing on Short. */
+export function lengthAsk(setting: string, question: string): string {
+  return setting === 'balanced' ? autoSizeAsk(question) : setting === 'thorough' ? detailedQuickAsk(question) : "";
+}
+
 /** What goes with the question as it is sent on an Auto turn (never shown
  *  or recorded), or "" when the rules give no size. Beside the question
  *  for the reason `MORE_DETAIL_ASK` is: a small local model follows it

@@ -1,7 +1,7 @@
 // Auto response length: the size a question gets from its own words.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoSize, autoSizeAsk, getDispositionPrompt } from "../src/utils/responseLengthPrompts.ts";
+import { autoSize, autoSizeAsk, detailedQuickAsk, lengthAsk, getDispositionPrompt } from "../src/utils/responseLengthPrompts.ts";
 import { lengthSetting, responseLengthOptions, getResponseLengthName } from "../src/data/response-lengths.ts";
 
 const size = (q, want) => assert.equal(autoSize(q), want, q);
@@ -55,4 +55,14 @@ test("Auto's instructions are the same for every question, and Auto and Short cl
   assert.equal(getDispositionPrompt("balanced"), getDispositionPrompt("conversational"));
   for (const id of ["balanced", "short"]) assert.match(getDispositionPrompt(id), /Do not end a reply with a question of your own/);
   assert.doesNotMatch(getDispositionPrompt("balanced") + getDispositionPrompt("short"), /conversational/i);
+});
+
+test("Detailed says a quick question is quick, and nothing for any other", () => {
+  assert.match(detailedQuickAsk("what's the capital of Australia?"), /quick question/);
+  assert.equal(detailedQuickAsk("how do heat pumps work?"), "");
+  assert.equal(detailedQuickAsk("give me a detailed answer: who wrote Hamlet?"), "");
+  assert.equal(lengthAsk("thorough", "who wrote Hamlet?"), detailedQuickAsk("who wrote Hamlet?"));
+  assert.equal(lengthAsk("balanced", "why is the sky blue?"), autoSizeAsk("why is the sky blue?"));
+  assert.equal(lengthAsk("short", "who wrote Hamlet?"), "");
+  assert.equal(lengthAsk("more-detail", "who wrote Hamlet?"), "");
 });

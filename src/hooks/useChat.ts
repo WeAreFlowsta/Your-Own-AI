@@ -38,7 +38,7 @@ import {
   getDispositionPrompt,
   MORE_DETAIL,
   MORE_DETAIL_ASK,
-  autoSizeAsk,
+  lengthAsk,
   getModePrompt,
   getTurnModeFromAction,
 } from "../utils/responseLengthPrompts";
@@ -1879,12 +1879,13 @@ export function useChat(props: UseChatProps) {
             pages: webPagesBlock,
             docs: docContext,
             before: foundMemory?.beforeQuestion,
-            // Auto: the size for this question goes with it as sent, on a
-            // chat turn (a report or code turn has its own shape).
+            // The size for this question goes with it as sent, on a chat
+            // turn (a report or code turn has its own shape): Auto's size,
+            // or Detailed's line for a quick question.
             question: options?.moreDetail
               ? userInput + MORE_DETAIL_ASK
-              : disposition === "balanced" && turnMode === "chat"
-                ? userInput + autoSizeAsk(userInput)
+              : turnMode === "chat"
+                ? userInput + lengthAsk(disposition, userInput)
                 : userInput,
             after: foundMemory?.afterQuestion,
           });
