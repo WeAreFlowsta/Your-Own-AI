@@ -21,6 +21,11 @@ concurrency:
   group: ui-tests-${{ github.ref }}
   cancel-in-progress: true
 
+# The least this workflow needs: read the code. A job that needs more
+# (publishing a release) says so itself.
+permissions:
+  contents: read
+
 jobs:
   fresh:
     runs-on: ubuntu-22.04

@@ -15,6 +15,11 @@ on:
       - "dna/**"
       - ".github/workflows/dna-tests.yml"
 
+# The least this workflow needs: read the code. A job that needs more
+# (publishing a release) says so itself.
+permissions:
+  contents: read
+
 jobs:
   transcript-v2:
     runs-on: ubuntu-latest

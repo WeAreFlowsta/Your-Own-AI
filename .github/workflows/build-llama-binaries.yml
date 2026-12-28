@@ -7,6 +7,11 @@ on:
         description: 'llama.cpp release tag (e.g., v1.1.1) or a commit. Never master: the release is named after it and the app pins it.'
         required: true
 
+# The least this workflow needs: read the code. A job that needs more
+# (publishing a release) says so itself.
+permissions:
+  contents: read
+
 jobs:
   # The release is named llama-<version> and the app pins that name with the
   # archives' fingerprints: a moving branch would make two different engines
