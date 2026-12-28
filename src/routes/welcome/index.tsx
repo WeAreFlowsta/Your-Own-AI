@@ -39,11 +39,17 @@ import {
 } from "../../data/default-ai-presets";
 import {
   getRecommendedModel,
+  getAgentCompanion,
   getUserFriendlyErrorMessage,
   firstModelInFlight,
   markFirstModelInFlight,
   clearFirstModelInFlight,
+  agentModelQueued,
+  markAgentModelQueued,
+  clearAgentModelQueued,
   FIRST_MODEL_READY,
+  AGENT_MODEL_CHANGED,
+  type FirstModelInFlight,
 } from "../../utils/firstModel";
 import { refreshCatalogModes } from "../../utils/modelCache";
 import { modelManager, type DownloadProgress } from "../../utils/modelManager";
@@ -88,6 +94,14 @@ export default component$(() => {
   const progress = useSignal<DownloadProgress | null>(null);
   const ready = useSignal(false);
   const error = useSignal<string | null>(null);
+  // The model for agent work offered beside the first one: room on the
+  // models drive (null = not known, nothing offered), the tick box, and
+  // the queued download once the first has started.
+  const freeGb = useSignal<number | null>(null);
+  const wantAgent = useSignal(true);
+  const agentQueued = useSignal<FirstModelInFlight | null>(null);
+  const agentPct = useSignal<number | null>(null);
+  const agentDone = useSignal<string | null>(null);
 
   // The starters are seeded as the Personal set; the wizard shows Work
   // first and applies it by itself on a fresh install (below).
@@ -123,10 +137,17 @@ export default component$(() => {
       /* GPU sizing stands */
     }
     try {
+      const d = await invoke<{ free_bytes: number }>("models_disk_info");
+      freeGb.value = d.free_bytes > 0 ? d.free_bytes / 1e9 : null;
+    } catch {
+      /* room unknown: the second model is not offered */
+    }
+    try {
       catalogModes.value = await refreshCatalogModes();
     } catch (e) {
       console.warn("[Welcome] catalog grading failed:", e);
     }
+    agentQueued.value = agentModelQueued();
 
     // Back on this page mid-download (page change, restart): reflect the
     // download that is already running - the root indicator resumes it.
@@ -152,7 +173,20 @@ export default component$(() => {
     const unProgress = await listen<DownloadProgress>("model-download-progress", (e) => {
       const f = firstModelInFlight();
       if (f && e.payload.filename === f.filename) progress.value = e.payload;
+      const q = agentModelQueued();
+      if (q && e.payload.filename === q.filename) agentPct.value = e.payload.percent;
     });
+    const unDone = await listen<{ filename: string }>("model-download-complete", (e) => {
+      // `lastQueued`: the root indicator clears the marker on this same event.
+      const q = agentModelQueued() ?? lastQueued;
+      if (q && e.payload.filename === q.filename) agentDone.value = q.label;
+    });
+    let lastQueued = agentModelQueued();
+    const onAgent = () => {
+      agentQueued.value = agentModelQueued();
+      if (agentQueued.value) lastQueued = agentQueued.value;
+    };
+    window.addEventListener(AGENT_MODEL_CHANGED, onAgent);
     const onReady = () => {
       ready.value = true;
       downloading.value = false;
@@ -160,7 +194,9 @@ export default component$(() => {
     window.addEventListener(FIRST_MODEL_READY, onReady);
     cleanup(() => {
       unProgress();
+      unDone();
       window.removeEventListener(FIRST_MODEL_READY, onReady);
+      window.removeEventListener(AGENT_MODEL_CHANGED, onAgent);
     });
   });
 
@@ -254,6 +290,10 @@ export default component$(() => {
     downloading.value = true;
     downloadLabel.value = label;
     error.value = null;
+    // The model for agent work, when it is offered and the box is ticked:
+    // queued here, fetched by the root indicator once the first has landed.
+    const c = getAgentCompanion(r, catalogModes.value, freeGb.value);
+    if (c.kind === "second" && wantAgent.value) markAgentModelQueued(c.variant.filename, `${c.familyName} ${c.variant.parameterCount}`);
     try {
       const st = await modelManager.downloadStatus(r.variant.filename);
       if (st.downloading) {
@@ -301,7 +341,24 @@ export default component$(() => {
       error.value = getUserFriendlyErrorMessage(err);
       downloading.value = false;
       clearFirstModelInFlight();
+      // The second model never arrives ahead of the first: Try again queues it anew.
+      clearAgentModelQueued();
     }
+  });
+
+  // The tick box on the second card. Before the download it only sets what
+  // the button does; once the first model is on its way it adds or drops
+  // the queued download itself.
+  const toggleAgent$ = $((on: boolean) => {
+    wantAgent.value = on;
+    if (!downloading.value && !ready.value) return;
+    if (!on) {
+      clearAgentModelQueued();
+      return;
+    }
+    const r = getRecommendedModel(systemInfo.value, gpuUnusable.value, catalogModes.value);
+    const c = getAgentCompanion(r, catalogModes.value, freeGb.value);
+    if (c.kind === "second") markAgentModelQueued(c.variant.filename, `${c.familyName} ${c.variant.parameterCount}`);
   });
 
   const downloadAndContinue$ = $(async () => {
@@ -471,6 +528,16 @@ export default component$(() => {
   const recommended = getRecommendedModel(systemInfo.value, gpuUnusable.value, catalogModes.value);
   const modelLabel = `${recommended.familyName} ${recommended.variant.parameterCount}`;
   const pct = progress.value?.percent ?? null;
+  const started = downloading.value || ready.value;
+  const companion = getAgentCompanion(recommended, catalogModes.value, freeGb.value);
+  // The second card: offered for this computer, or already queued or
+  // landed (back on this page mid-download, when the drive's room has moved).
+  const agentLabel =
+    agentDone.value ??
+    agentQueued.value?.label ??
+    (companion.kind === "second" ? `${companion.familyName} ${companion.variant.parameterCount}` : null);
+  const showAgent = !recommended.pending && agentLabel !== null && (companion.kind === "second" || !!agentQueued.value || !!agentDone.value);
+  const agentTicked = started ? !!agentQueued.value : wantAgent.value;
   const personalities = WIZARD_PERSONALITY_IDS
     .map((id) => bundledArchetypes.find((a) => a.id === id))
     .filter((a): a is NonNullable<typeof a> => !!a);
@@ -540,17 +607,17 @@ export default component$(() => {
             <section class="pt-6 md:pt-14">
               <p class="text-sm uppercase tracking-widest text-[var(--text-muted)] mb-3">Step 1 of 3</p>
               <h1 data-testid="welcome-title" class="font-varela text-3xl md:text-5xl font-bold leading-tight mb-4">
-                Welcome. Let's get your first model.
+                {showAgent ? "Welcome. Let's get your first models." : "Welcome. Let's get your first model."}
               </h1>
               <p class="text-base md:text-lg text-[var(--text-secondary)] mb-8 max-w-2xl">
-                Models run on this computer. Nothing you say leaves it, and there is nothing to pay.
-                This is the one we picked for your hardware.
+                Models run on this computer. Nothing you say leaves it, and there is nothing to pay.{" "}
+                {showAgent ? "These are the two we picked for your hardware." : "This is the one we picked for your hardware."}
               </p>
 
               <div class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 md:p-8 mb-6">
                 <div class="flex items-start justify-between gap-4 flex-wrap">
                   <div>
-                    <p class="text-xs uppercase tracking-widest text-[var(--text-muted)] mb-1">Recommended for this computer</p>
+                    <p class="text-xs uppercase tracking-widest text-[var(--text-muted)] mb-1">{showAgent ? "For everyday chat" : "Recommended for this computer"}</p>
                     <h2 data-testid="welcome-recommended" data-pending={recommended.pending ? "1" : "0"} class="font-varela text-2xl md:text-3xl font-bold">
                       {recommended.pending ? "One moment.." : modelLabel}
                     </h2>
@@ -574,7 +641,10 @@ export default component$(() => {
                     </span>
                   )}
                 </div>
-                <p class="mt-4 text-sm md:text-base text-[var(--text-secondary)] leading-relaxed">{recommended.reason}</p>
+                <p class="mt-4 text-sm md:text-base text-[var(--text-secondary)] leading-relaxed">
+                  {recommended.reason}
+                  {companion.kind === "same" && <span data-testid="welcome-agent-same">{" "}It does agent work too.</span>}
+                </p>
                 {downloading.value && pct !== null && (
                   <div class="mt-4 w-full h-2 rounded-full bg-[var(--bg-main)] border border-[var(--border-subtle)] overflow-hidden">
                     <div class="h-full highlight-fill transition-all duration-300" style={{ width: `${pct}%` }} />
@@ -588,6 +658,50 @@ export default component$(() => {
                   </p>
                 )}
               </div>
+
+              {showAgent && (
+                <div data-testid="welcome-agent-card" class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6 md:p-8 mb-6">
+                  <div class="flex items-start justify-between gap-4 flex-wrap">
+                    <div>
+                      <p class="text-xs uppercase tracking-widest text-[var(--text-muted)] mb-1">For agent work</p>
+                      <h2 data-testid="welcome-agent-model" class="font-varela text-2xl md:text-3xl font-bold">{agentLabel}</h2>
+                    </div>
+                    <span
+                      data-testid="welcome-agent-state"
+                      class={`rounded-full border px-3 py-1 text-xs ${
+                        agentDone.value
+                          ? "border-green-600/40 bg-green-500/10 text-green-500"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-main)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {agentDone.value
+                        ? "Ready"
+                        : agentPct.value !== null
+                          ? `Downloading · ${agentPct.value}%`
+                          : started && agentQueued.value
+                            ? "Downloads next"
+                            : companion.kind === "second"
+                              ? `${companion.variant.size} GB download`
+                              : "Not included"}
+                    </span>
+                  </div>
+                  <p class="mt-4 text-sm md:text-base text-[var(--text-secondary)] leading-relaxed">
+                    Uses tools and works in your folders, step by step.
+                  </p>
+                  {!agentDone.value && agentPct.value === null && (
+                    <label class="mt-4 inline-flex items-center gap-2 text-sm text-[var(--text-primary)] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        data-testid="welcome-agent-take"
+                        class="w-4 h-4 accent-[var(--bg-button-primary)]"
+                        checked={agentTicked}
+                        onChange$={(_, el) => toggleAgent$(el.checked)}
+                      />
+                      Get this one too
+                    </label>
+                  )}
+                </div>
+              )}
 
               {error.value && (
                 <div class="mb-6 p-4 rounded-xl border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/30 flex items-start gap-3">
@@ -613,7 +727,9 @@ export default component$(() => {
                       ? "Continue"
                       : error.value
                         ? "Try the download again"
-                        : "Download and continue"}
+                        : showAgent && wantAgent.value
+                          ? "Download both and continue"
+                          : "Download and continue"}
                 </LiquidMetalButton>
               </div>
               <p class="mt-8 text-xs text-[var(--text-muted)] max-w-2xl">

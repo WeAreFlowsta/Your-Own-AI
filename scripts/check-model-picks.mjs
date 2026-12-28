@@ -12,7 +12,7 @@
 // the reference 4 GB card counts as running on a card.
 // `node scripts/check-model-picks.mjs --print` shows every pick.
 import { readFileSync } from 'node:fs';
-import { modelFamilies, rankPicks, picksFor, isMoeVariant, getModality, MEASURED_SPEED } from '../src/data/recommended-models.ts';
+import { modelFamilies, rankPicks, picksFor, isMoeVariant, getModality, MEASURED_SPEED, agentCompanionPick, doesAgentWork } from '../src/data/recommended-models.ts';
 
 const grades = JSON.parse(readFileSync(new URL('./catalog-grades.json', import.meta.url), 'utf8'));
 const MACHINES = [
@@ -31,6 +31,18 @@ const FIRST = {
   '16 GB, 8 GB card': 'gemma-4',
   '32 GB, 16 GB card': 'qwen-3.6',
   '64 GB, 24 GB card': 'qwen-3.8',
+};
+
+// What the welcome step says about agent work, per example computer (given
+// room on the drive): 'same' = the first model does it, a family id = that
+// model is offered beside the first, 'none' = nothing is said.
+const AGENT = {
+  '8 GB, no card': 'none',
+  '16 GB, no card': 'none',
+  '16 GB, 4 GB card': 'none',
+  '16 GB, 8 GB card': 'ornith-1',
+  '32 GB, 16 GB card': 'same',
+  '64 GB, 24 GB card': 'same',
 };
 
 function modesFor(m) {
@@ -58,10 +70,14 @@ for (const m of MACHINES) {
     console.log(`\n${m.name}`);
     console.log(`  first model:   ${show(first, modes, 'overall')}`);
     console.log(`  everyday chat: ${show(best((f) => f.capabilities.includes('chat'), modes, 'overall'), modes, 'overall')}`);
-    console.log(`  project work:  ${show(best((f) => f.capabilities.includes('agentic'), modes, 'agent'), modes, 'agent')}`);
+    console.log(`  agent work:    ${show(best((f) => f.capabilities.includes('agentic'), modes, 'agent'), modes, 'agent')}`);
     console.log(`  images:        ${show(best((f) => getModality(f).in.includes('vision'), modes, 'vision'), modes, 'vision')}`);
   }
   if (first?.family.id !== FIRST[m.name]) wrong.push(`${m.name}: the first model is ${first?.family.id ?? 'none'}, the table says ${FIRST[m.name]}`);
+  const beside = first && !doesAgentWork(first.variant, modes) ? agentCompanionPick(first.family.id, modes) : null;
+  const agent = first && doesAgentWork(first.variant, modes) ? 'same' : beside ? beside.family.id : 'none';
+  if (print) console.log(`  at the start, for agent work: ${agent === 'same' ? 'the first model does it' : beside ? show(beside, modes, 'agent') : 'nothing offered'}`);
+  if (agent !== AGENT[m.name]) wrong.push(`${m.name}: at the start, agent work is ${agent}, the table says ${AGENT[m.name]}`);
 }
 if (wrong.length) { console.error('check-model-picks:\n  ' + wrong.join('\n  ')); process.exit(1); }
-if (!print) console.log(`check-model-picks: ${MACHINES.length} example computers get the first model the table names`);
+if (!print) console.log(`check-model-picks: ${MACHINES.length} example computers get the first model and the agent model the table names`);
