@@ -158,6 +158,53 @@ pub(crate) struct Line {
     pub by_person: bool,
     pub at: i64,
     pub text: String,
+    /// A reply that was handed what memory holds on the question.
+    pub from_memory: bool,
+}
+
+/// Whether a message does nothing but ask: every sentence of it asks, by
+/// the fixed words memory's search goes by. "What did we decide on
+/// delivery? Make it $80 from now." tells something, and does not.
+pub(crate) fn only_asks(message: &str) -> bool {
+    let mut any = false;
+    let mut sentence = String::new();
+    let mut all = true;
+    let mut close = |s: &mut String, with_mark: bool| {
+        let text = s.trim().to_string();
+        s.clear();
+        if text.chars().any(char::is_alphanumeric) {
+            any = true;
+            // A sentence that ended on a question mark asks; any other is
+            // read by its words alone.
+            if !with_mark && !crate::memory_block::asks(&text) {
+                all = false;
+            }
+        }
+    };
+    let chars: Vec<char> = message.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        match c {
+            '?' => close(&mut sentence, true),
+            '!' | '\n' => close(&mut sentence, false),
+            // A full stop ends a sentence when a space or the end follows
+            // ("$6.50" and "v1.2" stay whole).
+            '.' if chars.get(i + 1).is_none_or(|n| n.is_whitespace()) => close(&mut sentence, false),
+            _ => sentence.push(*c),
+        }
+    }
+    close(&mut sentence, false);
+    any && all
+}
+
+/// An exchange keeping does not look at: the person only asked, and the
+/// reply was handed what memory already holds on it. What such a reply
+/// says is memory said back; kept, it would stand beside the item it came
+/// from as a second one saying the same (seen 12-29: three questions about
+/// one kept decision, three more items).
+pub(crate) fn recites(lines: &[Line], reply_seq: u32) -> bool {
+    let Some(at) = lines.iter().position(|l| l.seq == reply_seq && !l.by_person) else { return false };
+    let Some(person) = at.checked_sub(1).map(|i| &lines[i]).filter(|l| l.by_person) else { return false };
+    lines[at].from_memory && only_asks(&person.text)
 }
 
 fn cut(text: &str, n: usize) -> String {
@@ -233,6 +280,9 @@ pub struct Report {
     pub kept: u32,
     /// Settled, but the item form wrote nothing to keep.
     pub nothing: u32,
+    /// Not put to a model: the person only asked, and the reply said back
+    /// what memory holds.
+    pub recited: u32,
     pub left_in_queue: usize,
     /// Each exchange looked at, for a test to read.
     pub exchanges: Vec<serde_json::Value>,
@@ -441,9 +491,14 @@ async fn look(app: &AppHandle, force: bool, key: &[u8; 32], llm: &crate::llm::LL
         let lines: Vec<Line> = crate::transcript_search::cached_entries(app, &k, 0)?
             .into_iter()
             .filter(|e| e.role == "user" || e.role == "assistant")
-            .map(|e| Line { seq: e.seq, by_person: e.role == "user", at: e.at, text: crate::secret_mask::hand_on(&e.content).text })
+            .map(|e| Line { seq: e.seq, by_person: e.role == "user", at: e.at, text: crate::secret_mask::hand_on(&e.content).text, from_memory: e.from_memory })
             .collect();
         let Some((text, person)) = span(&lines, w.seq) else { continue };
+        if recites(&lines, w.seq) {
+            report.recited += 1;
+            report.exchanges.push(serde_json::json!({ "conversation": conv.started_at, "seq": person.seq, "verdict": "recited", "kept": false }));
+            continue;
+        }
         let passage = Passage { date: crate::memory_block::day(person.at), text };
         let user = crate::memory_check::gate_user(&passage);
         let ask = |system: &'static str, schema: serde_json::Value, temperature: f64, max_tokens: u32| crate::llm::fixed_form_once(llm, system, &user, schema, temperature, max_tokens, None);
@@ -688,8 +743,37 @@ mod tests {
         assert_eq!(choose_keeper(&[]), None);
     }
 
+    #[test]
+    fn a_question_answered_from_memory_is_not_looked_at() {
+        let said = |seq, text: &str| Line { seq, by_person: true, at: 0, text: text.to_string(), from_memory: false };
+        let reply = |seq, from_memory| Line { seq, by_person: false, at: 0, text: "The free delivery threshold is $60, from March 9.".to_string(), from_memory };
+        // Asked, and answered from memory: recited.
+        assert!(recites(&[said(0, "What is the free delivery threshold?"), reply(1, true)], 1));
+        assert!(recites(&[said(0, "Remind me, from what order size is delivery free?"), reply(1, true)], 1));
+        assert!(recites(&[said(0, "And what do orders under that pay for delivery"), reply(1, true)], 1));
+        // The same question with nothing from memory in the reply is the model's to judge.
+        assert!(!recites(&[said(0, "What is the free delivery threshold?"), reply(1, false)], 1));
+        // A message that also tells something is looked at, whatever the reply was handed.
+        assert!(!recites(&[said(0, "What did we decide on delivery? Make it $80 from now."), reply(1, true)], 1));
+        assert!(!recites(&[said(0, "We have decided: delivery is free over $60. Is that what you have?"), reply(1, true)], 1));
+        assert!(!recites(&[said(0, "Delivery is free over $80 from April."), reply(1, true)], 1));
+        // No person's message before the reply, or no such reply: not recited.
+        assert!(!recites(&[reply(1, true)], 1));
+        assert!(!recites(&[said(0, "What is the threshold?"), reply(1, true)], 3));
+    }
+
+    #[test]
+    fn only_asks_reads_every_sentence() {
+        for q in ["What is the threshold?", "what's the fee for orders under $6.50", "Remind me of the opening hours. When do we close on Saturday?", "ok so how does that work", "Tell me what we decided!"] {
+            assert!(only_asks(q), "{q}");
+        }
+        for t in ["The report goes to Priya first.", "What is the threshold? I think it should be higher.", "Thanks. Change it to 8 am.", "", "  ", "?!"] {
+            assert!(!only_asks(t), "{t}");
+        }
+    }
+
     fn line(seq: u32, by_person: bool, text: &str) -> Line {
-        Line { seq, by_person, at: 1_768_896_000_000_000 + i64::from(seq), text: text.to_string() }
+        Line { seq, by_person, at: 1_768_896_000_000_000 + i64::from(seq), text: text.to_string(), from_memory: false }
     }
 
     fn turn<'a>(role: &'a str, stopped: bool, content: &'a str) -> RecordedTurn<'a> {

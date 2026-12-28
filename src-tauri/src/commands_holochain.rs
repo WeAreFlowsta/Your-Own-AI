@@ -721,6 +721,7 @@ pub async fn record_transcript_entry(
     let folder_for_keeping: Option<String> = folder_path.clone().filter(|f| !f.is_empty() && !is_memory_write && !in_tools_session);
     let prov = provenance.unwrap_or_default();
     let (given_for_search, stopped_for_search) = (prov.given.as_ref().is_some_and(crate::memory_block::GivenRecord::gave_exchanges), prov.stopped == Some(true));
+    let from_memory_for_search = prov.given.as_ref().is_some_and(crate::memory_block::GivenRecord::gave_anything);
     let model_hash = crate::model_hash::get(&app, &model);
     // Every turn is recorded with the health gate's verdict, wherever it
     // was answered: a marked turn is never given to an online AI later.
@@ -805,7 +806,7 @@ pub async fn record_transcript_entry(
     let at = now_micros();
     crate::conversation_cache::touch(&app, &conversation_hash, at);
     // Search sees the turn now, without a rebuild.
-    crate::transcript_search::note_recorded(&app, &conversation_hash, seq_for_search, &role_for_search, &content_for_search, at, given_for_search, stopped_for_search, health == Some(true));
+    crate::transcript_search::note_recorded(&app, &conversation_hash, seq_for_search, &role_for_search, &content_for_search, at, given_for_search, from_memory_for_search, stopped_for_search, health == Some(true));
     // Memory's index reads it on its next pass, which this starts.
     if !is_memory_write {
         crate::memory_reading::note_recorded_here(&app, &conversation_hash);

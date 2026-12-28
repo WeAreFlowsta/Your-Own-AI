@@ -444,7 +444,7 @@ pub(crate) async fn take(app: &tauri::AppHandle, tool: &str, session: &str, path
         records.put(rec.clone());
         save(&root, &records)?;
         // Into the words kept for search, as a chat turn goes.
-        crate::transcript_search::note_recorded(app, &rec.conversation, seq, &m.role, &content, at, false, false, false);
+        crate::transcript_search::note_recorded(app, &rec.conversation, seq, &m.role, &content, at, false, false, false, false);
         taken.added += 1;
         last_at = Some(at);
     }

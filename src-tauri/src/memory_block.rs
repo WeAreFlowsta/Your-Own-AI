@@ -692,6 +692,12 @@ impl GivenRecord {
     pub(crate) fn gave_exchanges(&self) -> bool {
         self.search.ran && !self.exchanges.is_empty()
     }
+    /// The reply was handed something memory already holds on the
+    /// question: found exchanges, dated lines (a saved note, knowledge),
+    /// or the note of what is true now.
+    pub(crate) fn gave_anything(&self) -> bool {
+        self.search.ran && (!self.exchanges.is_empty() || !self.lines.is_empty() || !self.note_items.is_empty())
+    }
 }
 
 /// A found message that was left out of what was given, and the replaced

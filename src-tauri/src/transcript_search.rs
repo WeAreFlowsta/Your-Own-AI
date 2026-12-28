@@ -65,6 +65,11 @@ struct EntryText {
     /// what was found, and is not found again as if it were a source.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     given: bool,
+    /// The reply was handed anything memory holds on the question
+    /// (exchanges, a kept item's note, a saved line): what it says of
+    /// that is memory said back, and keeping does not keep it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    from_memory: bool,
     /// The person stopped the reply before its end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     stopped: bool,
@@ -393,6 +398,7 @@ pub(crate) struct CachedEntry {
     pub at: i64,
     pub content: String,
     pub given: bool,
+    pub from_memory: bool,
     pub stopped: bool,
     pub health: bool,
 }
@@ -427,7 +433,7 @@ pub(crate) fn cached_entries(app: &AppHandle, k: &str, from: i64) -> Result<Vec<
     let mut out = Vec::new();
     for (seq, blob) in rows.flatten() {
         let e: EntryText = serde_json::from_slice(&dec(&key, &blob)?).map_err(|e| e.to_string())?;
-        out.push(CachedEntry { seq: seq as u32, role: e.role, at: e.at, content: e.content, given: e.given, stopped: e.stopped, health: e.health });
+        out.push(CachedEntry { seq: seq as u32, role: e.role, at: e.at, content: e.content, given: e.given, from_memory: e.from_memory, stopped: e.stopped, health: e.health });
     }
     Ok(out)
 }
@@ -591,7 +597,7 @@ fn store_conversation(
 /// A turn just recorded: into the cache (when the conversation is known to
 /// it) and the loaded index, so search sees it without a rebuild.
 #[allow(clippy::too_many_arguments)]
-pub fn note_recorded(app: &AppHandle, hash: &str, seq: u32, role: &str, content: &str, at: i64, given: bool, stopped: bool, health: bool) {
+pub fn note_recorded(app: &AppHandle, hash: &str, seq: u32, role: &str, content: &str, at: i64, given: bool, from_memory: bool, stopped: bool, health: bool) {
     if content.trim().is_empty() {
         return;
     }
@@ -606,7 +612,7 @@ pub fn note_recorded(app: &AppHandle, hash: &str, seq: u32, role: &str, content:
         .and_then(|b| dec(&key, &b).ok())
         .and_then(|p| serde_json::from_slice(&p).ok());
     let Some(meta) = meta else { return }; // not read yet: the next build takes it whole
-    let e = EntryText { role: role.to_string(), at, content: content.to_string(), given, stopped, health };
+    let e = EntryText { role: role.to_string(), at, content: content.to_string(), given, from_memory, stopped, health };
     let Ok(plain) = serde_json::to_vec(&e) else { return };
     let Ok(blob) = enc(&key, &plain) else { return };
     let _ = cache.execute("INSERT OR REPLACE INTO entries (k, seq, blob_enc) VALUES (?1, ?2, ?3)", params![k, seq, blob]);
@@ -656,6 +662,7 @@ fn entry_text(e: &crate::commands_holochain::TranscriptEntryInfo) -> EntryText {
         at: e.timestamp,
         content: e.content.clone(),
         given: e.given.as_ref().is_some_and(crate::memory_block::GivenRecord::gave_exchanges),
+        from_memory: e.given.as_ref().is_some_and(crate::memory_block::GivenRecord::gave_anything),
         stopped: e.stopped == Some(true),
         health: crate::memory_health::marked(e.health, e.routing_reason.as_deref()),
     }
@@ -1279,7 +1286,7 @@ mod tests {
     }
 
     fn said(n: u32) -> Vec<(u32, EntryText)> {
-        (0..n).map(|i| (i, EntryText { role: if i % 2 == 0 { "user" } else { "assistant" }.into(), at: 1_000 + i64::from(i), content: format!("message {i}"), given: false, stopped: false, health: false })).collect()
+        (0..n).map(|i| (i, EntryText { role: if i % 2 == 0 { "user" } else { "assistant" }.into(), at: 1_000 + i64::from(i), content: format!("message {i}"), given: false, from_memory: false, stopped: false, health: false })).collect()
     }
 
     fn meta() -> ConvMeta {
@@ -1454,9 +1461,9 @@ mod tests {
     fn the_index_finds_words_and_marks_them() {
         let idx = fresh_index().unwrap();
         let m = ConvMeta { hash: "h1".into(), agent_key: "a".into(), ai_id: "ai".into(), ai_name: "Reeves".into(), title: Some("Boat".into()), source: None, started_at: 1, project: None, project_name: None };
-        index_insert(&idx, "h1", 1, &EntryText { role: "user".into(), at: 1, content: "The survey of the sloop Wren was done at Port Quillon.".into(), given: false, stopped: false, health: false }, &m).unwrap();
-        index_insert(&idx, "h1", 2, &EntryText { role: "assistant".into(), at: 2, content: "Two planks on the starboard side need refastening.".into(), given: false, stopped: false, health: false }, &m).unwrap();
-        index_insert(&idx, "h2", 1, &EntryText { role: "user".into(), at: 3, content: "what colour is the sky".into(), given: false, stopped: false, health: false }, &m).unwrap();
+        index_insert(&idx, "h1", 1, &EntryText { role: "user".into(), at: 1, content: "The survey of the sloop Wren was done at Port Quillon.".into(), given: false, from_memory: false, stopped: false, health: false }, &m).unwrap();
+        index_insert(&idx, "h1", 2, &EntryText { role: "assistant".into(), at: 2, content: "Two planks on the starboard side need refastening.".into(), given: false, from_memory: false, stopped: false, health: false }, &m).unwrap();
+        index_insert(&idx, "h2", 1, &EntryText { role: "user".into(), at: 3, content: "what colour is the sky".into(), given: false, from_memory: false, stopped: false, health: false }, &m).unwrap();
         let q = fts_query("quill");
         let snip: String = idx
             .query_row("SELECT snippet(e, 0, char(1), char(2), ' … ', 18) FROM e WHERE e MATCH ?1 AND agent_key = 'a'", params![q], |r| r.get(0))
