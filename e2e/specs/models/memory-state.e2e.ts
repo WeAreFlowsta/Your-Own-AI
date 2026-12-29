@@ -30,7 +30,10 @@ async function dev(method: "GET" | "POST", route: string, query: Record<string, 
 
 const lastUserText = (request: { messages: { role: string; content: unknown }[] }) => {
   const last = [...request.messages].reverse().find((m) => m.role === "user");
-  return typeof last?.content === "string" ? last.content : JSON.stringify(last?.content ?? "");
+  const text = typeof last?.content === "string" ? last.content : JSON.stringify(last?.content ?? "");
+  // Auto response length says the size beside the question; that note is
+  // not memory's wording and is checked by the auto-length spec.
+  return text.replace(/\n\n\(Length for this one: [^)]*\)/, "");
 };
 
 type Item = { id: string; text: string; item: { state: string; replaced_by?: string | null; now?: string | null; confirmed?: unknown } };
