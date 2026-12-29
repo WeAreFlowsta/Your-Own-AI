@@ -888,7 +888,7 @@ pub async fn start_build_agent(
         // condenses at the right size there and the server is not refused
         // for holding less than this computer (09-24: a 128k local window
         // against a 32k server kept every turn here).
-        if local_window && crate::router::store_pref(&app_handle, "projectServerPref").as_deref() == Some("server") {
+        if local_window && crate::router::project_pref(&app_handle, crate::router::Job::Lead) == crate::router::ServerPref::Server {
             if let Some(server_ctx) = crate::engine::external_ctx_cached(&app_handle) {
                 if server_ctx < agent_ctx {
                     log::info!(

@@ -1771,7 +1771,7 @@ async fn chat_completions(
                 device_worker_where = if takes { "this computer" } else { "this computer (the AI is offline only)" };
                 DEVICE_WORKERS_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 device_slot = Some(DeviceWorkerSlot);
-            } else if crate::router::store_pref(&app, "projectServerPref").as_deref() != Some("device")
+            } else if crate::router::project_pref(&app, crate::router::Job::Reading) != crate::router::ServerPref::Device
                 && crate::engine::external_ctx_cached(&app)
                     .map_or(true, |ctx| ctx >= crate::agent_bridge::WORKER_WINDOW.load(std::sync::atomic::Ordering::SeqCst))
                 && crate::router::worker_server_pick(&app).is_some()
@@ -1791,7 +1791,7 @@ async fn chat_completions(
         }
         if hands_only {
             use crate::router::{HandsPlace, ServerPref};
-            let pref = crate::router::server_pref(crate::router::store_pref(&app, "projectServerPref").as_deref());
+            let pref = crate::router::project_pref(&app, crate::router::Job::Hands);
             let loaded = app.state::<crate::llm::LLMState>().first().current_model.lock().await.clone();
             let in_flight = DEVICE_WORKERS_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst);
             let cap = device_worker_cap(crate::llm::get_system_info().ok().and_then(|i| i.total_vram_gb));
@@ -4269,7 +4269,8 @@ async fn responses_web_search(
             "web_search_offline",
         );
     }
-    let search_model = crate::router::DEFAULT_FRESH.trim_start_matches("online:");
+    let search_model = crate::router::search_model_now(&app).await;
+    let search_model = search_model.trim_start_matches("online:");
     let (answer, sources) = match web_search_once(&app, &ai.name, &query).await {
         Ok(r) => r,
         // A refusal the agent can act on: the page reader needs no plan.
@@ -4346,7 +4347,8 @@ pub(crate) async fn web_search_once(app: &AppHandle, who: &str, query: &str) -> 
         Ok(t) => t,
         Err(_) => return Err(SearchFailure::Auth),
     };
-    let search_model = crate::router::DEFAULT_FRESH.trim_start_matches("online:");
+    let search_model = crate::router::search_model_now(app).await;
+    let search_model = search_model.trim_start_matches("online:");
     log::info!("[inference] web search for {} via {} ({} chars)", who, search_model, query.len());
     let upstream = crate::flowsta::with_test_failure(reqwest::Client::new().post(format!("{}/v1/chat/completions", crate::flowsta::proxy_url())))
         .bearer_auth(token)
