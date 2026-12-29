@@ -1990,7 +1990,7 @@ pub(crate) fn select_online_holding(
 }
 
 /// Whether a follow-up keeps the online model that answered the turn
-/// before (pure). A search model keeps its follow-ups (they need the live
+/// before (pure). The live-web model keeps its follow-ups (they need the live
 /// web too) and so does the Everyday model (nothing is cheaper). Any other
 /// model - the Hard pick, or one the person asked for once with "Try this
 /// answer online" - keeps only a turn with no subject of its own ("tell me
@@ -2042,7 +2042,13 @@ async fn inherit_followup(
             let same = prev.model.as_deref().and_then(by_id);
             if let Some(kept) = same.as_deref() {
                 let bare = |id: &str| id.strip_prefix("online:").unwrap_or(id).to_string();
-                let is_search = models.iter().find(|m| m.id == kept).is_some_and(is_search_model);
+                // The model that answers the live web now. A strong model
+                // that can also search is not one by that alone: GPT-6.3
+                // Astra has a search price in the catalog, and a new
+                // question after a hard answer stayed on it (the routing
+                // spend check, 2026-12-29).
+                let web_now = pick_online(app, prev_task, true, picks.fresh.as_deref()).await;
+                let is_search = web_now.as_deref().is_some_and(|w| bare(w) == bare(kept));
                 let is_everyday = pick_online_everyday(app, picks.everyday.as_deref()).await.is_some_and(|(id, _)| bare(&id) == bare(kept));
                 if !followup_keeps_model(query, is_search, is_everyday) {
                     log::info!("[router] a follow-up with a subject of its own, after a stronger model - routing afresh");
@@ -2621,6 +2627,10 @@ pub struct RoutingBreakdown {
     pub recent_device: u32,
     pub recent_server: u32,
     pub recent_online: u32,
+    /// The online ones among them, by the kind of model that answered.
+    pub recent_everyday: u32,
+    pub recent_hard: u32,
+    pub recent_web: u32,
     /// This period online, from the proxy's per-model totals.
     pub everyday: BreakdownGroup,
     pub strong: BreakdownGroup,
@@ -2642,20 +2652,44 @@ fn breakdown_kind(m: Option<&crate::flowsta::OnlineModel>) -> &'static str {
     }
 }
 
+/// The kind of online model one logged decision went to: by the model
+/// when the catalog knows it, else by the decision's own words (the log
+/// outlives a model's place in the catalog, and is read with no network).
+pub(crate) fn decision_kind(m: Option<&crate::flowsta::OnlineModel>, reason: &str) -> &'static str {
+    if m.is_some() {
+        return breakdown_kind(m);
+    }
+    let r = reason.to_lowercase();
+    if r.contains("current info") || r.contains("up-to-date") || r.contains("web") {
+        "search"
+    } else if r.contains("hard question") || r.contains("agent work") || r.contains("project") {
+        "strong"
+    } else {
+        "everyday"
+    }
+}
+
 #[tauri::command]
 pub async fn routing_breakdown(app: AppHandle) -> RoutingBreakdown {
     let mut out = RoutingBreakdown::default();
+    let catalog = crate::flowsta::list_online_models().await.unwrap_or_default();
+    let find = |id: &str| catalog.iter().find(|m| m.id.strip_prefix("online:").unwrap_or(&m.id) == id.strip_prefix("online:").unwrap_or(id));
     for d in read_routing_log(&app) {
         out.recent_total += 1;
         match d.side.as_str() {
-            "online" => out.recent_online += 1,
+            "online" => {
+                out.recent_online += 1;
+                match decision_kind(find(&d.model), &d.reason) {
+                    "search" => out.recent_web += 1,
+                    "everyday" => out.recent_everyday += 1,
+                    _ => out.recent_hard += 1,
+                }
+            }
             "server" => out.recent_server += 1,
             _ => out.recent_device += 1,
         }
     }
     let Ok(Some(usage)) = crate::flowsta::flowsta_usage(app.clone()).await else { return out };
-    let catalog = crate::flowsta::list_online_models().await.unwrap_or_default();
-    let find = |id: &str| catalog.iter().find(|m| m.id.strip_prefix("online:").unwrap_or(&m.id) == id.strip_prefix("online:").unwrap_or(id));
     let strongest = routing_models(&app, &[]).await.and_then(|pool| select_online(&pool, "general", false, None)).and_then(|id| find(&id).cloned());
     let mut est = 0.0f64;
     let mut est_tokens = 0u64;
@@ -4095,6 +4129,18 @@ mod tests {
         assert!(easy_enough("frontier", "easy"));
         assert!(!easy_enough("frontier", "unknown"));
         assert!(!easy_enough("frontier", "hard"));
+    }
+
+    #[test]
+    fn a_logged_decision_is_counted_by_the_kind_of_model() {
+        let models = catalog();
+        let find = |id: &str| models.iter().find(|m| m.id == id);
+        assert_eq!(decision_kind(find("online:grok-4.7-search"), "online: looks like it needs current info"), "search");
+        assert_eq!(decision_kind(find("online:gpt-6.3-astra"), "online: a hard question, using a stronger model"), "strong");
+        // A model the catalog no longer lists: the decision's own words.
+        assert_eq!(decision_kind(None, "online: seems to need up-to-date info"), "search");
+        assert_eq!(decision_kind(None, "online: a hard question, using a stronger model"), "strong");
+        assert_eq!(decision_kind(None, "online: continuing the conversation"), "everyday");
     }
 
     #[test]
