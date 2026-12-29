@@ -29,7 +29,7 @@ import { ACTIVITY_EVENT, labelForFile, formatBytes, homeForFile, type ActivityNo
 import { firstModelInFlight, agentModelQueued } from "../utils/firstModel";
 import type { CorpusProgress } from "../utils/corpus";
 import type { DownloadProgress, DownloadComplete } from "../utils/modelManager";
-import { machineStatus, runsWhen } from "../utils/machine";
+import { machineStatus, runsWhen, waitNote } from "../utils/machine";
 
 interface Row {
   id: string;
@@ -96,6 +96,11 @@ export const ActivityTray = component$(() => {
   const turnsState = useTurns();
   const nav = useNavigate();
   const dismissedTurns = useSignal<string[]>([]);
+  // "Background work is still waiting": why it waits now, and the reason
+  // the person closed the note for. It stays away while the reason is the
+  // same (on battery in a cafe); a new reason says it again.
+  const waitReason = useSignal("");
+  const waitClosedFor = useSignal<string | null>(null);
   // Finished rows expire by time: a slow tick re-reads the clock.
   const tick = useSignal(0);
   // eslint-disable-next-line qwik/no-use-visible-task
@@ -379,6 +384,15 @@ export const ActivityTray = component$(() => {
       const held = st?.held ?? [];
       if (held.length === 0) {
         heldSince = 0;
+        waitClosedFor.value = null;
+        remove("machine-wait");
+        return;
+      }
+      const why = held[0][1] ?? "";
+      waitReason.value = why;
+      const note = waitNote(why, waitClosedFor.value);
+      waitClosedFor.value = note.closedFor;
+      if (!note.show) {
         remove("machine-wait");
         return;
       }
@@ -418,6 +432,7 @@ export const ActivityTray = component$(() => {
   });
 
   const dismiss = $((id: string) => {
+    if (id === "machine-wait") waitClosedFor.value = waitReason.value;
     store.rows = store.rows.filter((r) => r.id !== id);
   });
 
@@ -679,9 +694,10 @@ export const ActivityTray = component$(() => {
                 {r.action.label}
               </button>
             )}
-            {r.state !== "running" && (
+            {(r.state !== "running" || r.id === "machine-wait") && (
               <button
                 type="button"
+                data-testid={r.id === "machine-wait" ? "machine-wait-dismiss" : undefined}
                 onClick$={() => dismiss(r.id)}
                 class="flex-shrink-0 text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
               >

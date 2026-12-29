@@ -29,8 +29,8 @@ import { waitForChat, ask, waitForReplyDone, invoke, lastReply } from "./_helper
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = path.resolve(here, "../../fixtures/memory");
 const BASE = "http://127.0.0.1:11435/internal";
-const REPLY_BAR = Number(process.env.YOAI_MEMCONV_REPLY ?? "0.8");
-const KEEPING_BAR = Number(process.env.YOAI_MEMCONV_KEEPING ?? "0.6");
+const REPLY_BAR = Number(process.env.YOAI_MEMCONV_REPLY ?? "0.85");
+const KEEPING_BAR = Number(process.env.YOAI_MEMCONV_KEEPING ?? "0.85");
 
 type Turn = { ask: string; gave?: boolean; sent_has?: string[]; sent_lacks?: string[]; says?: string[][]; not_says?: string[]; no_memory_talk?: boolean };
 type Conversation = { id: string; kind: string; open?: string; kept?: number | "one or more" | "any"; kept_has?: string[]; strict_kept?: boolean; turns: Turn[] };

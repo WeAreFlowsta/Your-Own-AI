@@ -53,6 +53,11 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **The tick on a request says what it covers**: "Always allow this exact command in this project", or, for a script handed to Python, "Always allow Python scripts in this project", because every later script is then allowed. Where the reach cannot be told, there is no tick.
 - A request no longer says "Auto stopped here" while permissions are set to Ask.
 
+### Routing
+- **A new question after a hard one goes back to the everyday model.** A short question asked right after a hard answer stayed on the stronger, dearer model. Only "tell me more" and the like stay with it now.
+- **A long message is not treated as a hard one.** A message too long for this computer went to the Hard model whatever it asked. It goes to the Everyday model when that can hold it.
+- **"Background work is still waiting" can be dismissed.** It stays away while the reason is the same, such as running on battery.
+
 ### Replies
 - **"More detail" under a reply.** When an answer is shorter than you wanted, one press asks the same question again for a fuller answer. It applies to that one reply; the AI's own length stays as you set it.
 - **Response Length is now Auto, Short and Detailed.** On Auto the app sizes each reply to the question: a quick fact gets a line or two, a how or why question a few short paragraphs, and a request to explain or compare a fuller answer. A length you ask for in your message still wins. New AIs start on Auto, and AIs that were on Conversational or Balanced are on Auto now; Thorough is now called Detailed. Short keeps replies brief unless you ask for more. Replies on Auto and Short no longer close with a question of the AI's own unless it needs your answer to help.
@@ -62,6 +67,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **"Tell me more" no longer brings up the other times you said it.** A message that only carries the conversation on is looked up together with the question before it.
 - **A follow-up is answered from the conversation you are in.** The AI is told to use a past exchange only when it is about the same subject, so a question that continues this conversation is no longer answered from another one.
 - Asking about something memory already holds no longer keeps it a second time.
+- **A greeting is answered as a greeting.** "Good morning" or "thanks, that's all for now" could be given past conversations, and the reply brought them up. A greeting or a thank-you is no longer searched in memory.
+- **An answer the AI gave is not kept as something you said.** A fact it answered with, or a piece it wrote for you, could be kept as a memory item. Memory keeps what you decided or told it.
 
 ### Online models
 - **Mistral Large 4** is in the online catalog: Mistral AI's flagship, based in France, with our requests run inside the EU. It reads pictures and has a 1M context.
