@@ -30,7 +30,7 @@ import { uiLog } from "../utils/uiLog";
 import { beginTurn, updateTurn, endTurn, dropTurn, getTurn, liveTurnFor, abortTurn, requestBoundary, engineHolder, waitForEngine } from "../utils/turns";
 import { nameFromCue } from "../utils/nameCue";
 import { groundDocument, type GroundedSource } from "../utils/grounding";
-import { addAuthoredFact, memoryForTurn, type TurnMemory, type ReplyLine, loadDocumentContextUsed, followUpQuery, memoryLine, RECALL_BEST_FOR_PAGE_QUESTION } from "../utils/memory";
+import { addAuthoredFact, memoryForTurn, type TurnMemory, type ReplyLine, loadDocumentContextUsed, followUpQuery, replyGaveFromMemory, memoryLine, RECALL_BEST_FOR_PAGE_QUESTION } from "../utils/memory";
 import { assembleUserTurn } from "../utils/turnWire";
 import { boundaryIndex } from "../utils/replyBoundary";
 import { llamaServerApi } from "../utils/llamaServerApi";
@@ -1824,6 +1824,9 @@ export function useChat(props: UseChatProps) {
             room = roomCtx > 0 ? Math.max(0, roomCtx - base) : 0;
           }
           const before = [...state.messages].reverse().find((m) => m.role === "user" && m.content !== userInput)?.content;
+          // The reply before this one, and whether memory gave it anything:
+          // a follow-up that points back gets what that question got.
+          const earlierReply = [...state.messages].reverse().find((m) => m.role === "assistant" && !!m.content && m.id !== assistantId);
           // What memory finds for this question, sized to the room; the
           // documents get the room it leaves.
           foundMemory = await memoryForTurn(further ? further.question : userInput, {
@@ -1842,6 +1845,8 @@ export function useChat(props: UseChatProps) {
               online: isOnlineModel || isExternalModel,
               memoryShared: await sharedNow,
               previousQuestion: before ?? null,
+              previousGave: earlierReply ? replyGaveFromMemory(earlierReply.given) : null,
+              previousReply: earlierReply?.content?.slice(0, 2000) ?? null,
             },
           }).catch(() => null);
           lap("memory searched");

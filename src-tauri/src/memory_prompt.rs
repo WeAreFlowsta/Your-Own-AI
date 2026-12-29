@@ -364,6 +364,15 @@ pub(crate) struct TurnInput {
     /// The person's question before this one, in the open conversation.
     #[serde(default)]
     pub previous_question: Option<String>,
+    /// Did memory give the reply before this one anything it found?
+    /// Absent when the sender cannot say; the follow-up rule then does
+    /// not apply.
+    #[serde(default)]
+    pub previous_gave: Option<bool>,
+    /// The start of the reply before this one: what "this data" or
+    /// "there" may point at.
+    #[serde(default)]
+    pub previous_reply: Option<String>,
     /// The first sequence of the open conversation that is being sent with
     /// this turn: messages from there on are not "found".
     #[serde(default)]
@@ -824,6 +833,76 @@ pub(crate) fn has_no_subject(question: &str) -> bool {
     words.peek().is_some() && words.all(|w| CARRY_ON.contains(&w))
 }
 
+/// Does the question point back at the open conversation and at nothing
+/// of the person's own? "And who sets the threshold for free delivery
+/// there?" after a question about airlines; "Who prepares this data" after
+/// an answer that spoke of data. Searched by its own words, such a
+/// question finds whatever past exchange shares them (a shop's delivery
+/// threshold, at 0.64), and no score tells that apart from a real question
+/// about the past (measured 2026-12-29: searched together with the
+/// question before it, the wrong exchanges still sat at 0.40 to 0.50 and a
+/// right one at 0.37).
+/// So fixed words decide, and `follows_the_conversation` uses the answer
+/// only when the question before was given nothing.
+/// - A word of the person's own or of the past ("we", "my", "remind me",
+///   "last week") makes it a question about their past: never this.
+/// - "there", unless it only says something exists ("is there", "there is").
+/// - "this", "that", "these", "those", "such": when the thing named after
+///   it is in the conversation ("this data"), or nothing is named ("who
+///   decides that?"). "that oven repair" in a conversation with no oven in
+///   it names something of the person's own and is searched as always.
+pub(crate) fn points_back(question: &str, conversation: &str) -> bool {
+    const OWN: [&str; 30] = [
+        "i", "i'm", "i've", "i'd", "i'll", "me", "my", "mine", "we", "we're", "we've", "we'd", "we'll", "our", "ours", "us", "remind", "remember", "recall", "earlier", "previously", "ago", "last", "yesterday", "before", "past",
+        "history", "memory", "conversation", "conversations",
+    ];
+    const POINTER: [&str; 5] = ["this", "that", "these", "those", "such"];
+    const EXISTS: [&str; 12] = ["is", "are", "was", "were", "isn't", "aren't", "wasn't", "weren't", "be", "been", "any", "no"];
+    // Words that can follow a pointer without naming a thing.
+    const NOT_A_THING: &[&str] = &[
+        "the", "a", "an", "same", "true", "right", "wrong", "why", "how", "what", "when", "where", "who", "it", "they", "also", "still", "always", "really", "not", "by", "as", "if", "then", "there",
+        "is", "are", "was", "were", "be", "does", "do", "did", "can", "could", "will", "would", "should", "might", "may", "has", "have", "had", "mean", "means", "work", "works", "happen", "happens", "happened",
+        "change", "changed", "and", "or", "but", "in", "on", "at", "for", "to", "of", "with", "from", "so", "too",
+    ];
+    let low = question.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    if words.is_empty() || words.iter().any(|w| OWN.contains(w)) {
+        return false;
+    }
+    let said = conversation.to_lowercase();
+    let in_conversation = |w: &str| {
+        let stem = w.trim_end_matches('s');
+        stem.chars().count() >= 3 && said.split(|c: char| !c.is_alphanumeric()).any(|x| x.trim_end_matches('s') == stem)
+    };
+    words.iter().enumerate().any(|(i, w)| {
+        if *w == "there" {
+            let exists = |x: Option<&&str>| x.is_some_and(|x| EXISTS.contains(x));
+            return !(exists(words.get(i + 1)) || (i > 0 && exists(words.get(i - 1))));
+        }
+        if !POINTER.contains(w) {
+            return false;
+        }
+        let named: Vec<&&str> = words.iter().skip(i + 1).take(2).take_while(|x| !NOT_A_THING.contains(x)).collect();
+        named.is_empty() || named.iter().any(|x| in_conversation(x))
+    })
+}
+
+/// A follow-up gets what the question it follows got. When the reply
+/// before this one was given nothing from memory, the conversation is not
+/// about the person's past, and a message that only carries it on ("tell
+/// me more") or points back at it ("and who sets that there?") is not
+/// searched: its words would find unrelated exchanges that share them.
+/// After a greeting the rule does not apply (the first real question
+/// follows it), nor when the person asked memory to look further.
+pub(crate) fn follows_the_conversation(input: &TurnInput) -> bool {
+    let previous = input.previous_question.as_deref().unwrap_or("").trim();
+    if input.further || input.previous_gave != Some(false) || previous.is_empty() || only_courtesy(previous) {
+        return false;
+    }
+    let conversation = format!("{previous}\n{}", input.previous_reply.as_deref().unwrap_or(""));
+    has_no_subject(&input.question) || points_back(&input.question, &conversation)
+}
+
 /// Two searches as one: each message once, at its better score, best first.
 pub(crate) fn merge_hits(a: Vec<crate::memory_index::Hit>, b: Vec<crate::memory_index::Hit>, at_most: usize) -> Vec<crate::memory_index::Hit> {
     let mut all: Vec<crate::memory_index::Hit> = Vec::new();
@@ -901,6 +980,11 @@ async fn found_beside(
     // and nothing is put beside it.
     if only_courtesy(&input.question) {
         log::info!("[memory] a greeting or a thank-you: not searched");
+        return (None, None, Vec::new(), None);
+    }
+    // A follow-up in a conversation memory had nothing for: not searched.
+    if follows_the_conversation(input) {
+        log::info!("[memory] a follow-up that points back at a conversation memory gave nothing to: not searched");
         return (None, None, Vec::new(), None);
     }
     // What was said a moment ago in another conversation is found too: the
@@ -1421,6 +1505,55 @@ mod tests {
                 assert!(!has_no_subject(ask), "{ask}");
             }
         }
+    }
+
+    #[test]
+    fn a_follow_up_that_points_back_gets_what_the_question_before_it_got() {
+        let cargo = "How do airlines decide what to charge for delivering cargo?\nAirlines price cargo by weight, volume and route.";
+        let overshoot = "what is it called when we use more than the world can regenerate\nEarth Overshoot Day. The date is worked out each year from footprint data.";
+        let water = "What is the boiling point of water at sea level?\n100 degrees Celsius.";
+        for (q, said) in [
+            ("And who sets the threshold for free delivery there?", cargo),
+            ("Who prepares this data", overshoot),
+            ("who decides that?", cargo),
+            ("and how do those work", cargo),
+            ("Is that the same in Europe?", cargo),
+        ] {
+            assert!(points_back(q, said), "{q}");
+        }
+        for (q, said) in [
+            ("and who fixed that oven, what did it cost?", water),
+            ("tell me about that oven repair", water),
+            ("Why is there no chocolate hot cross bun on the Easter menu?", water),
+            ("is there a record of the flour order?", water),
+            ("And who sets the threshold for free delivery for us there?", cargo),
+            ("remind me who sets that", cargo),
+            ("what did we decide about this?", cargo),
+            ("Which accountant handles the books?", water),
+            ("", water),
+        ] {
+            assert!(!points_back(q, said), "{q}");
+        }
+        let turn = |question: &str, previous: Option<&str>, gave: Option<bool>| TurnInput {
+            question: question.into(),
+            previous_question: previous.map(str::to_string),
+            previous_reply: Some("Airlines price cargo by weight, volume and route.".into()),
+            previous_gave: gave,
+            ..serde_json::from_value(serde_json::json!({ "surface": "chat" })).unwrap()
+        };
+        let there = "And who sets the threshold for free delivery there?";
+        let prev = "How do airlines decide what to charge for delivering cargo?";
+        assert!(follows_the_conversation(&turn(there, Some(prev), Some(false))));
+        assert!(follows_the_conversation(&turn("tell me more please", Some(prev), Some(false))));
+        assert!(!follows_the_conversation(&turn(there, Some(prev), Some(true))), "the conversation is about their past");
+        assert!(!follows_the_conversation(&turn(there, Some(prev), None)), "the sender could not say");
+        assert!(!follows_the_conversation(&turn(there, None, Some(false))), "a first message");
+        assert!(!follows_the_conversation(&turn("tell me about that there", Some("Good morning!"), Some(false))), "after a greeting");
+        assert!(!follows_the_conversation(&turn("Which flour supplier did we pick?", Some(prev), Some(false))));
+        assert!(!follows_the_conversation(&turn("What time does the bakery open on Saturdays?", Some(prev), Some(false))), "a question of its own");
+        let mut further = turn(there, Some(prev), Some(false));
+        further.further = true;
+        assert!(!follows_the_conversation(&further), "they asked memory to look further");
     }
 
     #[test]

@@ -232,7 +232,40 @@ pub(crate) fn asks_for_a_piece(message: &str) -> bool {
     first.is_some_and(|w| MAKE.contains(&w))
 }
 
+/// A question about the world and nothing else: it only asks, opens on a
+/// question word ("what", "how", "why", "who", "when", "where", "which",
+/// "whose") and has no word of the person's own in it ("we", "our", "my",
+/// "I", "us", "me"). "How do airlines decide what to charge for cargo?"
+/// settles nothing of theirs, whatever the model quoted (a small model
+/// quotes the question itself, whose words are all the person's: the
+/// memory conversations run, 2026-12-29, kept "The boiling point of water
+/// at sea level is 212 F" that way). "How about Thursdays at 4?" and "What
+/// if we close at 2?" propose something and are not this; nor is a
+/// request ("Can you make the tune-up price $85 from Monday?").
+pub(crate) fn asks_about_the_world(message: &str) -> bool {
+    const OPENS: [&str; 8] = ["what", "how", "why", "who", "when", "where", "which", "whose"];
+    const OWN: [&str; 16] = ["i", "i'm", "i've", "i'd", "i'll", "me", "my", "mine", "we", "we're", "we've", "we'd", "we'll", "our", "ours", "us"];
+    const LEAD: [&str; 6] = ["and", "so", "ok", "okay", "but", "well"];
+    if !only_asks(message) {
+        return false;
+    }
+    let low = message.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    if words.iter().any(|w| OWN.contains(w)) {
+        return false;
+    }
+    let mut rest = words.iter().skip_while(|w| LEAD.contains(w));
+    let first = rest.next().map(|w| w.trim_end_matches("'s"));
+    first.is_some_and(|w| OPENS.contains(&w)) && !rest.next().is_some_and(|w| matches!(*w, "about" | "if"))
+}
+
 pub(crate) fn only_the_ai_said(quote: &str, person_message: &str, all_the_person_wrote: &[&str]) -> bool {
+    // A greeting or a thank-you settles nothing ("You're welcome!" was
+    // kept after "thanks, that's all for now"), and neither does a
+    // question about the world.
+    if crate::memory_prompt::only_courtesy(person_message) || asks_about_the_world(person_message) {
+        return true;
+    }
     if !only_asks(person_message) && !asks_for_a_piece(person_message) {
         return false;
     }
@@ -866,7 +899,17 @@ mod tests {
         assert!(!ai("We accept the Hartwell Mills offer.", "Draft a reply to Hartwell Mills saying we accept the offer"));
         assert!(!ai("Grey sky holds its breath", "Yes, go with that one."));
         // No quote: nothing to go by.
-        assert!(!ai("", "What is the boiling point of water?"));
+        assert!(!ai("", "Is the boiling point of water 100 C"));
+        // A question about the world settles nothing, whatever was quoted
+        // (a small model quotes the question itself); nor does a thank-you.
+        assert!(ai("What is the boiling point of water at sea level?", "What is the boiling point of water at sea level?"));
+        assert!(ai("How do airlines decide what to charge for delivering cargo?", "How do airlines decide what to charge for delivering cargo?"));
+        assert!(ai("And who sets the threshold for free delivery there?", "And who sets the threshold for free delivery there?"));
+        assert!(ai("", "what's the capital of Australia"));
+        assert!(ai("You're welcome! Have a great day.", "thanks, that's all for now"));
+        for theirs in ["How about Thursdays at 4 for the newsletter?", "What if we close at 2 on Sundays?", "so which one did we go with?", "What is our delivery threshold now?", "Can you make the tune-up price $85 from Monday?", "What greens go with red brick? I want the front green."] {
+            assert!(!asks_about_the_world(theirs), "{theirs}");
+        }
     }
 
     #[test]

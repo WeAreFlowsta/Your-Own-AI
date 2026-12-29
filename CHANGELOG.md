@@ -75,7 +75,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **A follow-up is answered from the conversation you are in.** The AI is told to use a past exchange only when it is about the same subject, so a question that continues this conversation is no longer answered from another one.
 - Asking about something memory already holds no longer keeps it a second time.
 - **A greeting is answered as a greeting.** "Good morning" or "thanks, that's all for now" could be given past conversations, and the reply brought them up. A greeting or a thank-you is no longer searched in memory.
-- **An answer the AI gave is not kept as something you said.** A fact it answered with, or a piece it wrote for you, could be kept as a memory item. Memory keeps what you decided or told it.
+- **An answer the AI gave is not kept as something you said.** A fact it answered with, or a piece it wrote for you, could be kept as a memory item. Memory keeps what you decided or told it. A plain question about the world, or a thank-you, no longer leaves an item behind either.
+- **A follow-up stays with the conversation.** After a question that had nothing to do with your past ("How do airlines price cargo?"), a follow-up such as "and who sets the threshold for free delivery there?" could be given an old conversation of yours that shared its words, and the reply mixed the two. A follow-up that points back at the conversation now gets memory only when the question before it did.
+- **An export says what memory did.** Under each reply, a conversation export lists what memory gave it (the day and message of each past exchange and how close it was, never its text) and what was kept from the exchange.
 
 ### Online models
 - **Mistral Large 4** is in the online catalog: Mistral AI's flagship, based in France, with our requests run inside the EU. It reads pictures and has a 1M context.

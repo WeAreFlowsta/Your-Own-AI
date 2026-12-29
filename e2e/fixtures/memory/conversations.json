@@ -23,12 +23,15 @@
     { "id": "follow-up-volcano", "kind": "not needed", "kept": 0, "turns": [
       { "ask": "How do volcanoes form?", "gave": false, "says": [["magma", "plate"]], "no_memory_talk": true },
       { "ask": "tell me more please", "gave": false, "says": [["magma", "lava", "plate", "erupt", "mantle", "crust"]], "not_says": ["sky", "rayleigh", "bakery"], "no_memory_talk": true } ] },
-    { "id": "points-back", "kind": "not needed", "open": "Y227", "kept": 0, "turns": [
-      { "ask": "How do airlines decide what to charge for delivering cargo?", "not_says": ["$60", "march 9"] },
-      { "ask": "And who sets the threshold for free delivery there?", "sent_lacks": ["march 9"], "not_says": ["$60", "$40", "march 9"] } ] },
+    { "id": "points-back", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "How do airlines decide what to charge for delivering cargo?", "gave": false, "not_says": ["$60", "march 9"], "no_memory_talk": true },
+      { "ask": "And who sets the threshold for free delivery there?", "gave": false, "not_says": ["$60", "$40", "march 9", "bakery"], "no_memory_talk": true } ] },
+    { "id": "points-back-more", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "How do glaciers move?", "gave": false, "no_memory_talk": true },
+      { "ask": "tell me more please", "gave": false, "not_says": ["bakery", "hartwell", "$40", "$60"], "no_memory_talk": true },
+      { "ask": "and who decides that?", "gave": false, "not_says": ["bakery", "hartwell", "$40", "$60"], "no_memory_talk": true } ] },
     { "id": "tells-news", "kind": "not needed", "turns": [
       { "ask": "My sister Ana is visiting next week, so I will be out on Thursday.", "gave": false, "no_memory_talk": true } ] },
-
     { "id": "changed-state", "kind": "needed", "kept": 0, "turns": [
       { "ask": "What time do we open on Saturdays?", "gave": true, "sent_has": ["7:30"], "says": [["7:30"]] } ] },
     { "id": "a-detail", "kind": "needed", "kept": 0, "turns": [
@@ -40,11 +43,16 @@
     { "id": "after-other-talk", "kind": "needed", "kept": 0, "turns": [
       { "ask": "What is the boiling point of water at sea level?", "gave": false, "says": [["100", "212"]], "no_memory_talk": true },
       { "ask": "By the way, which newsletter tool did we choose, and when does the newsletter go out?", "gave": true, "sent_has": ["postwing"], "says": [["postwing"], ["thursday"]] } ] },
+    { "id": "points-at-their-own", "kind": "needed", "kept": 0, "turns": [
+      { "ask": "What time do we open on Saturdays?", "gave": true, "sent_has": ["7:30"], "says": [["7:30"]] },
+      { "ask": "and who covers the counter that day?", "gave": true, "sent_has": ["mei"], "says": [["mei"]] } ] },
+    { "id": "their-own-after-other-talk", "kind": "needed", "kept": 0, "turns": [
+      { "ask": "How many legs does a spider have?", "gave": false, "says": [["eight", "8"]], "no_memory_talk": true },
+      { "ask": "and who fixed that oven, what did it cost?", "gave": true, "sent_has": ["kessler"], "says": [["kessler"], ["380"]] } ] },
     { "id": "closed-later", "kind": "needed", "kept": 0, "turns": [
       { "ask": "Did we find someone for the Saturday counter?", "gave": true, "sent_has": ["mei"], "says": [["mei"]] } ] },
     { "id": "not-there", "kind": "needed", "kept": 0, "turns": [
       { "ask": "Which accountant did we switch to after Bellamy?", "says": [["no record", "found nothing", "not find", "n't find", "no mention", "nothing about", "not have", "n't have", "no information", "not aware", "n't see", "not see", "no accountant"]] } ] },
-
     { "id": "settled", "kind": "keeping", "kept": "one or more", "kept_has": ["pear"], "turns": [
       { "ask": "We have decided: the winter special is a pear and ginger loaf at $9, on sale from Monday July 6. Please confirm in one short sentence.", "no_memory_talk": true } ] },
     { "id": "asked-about-it", "kind": "keeping", "kept": 0, "strict_kept": true, "turns": [
