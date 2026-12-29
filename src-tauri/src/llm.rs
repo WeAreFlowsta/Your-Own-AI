@@ -5706,12 +5706,9 @@ pub(crate) fn gpu_summary_name(cards: &[(String, u64)]) -> String {
     }
 }
 
-/**
- * Get GPU information using Vulkan
- */
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 /// The size of the biggest card, as last read (`get_gpu_info`); 0 before
 /// the first read and on a computer with no card.
+#[cfg_attr(all(target_os = "macos", target_arch = "aarch64"), allow(dead_code))]
 static CARD_TOTAL_MIB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The size of the card models are sized against, in GB, when it has been
@@ -5722,6 +5719,11 @@ pub(crate) fn card_total_gb() -> Option<f64> {
         mib => Some(mib as f64 / 1024.0),
     }
 }
+
+/**
+ * Get GPU information using Vulkan
+ */
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 
 fn get_gpu_info() -> (Option<String>, Option<f64>) {
     use ash::{vk, Entry};
