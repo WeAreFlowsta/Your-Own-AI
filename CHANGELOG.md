@@ -3,7 +3,7 @@
 All notable changes to Your Own AI are documented here. The release workflow
 extracts the entry matching the pushed tag into the GitHub release notes.
 
-## [0.9.8] - 2026-12-24
+## [0.9.8] - 2026-12-30
 
 ### Highlights
 - **Updates install on Fedora again**, on Fedora 45 and on Silverblue and other image-based systems. (Updates)
