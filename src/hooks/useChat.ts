@@ -203,6 +203,10 @@ function extractThinkingFromContent(content: string): {
   return { thinking, contentWithoutThinking };
 }
 
+/** Thrown inside a turn whose device reply said it does not know, to hand
+ *  the question to an online model (see `fallbackTo`). Never shown. */
+const DEVICE_DID_NOT_KNOW = "device-did-not-know";
+
 export function buildSystemPrompt(
   ai: SelectedAiModel,
   disposition: string,
@@ -308,6 +312,8 @@ export interface UseChatState {
     model: string;
     reason: string;
     task?: string;
+    /** Shown in the new reply until its first words ("Checking online.."). */
+    status?: string;
     webOnce?: boolean;
     consentGranted: boolean;
   } | null;
@@ -418,7 +424,7 @@ export function useChat(props: UseChatProps) {
       images: string[] = [],
       modelOverride?: string,
       consentGranted: boolean = false,
-      options?: { webOnce?: boolean; moreDetail?: boolean; fallback?: { reason: string; task?: string }; readAsText?: string[]; keyAnswered?: boolean },
+      options?: { webOnce?: boolean; moreDetail?: boolean; fallback?: { reason: string; task?: string; status?: string }; readAsText?: string[]; keyAnswered?: boolean },
     ) => {
       if (!userInput.trim() || state.isLoading) return;
       // Pictures the document reader already read into text (`readAsText`:
@@ -580,6 +586,7 @@ export function useChat(props: UseChatProps) {
         aiLabel: selectedAi.label,
         aiImageUrl: selectedAi.imageUrl || undefined,
         turnMode: provisionalMode,
+        ...(options?.fallback?.status ? { statusText: options.fallback.status } : {}),
         ...(options?.moreDetail ? { moreDetail: true } : {}),
         turnModeAuto: false,
       };
@@ -1071,6 +1078,7 @@ export function useChat(props: UseChatProps) {
             prevTask: prevTurn?.routingTask,
             prevModel: prevTurn?.servedBy,
             prevVec: prevUserVec ?? undefined,
+            prevHealth: !!prevTurn?.routingReason?.startsWith("a health question"),
             webOff: !webAllowed,
             task: signals.task,
             difficulty: signals.difficulty,
@@ -1572,7 +1580,7 @@ export function useChat(props: UseChatProps) {
       let turnOutcome: "done" | "stopped" | "error" = "done";
       // Set when the online model failed before its first word and a stand-in
       // was found (see the error handling below).
-      let fallbackTo: { model: string; reason: string; task?: string } | null = null;
+      let fallbackTo: { model: string; reason: string; task?: string; status?: string } | null = null;
       beginTurn({
         id: assistantId,
         kind: "chat",
@@ -2234,6 +2242,52 @@ export function useChat(props: UseChatProps) {
             retryDidNotRun = false;
           }
         }
+        // The person's own hardware (this computer or their server) said
+        // it does not know, on an AI that may answer online and with a
+        // plan: the question goes online once, to the model that searches
+        // (the Everyday model when the web is off), and this reply gives
+        // way to that one. A name the device has never heard of is a
+        // question for the live web, so this holds wherever the question
+        // was kept home, a job the person put on their own hardware
+        // included. Never: a health question or a conversation that holds
+        // one (it would travel with this one), a question about the
+        // person's own things or one memory gave something for, a turn
+        // with an attachment (those go online only when asked), the most
+        // private setting or no plan (the router answers with nothing).
+        if (
+          aiModelSetting === "auto:online-offline" &&
+          !modelOverride &&
+          !options?.fallback &&
+          !isOnlineModel &&
+          images.length === 0 &&
+          !fileContext &&
+          !controller.signal.aborted &&
+          !/health/.test(routedReason ?? "") &&
+          !state.messages.some((m) => m.routingReason?.startsWith("a health question"))
+        ) {
+          const { saysItDoesNotKnow } = await import("../utils/didNotKnow");
+          const { asksAboutTheirOwn } = await import("../utils/liveOffer");
+          const said = extractThinkingFromContent(fullResponse).contentWithoutThinking;
+          if (saysItDoesNotKnow(said) && !asksAboutTheirOwn(userInput) && !replyGaveFromMemory(givenRecord) && !(await turnIsMedical())) {
+            const { lastKnownEntitled } = await import("../utils/entitlement");
+            const next =
+              // Not known yet counts as maybe: the router refuses for a
+              // person it knows has no plan, and the service has the last word.
+              lastKnownEntitled() !== "no"
+                ? await invoke<{ model: string; name: string; reason: string } | null>("online_when_device_did_not_know", {
+                    task: routedTask,
+                    webOff: !webAllowed,
+                    onlineFresh: localStorage.getItem("routingOnlineFresh") || undefined,
+                    onlineEveryday: localStorage.getItem("routingOnlineEveryday") || undefined,
+                  }).catch(() => null)
+                : null;
+            if (next?.model.startsWith("online:")) {
+              uiLog(`[online] the device said it does not know - asking ${next.name} once`);
+              fallbackTo = { model: next.model, reason: next.reason, task: routedTask, status: "Checking online.." };
+              throw new Error(DEVICE_DID_NOT_KNOW);
+            }
+          }
+        }
         // The line above a passage, when the model's own answer follows it,
         // reads as a plain citation.
         fullResponse = withAPlainCitation(fullResponse, foundMemory?.beforeQuestion);
@@ -2648,6 +2702,10 @@ export function useChat(props: UseChatProps) {
             state.messages = state.messages.filter((m) => m.id !== assistantId);
             thread?.finish();
           }
+        } else if (fallbackTo && err instanceof Error && err.message === DEVICE_DID_NOT_KNOW) {
+          // Not a failure: the reply gives way to the online one (below).
+          thread?.finish();
+          turnOutcome = "error";
         } else {
           thread?.finish();
           const errorMsg =
@@ -2866,6 +2924,7 @@ export function useChat(props: UseChatProps) {
           model: fallbackTo.model,
           reason: fallbackTo.reason,
           task: fallbackTo.task,
+          status: fallbackTo.status,
           webOnce: options?.webOnce,
           consentGranted,
         };
@@ -2885,7 +2944,7 @@ export function useChat(props: UseChatProps) {
     state.skipNextUserRecord = true;
     void sendMessage(p.userInput, p.chatAction, p.fileContext, p.images, p.model, p.consentGranted, {
       webOnce: p.webOnce,
-      fallback: { reason: p.reason, task: p.task },
+      fallback: { reason: p.reason, task: p.task, status: p.status },
     });
   });
 

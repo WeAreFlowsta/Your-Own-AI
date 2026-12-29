@@ -84,7 +84,10 @@ export const SetAsideList = component$(() => {
     <section class="bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]" data-testid="set-aside-list">
       <h3 class="text-lg font-semibold text-[var(--text-primary)]">Learned before the update, not used</h3>
       <p class="mt-1 text-sm text-[var(--text-secondary)]">
-        These are things your AIs had picked up about you before the update. They are not used now. You can keep any you want.
+        These are things your AIs had picked up about you before the update. They are not used now. You can keep any you want.{" "}
+        <a href="/memory-update/" data-testid="set-aside-what-changed" class="text-[var(--text-link)] hover:underline">
+          What changed in the update
+        </a>
       </p>
       <ul class="mt-4 divide-y divide-[var(--border-subtle)]">
         {rows.value.slice(0, shown.value).map((r) => {

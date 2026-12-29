@@ -64,6 +64,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **A new question after a hard one goes back to the everyday model.** A short question asked right after a hard answer stayed on the stronger, dearer model. Only "tell me more" and the like stay with it now.
 - **A long message is not treated as a hard one.** A message too long for this computer went to the Hard model whatever it asked. It goes to the Everyday model when that can hold it.
 - **"Background work is still waiting" can be dismissed.** It stays away while the reason is the same, such as running on battery.
+- **"Search the web" in your own words searches the web.** After an answer from your own hardware, "please search the web" or "look it up online" stayed there as a follow-up. It now goes to the model that searches, with the conversation. With the AI's web switch off, the same words bring the offer to turn it on.
+- **When your own hardware does not know, the question is asked online.** In Online and Offline with a plan, a reply that says it does not know the thing, or cannot look it up, gives way to an answer from the model that searches ("Checking online.." shows meanwhile). Not under the most private setting, not for a health question or a conversation that holds one, and not for a question about your own things.
+- **A follow-up no longer goes online where online is not allowed.** After a turn answered online, a short follow-up such as "tell me more" kept that side even when the AI had since been set to Offline Only, when the message carried a file you had not agreed to send online, when there was no plan, or (for the model that searches) when the web switch had been turned off. In every release since 0.7.0.
 
 ### Replies
 - **"More detail" under a reply.** When an answer is shorter than you wanted, one press asks the same question again for a fuller answer. It applies to that one reply; the AI's own length stays as you set it.
@@ -81,6 +84,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **A plain question goes to the model plain.** Once memory held anything, every question carried a note saying nothing related was found, even "What is 12 times 12?", and a small model could answer a follow-up with "no record". The note now goes only with a question that may be about your own things or your past, where it keeps the model from guessing.
 - **A greeting is not told the date.** Small models sometimes answered "Good morning!" with today's date. Every other message still gets it.
 - **A reply that is all thinking is asked again.** A small model could spend its whole turn thinking and leave no answer. The app now asks once more with thinking off, and you see the answer.
+- **An ask for the web is not looked up in memory.** "Please search the web" was searched together with the question before it and brought back past conversations in which a search had been asked for.
+- **The Memory page has a menu beside its title.** "What an online AI is sent", "What changed in the update" (for people who had memory before the update) and "Delete all memory" moved there from the small links at the bottom of the page.
 
 ### Online models
 - **Mistral Large 4** is in the online catalog: Mistral AI's flagship, based in France, with our requests run inside the EU. It reads pictures and has a 1M context.

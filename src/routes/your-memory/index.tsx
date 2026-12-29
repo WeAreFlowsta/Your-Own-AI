@@ -19,7 +19,9 @@ import { MemoryMapBoard } from "../../components/memory/MemoryMapBoard";
 import { NotUsedList } from "../../components/memory/NotUsedList";
 import { RulesBoard } from "../../components/memory/RulesBoard";
 import { OpenBoard, openItems } from "../../components/memory/OpenBoard";
-import { DeleteAllMemory } from "../../components/memory/DeleteAllMemory";
+import { DeleteAllMemory, DELETE_ALL_MEMORY_EVENT } from "../../components/memory/DeleteAllMemory";
+import { LuMoreHorizontal } from "@qwikest/icons/lucide";
+import { updateReport, hadOlderMemory } from "../../utils/memoryUpdate";
 import { chosenProject, chooseProject, MEMORY_PROJECT_EVENT, type MemoryProject } from "../../utils/memoryProject";
 import { SetAsideList } from "../../components/memory/SetAsideList";
 import { RestoreNote } from "../../components/memory/RestoreNote";
@@ -41,6 +43,10 @@ export default component$(() => {
   /** The board that is open. The address can name one: `#recently`, `#open`, `#rules`. */
   const tab = useSignal<Tab>("map");
   const openCount = useSignal(0);
+  /** The page's own menu, at the right of its title. */
+  const menuOpen = useSignal(false);
+  /** The person had memory before the update: the menu says what changed. */
+  const cameThroughUpdate = useSignal(false);
   /** The project Memory is opened on, from the project's own menu. */
   const project = useSignal<MemoryProject | null>(null);
 
@@ -61,6 +67,7 @@ export default component$(() => {
     } catch {
       /* the page opens on all the person's AIs */
     }
+    void updateReport().then((r) => (cameThroughUpdate.value = !!hadOlderMemory(r)));
     const fromProject = () => (project.value = chosenProject());
     fromProject();
     window.addEventListener(MEMORY_PROJECT_EVENT, fromProject);
@@ -104,6 +111,67 @@ export default component$(() => {
             <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela">
               Memory
             </h2>
+            {/* What belongs to the whole page and is seldom needed. */}
+            <div class="ml-auto relative">
+              <button
+                type="button"
+                data-testid="memory-menu"
+                aria-label="More"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen.value}
+                onClick$={() => (menuOpen.value = !menuOpen.value)}
+                class="p-2 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-dropdown-hover)]"
+              >
+                <LuMoreHorizontal class="h-5 w-5" aria-hidden="true" />
+              </button>
+              {menuOpen.value && (
+                <>
+                  <div class="fixed inset-0 z-40" onClick$={() => (menuOpen.value = false)} />
+                  <div
+                    role="menu"
+                    data-testid="memory-menu-list"
+                    class="absolute right-0 mt-2 w-64 z-50 overflow-hidden rounded-2xl bg-[var(--bg-card)] shadow-lg ring-1 ring-black ring-opacity-5 divide-y divide-[var(--border-divider)]"
+                  >
+                    <div class="py-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="open-memory-sent"
+                        onClick$={() => nav("/memory-sent/")}
+                        class="block w-full text-left px-4 py-2.5 text-sm text-[var(--text-dropdown)] hover:bg-[var(--bg-dropdown-hover)]"
+                      >
+                        What an online AI is sent
+                      </button>
+                      {cameThroughUpdate.value && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="open-memory-update"
+                          onClick$={() => nav("/memory-update/")}
+                          class="block w-full text-left px-4 py-2.5 text-sm text-[var(--text-dropdown)] hover:bg-[var(--bg-dropdown-hover)]"
+                        >
+                          What changed in the update
+                        </button>
+                      )}
+                    </div>
+                    <div class="py-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="delete-all-open"
+                        onClick$={() => {
+                          menuOpen.value = false;
+                          window.dispatchEvent(new CustomEvent(DELETE_ALL_MEMORY_EVENT));
+                        }}
+                        class="block w-full text-left px-4 py-2.5 text-sm text-red-400 hover:bg-[var(--bg-dropdown-hover)]"
+                      >
+                        Delete all memory
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
 
           <RestoreNote class="mb-6" />
@@ -188,15 +256,6 @@ export default component$(() => {
           {tab.value === "open" && <OpenBoard />}
           {tab.value === "rules" && <RulesBoard project={project.value} ai={chosen} />}
 
-          <p class="mt-6 text-xs text-[var(--text-muted)]">
-            <button type="button" data-testid="open-memory-update" onClick$={() => nav("/memory-update/")} class="underline hover:text-[var(--text-secondary)]">
-              What changed in the update
-            </button>
-            {" · "}
-            <button type="button" data-testid="open-memory-sent" onClick$={() => nav("/memory-sent/")} class="underline hover:text-[var(--text-secondary)]">
-              What an online AI is sent
-            </button>
-          </p>
           <DeleteAllMemory />
         </div>
       </div>

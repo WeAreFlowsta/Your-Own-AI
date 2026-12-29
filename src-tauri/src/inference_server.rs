@@ -783,6 +783,7 @@ async fn route_preview(
         vec: None,
         web_off: false,
         memory: false,
+        health: over("prev_health").as_deref() == Some("1"),
     };
     match crate::router::route_dry(
         &app,

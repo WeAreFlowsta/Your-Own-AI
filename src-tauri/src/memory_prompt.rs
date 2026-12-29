@@ -839,6 +839,37 @@ pub(crate) fn has_no_subject(question: &str) -> bool {
     words.peek().is_some() && words.all(|w| CARRY_ON.contains(&w))
 }
 
+/// Does the message ask for the web in so many words ("please search the
+/// web", "can you look it up online")? Fixed phrases, no model. The router
+/// reads it as the person's own ask for a search, and memory does not
+/// search by these words (a report, 2026-12-29: "please search the web"
+/// after a question the device could not answer stayed on the device and
+/// was given twelve past exchanges in which a search had been asked for).
+pub(crate) fn asks_for_the_web(message: &str) -> bool {
+    const ASKS: [&str; 34] = [
+        "search the web", "search the internet", "search the net", "search online", "search on the web", "search on the internet", "search on the net", "do a web search", "run a web search", "do an internet search", "web search it", "web search that", "web search this", "search it up", "search for it",
+        "search for that", "search for this", "do a search", "look it up", "look that up", "look this up", "look them up", "look online", "look on the web", "check online", "check the web", "check the internet",
+        "google it", "google that", "google this", "go online", "use the web", "use the internet", "browse the web",
+    ];
+    let low = message.to_lowercase();
+    let flat = low.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let padded = format!(" {flat} ");
+    ASKS.iter().any(|a| padded.contains(&format!(" {a} ")))
+}
+
+/// A message that asks for the web and names nothing of its own ("please
+/// search the web", "ok look it up online then"): what is to be searched
+/// is the question before it.
+pub(crate) fn only_asks_for_the_web(message: &str) -> bool {
+    const OF_THE_ASK: [&str; 16] = ["search", "web", "internet", "net", "online", "look", "up", "check", "google", "use", "browse", "for", "then", "instead", "just", "try"];
+    if !asks_for_the_web(message) {
+        return false;
+    }
+    let low = message.to_lowercase();
+    let rest = low.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty() && !OF_THE_ASK.contains(w)).collect::<Vec<_>>().join(" ");
+    rest.is_empty() || has_no_subject(&rest)
+}
+
 /// Does the question point back at the open conversation and at nothing
 /// of the person's own? "And who sets the threshold for free delivery
 /// there?" after a question about airlines; "Who prepares this data" after
@@ -906,7 +937,7 @@ pub(crate) fn follows_the_conversation(input: &TurnInput) -> bool {
         return false;
     }
     let conversation = format!("{previous}\n{}", input.previous_reply.as_deref().unwrap_or(""));
-    has_no_subject(&input.question) || points_back(&input.question, &conversation)
+    has_no_subject(&input.question) || only_asks_for_the_web(&input.question) || points_back(&input.question, &conversation)
 }
 
 /// Two searches as one: each message once, at its better score, best first.
@@ -1058,10 +1089,17 @@ async fn found_beside(
     // A message with no subject of its own is not searched by itself:
     // what it would find is the same words said elsewhere. It is still
     // searched together with the question before it, below.
-    if has_no_subject(&input.question) {
+    // So is a message that only asks for the web: there the question
+    // before it is searched alone, the ask adding nothing to look for.
+    let web_only = only_asks_for_the_web(&input.question);
+    if has_no_subject(&input.question) || web_only {
         hits.clear();
     }
-    let follow_up = follow_up_query(input.previous_question.as_deref(), &input.question);
+    let follow_up = if web_only {
+        input.previous_question.as_deref().map(str::trim).filter(|p| !p.is_empty()).map(|p| p.chars().take(400).collect::<String>())
+    } else {
+        follow_up_query(input.previous_question.as_deref(), &input.question)
+    };
     let mut followed = false;
     let held_health;
     if let Some(joined) = &follow_up {
@@ -1546,6 +1584,33 @@ mod tests {
                 assert!(!has_no_subject(ask), "{ask}");
             }
         }
+    }
+
+    #[test]
+    fn an_ask_for_the_web_is_read_as_one_and_is_not_searched_by_its_words() {
+        for m in ["please search the web", "Search the web.", "can you look it up online?", "ok, google it then", "do a web search please", "just look that up", "Please check online"] {
+            assert!(super::asks_for_the_web(m), "{m}");
+            assert!(super::only_asks_for_the_web(m), "{m}");
+        }
+        // It asks for the web and names its own subject: searched as always.
+        for m in ["search the web for what we decided about the oven", "look it up online and compare with my notes on Lisbon"] {
+            assert!(super::asks_for_the_web(m), "{m}");
+            assert!(!super::only_asks_for_the_web(m), "{m}");
+        }
+        // Talk about the web or about searching is not an ask for it.
+        for m in ["how does a web search engine rank pages", "what is the web", "I was searching for my keys", "who invented the internet", "look up at the sky"] {
+            assert!(!super::asks_for_the_web(m), "{m}");
+        }
+        // After a question that was given nothing, the ask is given nothing.
+        let turn = |q: &str, gave: Option<bool>| super::TurnInput {
+            question: q.into(),
+            previous_question: Some("what the connection to cubecl and burn".into()),
+            previous_gave: gave,
+            previous_reply: Some("I don't have any information connecting them.".into()),
+            ..serde_json::from_value(serde_json::json!({ "surface": "chat" })).unwrap()
+        };
+        assert!(super::follows_the_conversation(&turn("please search the web", Some(false))));
+        assert!(!super::follows_the_conversation(&turn("please search the web", Some(true))));
     }
 
     #[test]

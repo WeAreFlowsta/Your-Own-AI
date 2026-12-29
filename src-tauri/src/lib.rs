@@ -910,6 +910,7 @@ pub fn run() {
             local_results::model_measurements,
             router::agent_stand_in_after_decline,
             router::online_fallback,
+            router::online_when_device_did_not_know,
             router::online_auto_allowed,
             router::routing_breakdown,
             llm::stream_chat_completion,
