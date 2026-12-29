@@ -17,6 +17,7 @@
 import { markdownToPlainText } from "./plainText";
 import { invoke } from "@tauri-apps/api/core";
 import type { HolochainConversation, HolochainTranscriptEntry } from "../types";
+import { memoryLines, keptFromConversation, type KeptFrom } from "./exportMemoryLines";
 
 /** What to disclose. All default OFF — safe to share. */
 export interface ExportOptions {
@@ -50,6 +51,7 @@ export function conversationToMarkdown(
   aiName: string,
   options: ExportOptions = {},
   signed = false,
+  kept: KeptFrom[] = [],
 ): string {
   const out: string[] = [];
   out.push(`# Conversation with ${aiName}`);
@@ -159,6 +161,13 @@ export function conversationToMarkdown(
           out.push("");
         }
       }
+      // What memory gave this reply, and what was kept from the exchange.
+      {
+        const at = entries.indexOf(e);
+        const asked = at > 0 && entries[at - 1].role === "user" ? [entries[at - 1].sequence] : [];
+        out.push(...memoryLines(e.given, kept, [...asked, e.sequence]));
+        out.push("");
+      }
       if (e.library && e.library.length > 0) {
         out.push("**Documents given** — the AI's own documents whose passages it was given for this reply");
         out.push("");
@@ -245,8 +254,11 @@ export async function exportConversation(
   const filename = `yoai-${slug(aiName, 24)}-${slug(conv.title || "conversation")}-${datePart}.${txt ? "txt" : "md"}`;
   // Plain text: the receipt's own words without the Markdown marks. What
   // is signed is always the exact file that is saved.
+  // What was kept in memory from this conversation. Without the list (the
+  // Vault is locked), the export says only what each reply was given.
+  const kept = keptFromConversation(await invoke<unknown[]>("memory_items").catch(() => []), conv.started_at);
   const file = (signed?: boolean) => {
-    const md = conversationToMarkdown(conv, entries, aiName, options, signed);
+    const md = conversationToMarkdown(conv, entries, aiName, options, signed, kept);
     return txt ? markdownToPlainText(md) : md;
   };
 

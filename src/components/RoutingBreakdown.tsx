@@ -7,6 +7,9 @@ type Breakdown = {
   recent_device: number;
   recent_server: number;
   recent_online: number;
+  recent_everyday: number;
+  recent_hard: number;
+  recent_web: number;
   everyday: Group;
   strong: Group;
   search: Group;
@@ -41,14 +44,31 @@ export const RoutingBreakdown = component$(() => {
   const paid = v.everyday.cost_usd + v.strong.cost_usd;
   const est = v.estimate_all_strong_usd;
 
+  const own = v.recent_device + v.recent_server;
+  const tiles = [
+    { n: own, label: 'your own hardware, free', id: 'own' },
+    { n: v.recent_everyday, label: 'Everyday model', id: 'everyday' },
+    { n: v.recent_web, label: 'live web', id: 'web' },
+    { n: v.recent_hard, label: 'Hard model', id: 'hard' },
+  ];
+
   return (
-    <details class="mb-5" data-testid="routing-breakdown">
-      <summary class="cursor-pointer text-sm text-[var(--text-link)] hover:underline">Where your answers came from</summary>
+    <div class="mt-5" data-testid="routing-went">
+      <h3 class="text-lg font-semibold text-[var(--text-primary)]">Where your questions went</h3>
+      <p class="text-sm text-[var(--text-secondary)] mt-1 mb-3">Your last {qs(v.recent_total)}</p>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {tiles.map((t) => (
+          <div key={t.id} data-testid={`routing-went-${t.id}`} class="rounded-xl p-3 border border-[var(--border-subtle)] bg-[var(--bg-main)]">
+            <div class="text-2xl font-semibold text-[var(--text-primary)]">{t.n}</div>
+            <div class="text-xs text-[var(--text-secondary)] mt-0.5">{t.label}</div>
+          </div>
+        ))}
+      </div>
+      <p class="text-xs text-[var(--text-muted)] mt-2">Every reply also says where it was answered, under "Model".</p>
+      {periodGroups.length > 0 && (
+    <details class="mt-2" data-testid="routing-breakdown">
+      <summary class="cursor-pointer text-sm text-[var(--text-link)] hover:underline">What it cost this plan period</summary>
       <div class="mt-2 space-y-1.5 text-sm text-[var(--text-secondary)]">
-        <p>
-          Your last {qs(v.recent_total)}: {v.recent_device} on this computer
-          {v.recent_server > 0 ? `, ${v.recent_server} on your server` : ''}, {v.recent_online} online.
-        </p>
         {periodGroups.length > 0 && (
           <p>
             Online this plan period:{' '}
@@ -68,5 +88,7 @@ export const RoutingBreakdown = component$(() => {
         )}
       </div>
     </details>
+      )}
+    </div>
   );
 });

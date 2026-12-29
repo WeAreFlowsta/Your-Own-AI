@@ -133,6 +133,8 @@ interface ChatMessageProps {
   onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', always: boolean) => void>;
   /** The pending permission card reporting its viewport visibility. */
   onPermissionOffscreen$?: QRL<(offscreen: boolean) => void>;
+  /** The request whose card is shown above the message box. */
+  permissionBelow?: number | null;
   /** Run a suggested command in the user's own terminal. */
   onOpenTerminal$?: QRL<(command: string) => void>;
   /** Undo the file changes of this message's agent turn (last finished turn only). */
@@ -1755,6 +1757,7 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                     }
                     onPermissionRespond$={props.onPermissionRespond$}
                     onPermissionOffscreen$={props.onPermissionOffscreen$}
+                    permissionBelow={props.permissionBelow}
                   />
                 </div>
               )}

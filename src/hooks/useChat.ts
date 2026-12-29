@@ -30,7 +30,7 @@ import { uiLog } from "../utils/uiLog";
 import { beginTurn, updateTurn, endTurn, dropTurn, getTurn, liveTurnFor, abortTurn, requestBoundary, engineHolder, waitForEngine } from "../utils/turns";
 import { nameFromCue } from "../utils/nameCue";
 import { groundDocument, type GroundedSource } from "../utils/grounding";
-import { addAuthoredFact, memoryForTurn, type TurnMemory, type ReplyLine, loadDocumentContextUsed, followUpQuery, memoryLine, RECALL_BEST_FOR_PAGE_QUESTION } from "../utils/memory";
+import { addAuthoredFact, memoryForTurn, type TurnMemory, type ReplyLine, loadDocumentContextUsed, followUpQuery, replyGaveFromMemory, memoryLine, RECALL_BEST_FOR_PAGE_QUESTION } from "../utils/memory";
 import { assembleUserTurn } from "../utils/turnWire";
 import { boundaryIndex } from "../utils/replyBoundary";
 import { llamaServerApi } from "../utils/llamaServerApi";
@@ -38,12 +38,13 @@ import {
   getDispositionPrompt,
   MORE_DETAIL,
   MORE_DETAIL_ASK,
+  lengthAsk,
   getModePrompt,
   getTurnModeFromAction,
 } from "../utils/responseLengthPrompts";
 import { classifyTurnMode, codeKeywordHint } from "../utils/turnModeClassifier";
 import { resolveRoutingSignals, type RoutingTask } from "../utils/routingTaskClassifier";
-import { responseLengthOptions } from "../data/response-lengths";
+import { responseLengthOptions, lengthSetting } from "../data/response-lengths";
 import { getArchetypeById } from "../data/bundled-archetypes";
 import { MISSION_CORE } from "../data/missionCore";
 import { extractOnlineError, providerErrorCode, providerErrorText, FALLBACK_CODES } from "../utils/onlineErrors";
@@ -452,7 +453,7 @@ export function useChat(props: UseChatProps) {
       //  - disposition: the AI's resting length lean (per-AI, soft).
       //  - turnMode: what kind of answer THIS turn is. Explicit sparkle action
       //    wins; the classifier (Phase D) will slot in where actionMode is null.
-      const disposition = options?.moreDetail ? MORE_DETAIL : (selectedAi.aiConfig.lengthDisposition || "conversational");
+      const disposition = options?.moreDetail ? MORE_DETAIL : lengthSetting(selectedAi.aiConfig.lengthDisposition);
       const actionMode = getTurnModeFromAction(chatAction);
       // Provisional mode for the optimistic bubble below (shown the instant Enter is
       // pressed). The classifier refines it AFTER the bubble is on screen - so Enter
@@ -1823,6 +1824,9 @@ export function useChat(props: UseChatProps) {
             room = roomCtx > 0 ? Math.max(0, roomCtx - base) : 0;
           }
           const before = [...state.messages].reverse().find((m) => m.role === "user" && m.content !== userInput)?.content;
+          // The reply before this one, and whether memory gave it anything:
+          // a follow-up that points back gets what that question got.
+          const earlierReply = [...state.messages].reverse().find((m) => m.role === "assistant" && !!m.content && m.id !== assistantId);
           // What memory finds for this question, sized to the room; the
           // documents get the room it leaves.
           foundMemory = await memoryForTurn(further ? further.question : userInput, {
@@ -1841,6 +1845,8 @@ export function useChat(props: UseChatProps) {
               online: isOnlineModel || isExternalModel,
               memoryShared: await sharedNow,
               previousQuestion: before ?? null,
+              previousGave: earlierReply ? replyGaveFromMemory(earlierReply.given) : null,
+              previousReply: earlierReply?.content?.slice(0, 2000) ?? null,
             },
           }).catch(() => null);
           lap("memory searched");
@@ -1878,7 +1884,14 @@ export function useChat(props: UseChatProps) {
             pages: webPagesBlock,
             docs: docContext,
             before: foundMemory?.beforeQuestion,
-            question: options?.moreDetail ? userInput + MORE_DETAIL_ASK : userInput,
+            // The size for this question goes with it as sent, on a chat
+            // turn (a report or code turn has its own shape): Auto's size,
+            // or Detailed's line for a quick question.
+            question: options?.moreDetail
+              ? userInput + MORE_DETAIL_ASK
+              : turnMode === "chat"
+                ? userInput + lengthAsk(disposition, userInput)
+                : userInput,
             after: foundMemory?.afterQuestion,
           });
           if (typeof last.content === "string") last.content = wire;
@@ -2141,11 +2154,18 @@ export function useChat(props: UseChatProps) {
         const dateLineOnly =
           !!fullResponse.trim() &&
           (onlyADateLine(saidFirst, foundMemory?.beforeQuestion) || opensWithADateLine(saidFirst, foundMemory?.beforeQuestion)?.kind === "copy");
+        // A reply that is all thinking and no answer (a small model spent
+        // its turn on the thought; seen 2026-12-03, the bubble showed only
+        // "Show Thoughts"): asked once more with thinking off. If that
+        // brings nothing either, the first reply stands and the sentence
+        // below says what happened.
+        const thoughtsOnly = !!fullResponse.trim() && !saidFirst.trim();
         const firstReply = fullResponse;
-        if ((!fullResponse.trim() || dateLineOnly) && !controller.signal.aborted) {
+        if ((!fullResponse.trim() || dateLineOnly || thoughtsOnly) && !controller.signal.aborted) {
           console.warn(`[Chat] ${dateLineOnly ? "a date line alone or a copied passage" : "empty reply"} - one retry with a plain-words steer`);
           uiLog(`[chat] ${dateLineOnly ? "a reply that was only the line above a passage, or a copy of one" : `empty reply after ${updateCount} update(s)`} - one retry with a plain-words steer`);
-          if (dateLineOnly) fullResponse = "";
+          if (thoughtsOnly) uiLog("[chat] the reply was all thinking and no answer - asked once more with thinking off");
+          if (dateLineOnly || thoughtsOnly) fullResponse = "";
           state.messages = state.messages.map((m) =>
             m.id === assistantId
               ? { ...m, statusText: "Asking again...", isLoading: true }
@@ -2155,7 +2175,9 @@ export function useChat(props: UseChatProps) {
             systemPrompt +
             (dateLineOnly
               ? "\n\nAnswer the question in full sentences of your own. A date, the name of a conversation, or a passage copied out is not an answer."
-              : "\n\nAnswer in plain sentences only. Do not use any tool-call or function-call format - no tools are available in this conversation.");
+              : thoughtsOnly
+                ? "\n\nGive the answer itself now, in plain sentences. Do not think it over first."
+                : "\n\nAnswer in plain sentences only. Do not use any tool-call or function-call format - no tools are available in this conversation.");
           // On this computer's engine the second ask may not end before it
           // has begun: its first visible character must be something other
           // than a space, a control character or a digit. Asked again the
@@ -2173,10 +2195,10 @@ export function useChat(props: UseChatProps) {
               steer,
               controller.signal,
               maxTokens,
-              captureThinking,
+              thoughtsOnly ? false : captureThinking,
               preferredModel || undefined,
               mustBegin,
-              reasoningEffort,
+              thoughtsOnly ? ("low" as const) : reasoningEffort,
               state.cacheKey,
               sampling
             )) {
@@ -2207,7 +2229,7 @@ export function useChat(props: UseChatProps) {
           }
           // The first reply was words, if too few: it stands when the
           // second ask brought nothing.
-          if (dateLineOnly && !fullResponse.trim()) {
+          if ((dateLineOnly || thoughtsOnly) && !extractThinkingFromContent(fullResponse).contentWithoutThinking.trim()) {
             fullResponse = firstReply;
             retryDidNotRun = false;
           }

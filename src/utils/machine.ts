@@ -50,3 +50,14 @@ export function runsWhen(why: string | undefined): string {
   if (why === "other programs are busy") return "It runs when the computer is less busy.";
   return "It runs when you step away from the computer for a few minutes.";
 }
+
+/**
+ * The tray's "Background work is still waiting" note, once the person has
+ * closed it: it stays away while the work waits for the same reason (on
+ * battery in a cafe), and is said again when the reason changes. Returns
+ * whether to show it and the reason the close still stands for.
+ */
+export function waitNote(why: string, closedFor: string | null): { show: boolean; closedFor: string | null } {
+  const stands = closedFor !== null && closedFor === why ? closedFor : null;
+  return { show: stands === null, closedFor: stands };
+}

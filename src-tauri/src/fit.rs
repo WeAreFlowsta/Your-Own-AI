@@ -595,6 +595,15 @@ pub(crate) fn reclaim_adjust(
     (vram, ram)
 }
 
+/// A free-memory figure for the card, held to the card's size when that is
+/// known.
+pub(crate) fn cap_at_card(free_vram_gb: Option<f64>, card_total_gb: Option<f64>) -> Option<f64> {
+    match (free_vram_gb, card_total_gb) {
+        (Some(free), Some(total)) if total > 0.0 => Some(free.min(total)),
+        (free, _) => free,
+    }
+}
+
 fn models_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
     // The single chokepoint - honors the user's chosen storage location.
     crate::llm::get_models_dir(app).ok()
@@ -722,6 +731,10 @@ pub async fn figures_slot_free(app: &AppHandle, dir: &std::path::Path) -> Machin
     let raw_vram = free_vram_gb;
     let raw_ram = free_ram_gb;
     let (free_vram_gb, free_ram_gb) = reclaim_adjust(free_vram_gb, free_ram_gb, total_ram_gb, reclaim_gb, reclaim_ram_gb);
+    // The card figure has a total too: where the driver's free reading did
+    // not fall when the model loaded, the credit read 7.3 GB free on a 4 GB
+    // card and a 5 GB model graded as fitting it (12-28).
+    let free_vram_gb = cap_at_card(free_vram_gb, crate::llm::card_total_gb());
     // The figures every grade on the page came from - so a grade that
     // flips between two visits can be explained from the log.
     log::info!(
@@ -769,7 +782,16 @@ pub struct CatalogGrade {
     /// The app's grades for it, bounded by its size as Auto bounds them:
     /// what every recommendation ranks on.
     pub grades: crate::model_caps::CapsRow,
+    /// It would have the room a project session starts on (a larger window
+    /// than everyday chat), by the same stand-in footprint: what the offer
+    /// at a project's door reads before it names a model to download.
+    pub project: bool,
 }
+
+/// What a project's starting window adds to the stand-in footprint of a
+/// catalog entry, in GB: the stand-in is sized for everyday context, and a
+/// session needs `agent_bridge::AGENT_FLOOR` tokens before the question.
+pub const PROJECT_ROOM_EXTRA_GB: f64 = 0.25;
 
 /// One rule for a not-yet-downloaded model, from the same figures and
 /// thresholds `grade` applies to downloaded ones. With a discrete card a
@@ -805,7 +827,12 @@ pub fn grade_catalog_variant(v: &CatalogVariantIn, f: &MachineFigures, unified: 
             }
         }
     };
-    CatalogGrade { key: v.key.clone(), mode: mode.to_string(), fit, grades: crate::model_caps::catalog_grades(&v.key, v.size_gb, place) }
+    // Room for a project: wholly on the card (or in unified memory) with
+    // the larger window counted. A split model is left out, as at the
+    // welcome step: it runs, slower, and is not what a download is offered
+    // for at a project's door.
+    let project = mode == "gpu" && grade(need + PROJECT_ROOM_EXTRA_GB, f.free_vram_gb, f.avail_ram_gb) == Fit::Green;
+    CatalogGrade { key: v.key.clone(), mode: mode.to_string(), fit, grades: crate::model_caps::catalog_grades(&v.key, v.size_gb, place), project }
 }
 
 /// Apple Silicon runs models in unified memory through Metal: no discrete
@@ -1141,6 +1168,12 @@ mod tests {
         assert_eq!(reclaim_adjust(None, 10.0, 32.0, 5.0, 0.0), (None, 15.0));
         // No incumbent: both figures untouched.
         assert_eq!(reclaim_adjust(Some(8.0), 16.0, 32.0, 0.0, 0.0), (Some(8.0), 16.0));
+        // The card's own size bounds the figure: a credit on a reading
+        // that never fell does not make a 4 GB card hold 7.3.
+        assert_eq!(cap_at_card(Some(7.3), Some(4.0)), Some(4.0));
+        assert_eq!(cap_at_card(Some(3.1), Some(4.0)), Some(3.1));
+        assert_eq!(cap_at_card(Some(7.3), None), Some(7.3));
+        assert_eq!(cap_at_card(None, Some(4.0)), None);
         // A split load holds both: each share goes to its own figure.
         assert_eq!(reclaim_adjust(Some(1.1), 9.0, 16.0, 2.9, 3.2), (Some(4.0), 12.2));
         // Heinrich's Mac: a credit never reads past the machine's total.
@@ -1513,6 +1546,11 @@ mod catalog_grade_tests {
         let f = MachineFigures { total_ram_gb: 32.0, avail_ram_gb: 20.0, free_vram_gb: Some(7.0) };
         assert_eq!(grade_catalog_variant(&v(4.0, 8.0, false), &f, false, "card").mode, "gpu");
         assert_eq!(grade_catalog_variant(&v(6.0, 8.0, false), &f, false, "card").mode, "too-big");
+        // Room for a project: the same card holds a 4 GB file with the
+        // larger window, a file at the edge of the card does not, and a
+        // model that does not run on the card never does.
+        assert!(grade_catalog_variant(&v(4.0, 8.0, false), &f, false, "card").project);
+        assert!(!grade_catalog_variant(&v(6.0, 8.0, false), &f, false, "card").project);
     }
 
     #[test]

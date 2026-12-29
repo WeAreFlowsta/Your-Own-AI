@@ -206,6 +206,20 @@ fn threshold_for(share: &str) -> f32 {
 /// genuinely BETTER on this task (the rule: replace online where offline
 /// is genuinely better). Balanced: when it is as good. Local-first never
 /// decides on capability (freshness alone sends a question out).
+/// Whether a question may stay on the person's own hardware as far as its
+/// difficulty goes. Balanced ("your own hardware answers when it is as
+/// good"): any question not judged hard. Difficulty is only judged for a
+/// question with a code, maths or reasoning word in it, so asking for
+/// "easy" sent every ordinary question online and the setting did not do
+/// what it says (the audit of 2026-12-29). Online-first keeps the stricter
+/// rule: a question judged easy.
+pub(crate) fn easy_enough(share: &str, difficulty: &str) -> bool {
+    match share {
+        "balanced" => difficulty != "hard",
+        _ => difficulty == "easy",
+    }
+}
+
 fn local_wins(share: &str, local_cap: u8, everyday_cap: u8) -> bool {
     match share {
         "frontier" => local_cap > everyday_cap,
@@ -1665,14 +1679,18 @@ pub async fn agent_serving_window(
         Ok(name) => crate::fit::assess(app).await.iter().any(|f| f.name == name && agent_ready(f)),
         Err(_) => false,
     };
-    if (normalize_share(eagerness) == "local" || store_pref(app, "routingProjectThrifty").as_deref() == Some("1"))
-        && offline_ok
-    {
+    // The lead set to the person's server: the session is told the
+    // server's window.
+    if job_place(app, Job::Lead) == JobPlace::Server && !crate::engine::external_models_cached(app).0.is_empty() {
+        return (crate::engine::external_ctx_cached(app).unwrap_or(crate::engine::EXTERNAL_CTX_DEFAULT), false);
+    }
+    if (normalize_share(eagerness) == "local" || lead_at_home(app)) && offline_ok {
         return (local, true);
     }
     {
         let pref = if plan {
-            store_pref(app, "routingOnlinePlanning")
+            // "Writing a plan first" with no pick of its own is the lead's.
+            store_pref(app, "routingOnlinePlanning").or_else(|| store_pref(app, "routingOnlineAgent"))
         } else {
             agent_online_override()
                 .or_else(|| store_pref(app, "routingOnlineAgent"))
@@ -1724,10 +1742,10 @@ mod search_rule_tests {
 }
 
 pub async fn device_subagents_enabled(app: &AppHandle) -> bool {
-    if store_pref(app, "routingProjectDeviceSubagents").as_deref() == Some("0") {
+    if !helpers_at_home(app, Job::Reading) {
         return false;
     }
-    if store_pref(app, "projectServerPref").as_deref() != Some("device") && worker_server_pick(app).is_some() {
+    if project_pref(app, Job::Reading) != ServerPref::Device && worker_server_pick(app).is_some() {
         return true;
     }
     crate::fit::assess(app)
@@ -1843,10 +1861,10 @@ pub(crate) fn params_b_in_name(name: &str) -> f64 {
 /// when the switch is off or nothing on the person's own hardware
 /// qualifies (then they inherit the leader's model, as before).
 pub async fn hands_place_at_open(app: &AppHandle) -> Option<HandsPlace> {
-    if store_pref(app, "routingProjectDeviceSubagents").as_deref() == Some("0") {
+    if !helpers_at_home(app, Job::Hands) {
         return None;
     }
-    let pref = server_pref(store_pref(app, "projectServerPref").as_deref());
+    let pref = project_pref(app, Job::Hands);
     let loaded = app.state::<crate::llm::LLMState>().first().current_model.lock().await.clone();
     let device = if pref == ServerPref::Server { None } else { hands_local_pick(app, loaded.as_deref()).await };
     let server = if pref == ServerPref::Device { None } else { hands_server_pick(app) };
@@ -1941,16 +1959,46 @@ async fn local_can_hold(app: &AppHandle, need: u64) -> bool {
 
 /// An online model whose context holds `need` tokens: the user's slot pick
 /// when it does, else the best general pick among those that do.
-async fn pick_online_holding(app: &AppHandle, need: u64, task: &str, pref: Option<&str>) -> Option<String> {
-    let models = routing_models_now(app, &[pref]).await?;
-    let roomy: Vec<crate::flowsta::OnlineModel> = models
-        .into_iter()
-        .filter(|m| m.context_window >= need)
-        .collect();
+async fn pick_online_holding(app: &AppHandle, need: u64, task: &str, difficulty: &str, hard: Option<&str>, everyday: Option<&str>) -> Option<String> {
+    let models = routing_models_now(app, &[hard, everyday]).await?;
+    select_online_holding(&models, need, task, difficulty, hard, everyday)
+}
+
+/// The online model for a turn too long for any model on this device
+/// (pure). Length is not difficulty: the Everyday model takes it when its
+/// window holds the turn, and the Hard chooser only when the question was
+/// judged hard or nothing cheaper holds it (every long message went to the
+/// Hard model, the audit of 2026-12-29).
+pub(crate) fn select_online_holding(
+    models: &[crate::flowsta::OnlineModel],
+    need: u64,
+    task: &str,
+    difficulty: &str,
+    hard: Option<&str>,
+    everyday: Option<&str>,
+) -> Option<String> {
+    let roomy: Vec<crate::flowsta::OnlineModel> = models.iter().filter(|m| m.context_window >= need).cloned().collect();
     if roomy.is_empty() {
         return None;
     }
-    select_online(&roomy, task, false, pref)
+    if difficulty != "hard" {
+        if let Some(m) = select_online_everyday(&roomy, everyday) {
+            return Some(m.id);
+        }
+    }
+    select_online(&roomy, task, false, hard)
+}
+
+/// Whether a follow-up keeps the online model that answered the turn
+/// before (pure). The live-web model keeps its follow-ups (they need the live
+/// web too) and so does the Everyday model (nothing is cheaper). Any other
+/// model - the Hard pick, or one the person asked for once with "Try this
+/// answer online" - keeps only a turn with no subject of its own ("tell me
+/// more", "why?"). "And what is the capital of France?" is a new question:
+/// it is routed afresh, and comes back to the Hard model only when it is
+/// judged hard itself (the audit of 2026-12-29).
+pub(crate) fn followup_keeps_model(query: &str, prev_is_search: bool, prev_is_everyday: bool) -> bool {
+    prev_is_search || prev_is_everyday || crate::memory_prompt::has_no_subject(query)
 }
 
 async fn pick_online(app: &AppHandle, task: &str, fresh: bool, pref: Option<&str>) -> Option<String> {
@@ -1992,6 +2040,21 @@ async fn inherit_followup(
             // The same model when it is still there; else the slot for the
             // previous task (a search model stays a search model).
             let same = prev.model.as_deref().and_then(by_id);
+            if let Some(kept) = same.as_deref() {
+                let bare = |id: &str| id.strip_prefix("online:").unwrap_or(id).to_string();
+                // The model that answers the live web now. A strong model
+                // that can also search is not one by that alone: GPT-6.3
+                // Astra has a search price in the catalog, and a new
+                // question after a hard answer stayed on it (the routing
+                // spend check, 2026-12-29).
+                let web_now = pick_online(app, prev_task, true, picks.fresh.as_deref()).await;
+                let is_search = web_now.as_deref().is_some_and(|w| bare(w) == bare(kept));
+                let is_everyday = pick_online_everyday(app, picks.everyday.as_deref()).await.is_some_and(|(id, _)| bare(&id) == bare(kept));
+                if !followup_keeps_model(query, is_search, is_everyday) {
+                    log::info!("[router] a follow-up with a subject of its own, after a stronger model - routing afresh");
+                    return None;
+                }
+            }
             let model = match same {
                 Some(m) => m,
                 None => {
@@ -2164,6 +2227,120 @@ pub(crate) enum ServerPref {
     Server,
 }
 
+/// One job on Settings > Routing, "Where each job runs". The chat jobs
+/// that go online by a pick keep that pick in their own keys
+/// (routingOnline...); these are the jobs a person can also send to this
+/// computer or to their server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Job {
+    Everyday,
+    Hard,
+    Lead,
+    Reading,
+    Hands,
+}
+
+impl Job {
+    fn key(self) -> &'static str {
+        match self {
+            Job::Everyday => "routingPlaceEveryday",
+            Job::Hard => "routingPlaceHard",
+            Job::Lead => "routingPlaceLead",
+            Job::Reading => "routingPlaceReading",
+            Job::Hands => "routingPlaceHands",
+        }
+    }
+}
+
+/// What the person chose for a job: nothing (Recommended), this computer,
+/// their server, or, for a project's helpers, the lead's own model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JobPlace {
+    Recommended,
+    Device,
+    Server,
+    Lead,
+}
+
+pub(crate) fn job_place_of(stored: Option<&str>) -> JobPlace {
+    match stored {
+        Some("device") => JobPlace::Device,
+        Some("server") => JobPlace::Server,
+        Some("lead") => JobPlace::Lead,
+        _ => JobPlace::Recommended,
+    }
+}
+
+pub(crate) fn job_place(app: &AppHandle, job: Job) -> JobPlace {
+    job_place_of(store_pref(app, job.key()).as_deref())
+}
+
+/// This computer or the server for one project job: the job's own choice,
+/// else the one setting for all project work.
+pub(crate) fn project_pref_of(place: JobPlace, all: ServerPref) -> ServerPref {
+    match place {
+        JobPlace::Device => ServerPref::Device,
+        JobPlace::Server => ServerPref::Server,
+        _ => all,
+    }
+}
+
+pub(crate) fn project_pref(app: &AppHandle, job: Job) -> ServerPref {
+    project_pref_of(job_place(app, job), server_pref(store_pref(app, "projectServerPref").as_deref()))
+}
+
+/// Whether a project's helpers for a job may run on the person's own
+/// hardware. "The lead's model" says no; this computer or the server says
+/// yes; Recommended follows the switch from before the job list (on unless
+/// the person turned it off).
+pub(crate) fn helpers_at_home_of(place: JobPlace, old_switch: Option<&str>) -> bool {
+    match place {
+        JobPlace::Lead => false,
+        JobPlace::Device | JobPlace::Server => true,
+        JobPlace::Recommended => old_switch != Some("0"),
+    }
+}
+
+fn helpers_at_home(app: &AppHandle, job: Job) -> bool {
+    helpers_at_home_of(job_place(app, job), store_pref(app, "routingProjectDeviceSubagents").as_deref())
+}
+
+/// Whether a project's lead stays on the person's own hardware when a
+/// model there can lead: their choice for the job, or the cost-saver
+/// switch from before the job list.
+pub(crate) fn lead_at_home_of(place: JobPlace, old_switch: Option<&str>) -> bool {
+    matches!(place, JobPlace::Device | JobPlace::Server) || old_switch == Some("1")
+}
+
+fn lead_at_home(app: &AppHandle) -> bool {
+    lead_at_home_of(job_place(app, Job::Lead), store_pref(app, "routingProjectThrifty").as_deref())
+}
+
+/// The place the person chose for a chat question, when they chose one:
+/// the Hard job's for a question judged hard, the Everyday job's for any
+/// other. None = Recommended, and the dial decides.
+pub(crate) fn chat_place_of(difficulty: &str, everyday: JobPlace, hard: JobPlace) -> Option<ServerPref> {
+    match if difficulty == "hard" { hard } else { everyday } {
+        JobPlace::Device => Some(ServerPref::Device),
+        JobPlace::Server => Some(ServerPref::Server),
+        _ => None,
+    }
+}
+
+/// The model on the person's server that leads a project, when the server
+/// has one and answers.
+async fn server_lead_pick(app: &AppHandle, task: &str) -> Option<String> {
+    let (ext_models, _) = crate::engine::external_models_cached(app);
+    let id = best_external(&ext_models, task).map(|(id, _)| id).or_else(|| ext_models.first().cloned())?;
+    crate::engine::external_reachable(app).await.then_some(id)
+}
+
+/// The model the web search tool asks: the person's pick for "Needs
+/// current information" when it can search, else the recommended one.
+pub(crate) async fn search_model_now(app: &AppHandle) -> String {
+    pick_online(app, "general", true, store_pref(app, "routingOnlineFresh").as_deref()).await.unwrap_or_else(|| DEFAULT_FRESH.to_string())
+}
+
 pub(crate) fn server_pref(stored: Option<&str>) -> ServerPref {
     match stored {
         Some("device") => ServerPref::Device,
@@ -2203,7 +2380,7 @@ fn server_takes(pref: ServerPref, lean: &str, models: &[String], task: &str, loc
 /// easy question? The same rule as for a model on this computer
 /// (`local_wins`): a recognized model, measured fast enough.
 fn server_as_good(share: &str, difficulty: &str, server_cap: Option<u8>, server_tps: Option<f64>, everyday_cap: u8) -> bool {
-    difficulty == "easy" && server_tps.is_some_and(|t| t >= SERVER_FAST_TPS) && server_cap.is_some_and(|c| local_wins(share, c, everyday_cap))
+    easy_enough(share, difficulty) && server_tps.is_some_and(|t| t >= SERVER_FAST_TPS) && server_cap.is_some_and(|c| local_wins(share, c, everyday_cap))
 }
 
 /// Resolve an Auto mode to a concrete model for this query.
@@ -2450,6 +2627,10 @@ pub struct RoutingBreakdown {
     pub recent_device: u32,
     pub recent_server: u32,
     pub recent_online: u32,
+    /// The online ones among them, by the kind of model that answered.
+    pub recent_everyday: u32,
+    pub recent_hard: u32,
+    pub recent_web: u32,
     /// This period online, from the proxy's per-model totals.
     pub everyday: BreakdownGroup,
     pub strong: BreakdownGroup,
@@ -2471,20 +2652,44 @@ fn breakdown_kind(m: Option<&crate::flowsta::OnlineModel>) -> &'static str {
     }
 }
 
+/// The kind of online model one logged decision went to: by the model
+/// when the catalog knows it, else by the decision's own words (the log
+/// outlives a model's place in the catalog, and is read with no network).
+pub(crate) fn decision_kind(m: Option<&crate::flowsta::OnlineModel>, reason: &str) -> &'static str {
+    if m.is_some() {
+        return breakdown_kind(m);
+    }
+    let r = reason.to_lowercase();
+    if r.contains("current info") || r.contains("up-to-date") || r.contains("web") {
+        "search"
+    } else if r.contains("hard question") || r.contains("agent work") || r.contains("project") {
+        "strong"
+    } else {
+        "everyday"
+    }
+}
+
 #[tauri::command]
 pub async fn routing_breakdown(app: AppHandle) -> RoutingBreakdown {
     let mut out = RoutingBreakdown::default();
+    let catalog = crate::flowsta::list_online_models().await.unwrap_or_default();
+    let find = |id: &str| catalog.iter().find(|m| m.id.strip_prefix("online:").unwrap_or(&m.id) == id.strip_prefix("online:").unwrap_or(id));
     for d in read_routing_log(&app) {
         out.recent_total += 1;
         match d.side.as_str() {
-            "online" => out.recent_online += 1,
+            "online" => {
+                out.recent_online += 1;
+                match decision_kind(find(&d.model), &d.reason) {
+                    "search" => out.recent_web += 1,
+                    "everyday" => out.recent_everyday += 1,
+                    _ => out.recent_hard += 1,
+                }
+            }
             "server" => out.recent_server += 1,
             _ => out.recent_device += 1,
         }
     }
     let Ok(Some(usage)) = crate::flowsta::flowsta_usage(app.clone()).await else { return out };
-    let catalog = crate::flowsta::list_online_models().await.unwrap_or_default();
-    let find = |id: &str| catalog.iter().find(|m| m.id.strip_prefix("online:").unwrap_or(&m.id) == id.strip_prefix("online:").unwrap_or(id));
     let strongest = routing_models(&app, &[]).await.and_then(|pool| select_online(&pool, "general", false, None)).and_then(|id| find(&id).cloned());
     let mut est = 0.0f64;
     let mut est_tokens = 0u64;
@@ -3050,7 +3255,8 @@ async fn route_core(
         let agent_pref = if plan {
             // Planning subagents: the Planning slot, else the Agent slot's
             // chain - a planner is still a tool-driver, just reasoning-lean.
-            picks.plan.clone()
+            // "Writing a plan first" with no pick of its own is the lead's.
+            picks.plan.clone().or_else(|| picks.agent.clone())
         } else {
             // An accepted overload offer holds for the whole workspace
             // session - the user's explicit pick outranks the slots.
@@ -3104,12 +3310,21 @@ async fn route_core(
         // bar as device workers). A setting, not a default; documented in
         // the routing explainer. When the bar isn't met, fall through to
         // online rather than fail the session.
-        if store_pref(app, "routingProjectThrifty").as_deref() == Some("1") {
+        // "Leading the work" set to the person's server: the server's
+        // best model leads whenever the server answers.
+        let lead_place = job_place(app, Job::Lead);
+        if lead_place == JobPlace::Server {
+            if let Some(id) = server_lead_pick(app, offline_task).await {
+                return Ok(RouteResult { think: None, model: format!("external:{id}"), reason: "project work on your server (your choice)".to_string() });
+            }
+            log::info!("[router] the lead is set to your server and it is not answering - this computer, else online");
+        }
+        if lead_at_home(app) {
             if let Some(m) = offline.clone().filter(|_| offline_green) {
                 return Ok(RouteResult {
                     think: None,
                     model: m,
-                    reason: "project work on your device (your cost-saver setting)".to_string(),
+                    reason: if lead_place == JobPlace::Recommended { "project work on your device (your cost-saver setting)" } else { "project work on this computer (your choice)" }.to_string(),
                 });
             }
             log::info!("[router] cost-saver set but no green-fit agent model - routing online");
@@ -3165,6 +3380,8 @@ async fn route_core(
     let (medical, health_check_ran) = medical_check(app, query, query_vec, MEDICAL_MARGIN).await;
     let task: &str = if medical { "medical" } else { task };
 
+    // The person's own choice of place for this kind of question.
+    let own_place = chat_place_of(difficulty, job_place(app, Job::Everyday), job_place(app, Job::Hard));
     if mode == "online-offline" && !medical {
         let local_first = share == "local";
         // A user the app knows cannot use online models is never routed
@@ -3185,7 +3402,7 @@ async fn route_core(
         if let Some(need) = turn_tokens {
             let need = (need as u64).saturating_add(REPLY_ROOM_TOKENS as u64);
             if !known_not_entitled && !local_can_hold(app, need).await {
-                if let Some(model) = pick_online_holding(app, need, task, hard_pref()).await {
+                if let Some(model) = pick_online_holding(app, need, task, difficulty, hard_pref(), picks.everyday.as_deref()).await {
                     log::info!("[router] ~{need} tokens is more than any model here holds - online");
                     return Ok(RouteResult {
                         think: None,
@@ -3262,7 +3479,7 @@ async fn route_core(
         // Hard: a known-hard question goes to the Hard slot. Never in
         // local-first (a weaker local answer beats sending it out), and
         // never on an unknown verdict.
-        if difficulty == "hard" && !local_first && !known_not_entitled {
+        if difficulty == "hard" && !local_first && !known_not_entitled && own_place.is_none() {
             if let Some(model) = pick_online(app, task, false, hard_pref()).await {
                 return Ok(RouteResult {
                     think: None,
@@ -3277,13 +3494,13 @@ async fn route_core(
         // dial's margin of the Everyday model on this task, and the
         // question is known easy. Unknown difficulty (no helper model)
         // goes online: the safe direction for quality.
-        if !local_first && !own_hardware_for_everyday(share) && !known_not_entitled {
+        if !local_first && !own_hardware_for_everyday(share) && !known_not_entitled && own_place.is_none() {
             match pick_online_everyday(app, picks.everyday.as_deref()).await {
                 Some((everyday, ecaps)) => {
                     let local = pick_offline_detail(app, task, lean, false, turn_tokens).await.ok();
                     let adj = learned_adjustments(app);
                     let as_good = local.as_ref().is_some_and(|l| {
-                        l.fast && difficulty == "easy" && local_wins(share, shifted(l.cap, adj.margin), ecaps.by_task(task))
+                        l.fast && easy_enough(share, difficulty) && local_wins(share, shifted(l.cap, adj.margin), ecaps.by_task(task))
                     });
                     if let Some(l) = &local {
                         log::info!(
@@ -3305,7 +3522,7 @@ async fn route_core(
                             let server_good = server_as_good(share, difficulty, cap, ext_tps, ecaps.by_task(task));
                             log::info!("[router] as-good check, your server ({share}, {task}, {difficulty}): {id} cap={cap:?} tps={ext_tps:?} vs {everyday} cap={} -> {}", ecaps.by_task(task), if server_good { "server" } else { "online" });
                             if server_good {
-                                let pick = pick_device_or_server(app, task, lean, turn_tokens).await?;
+                                let pick = pick_device_or_server(app, task, lean, turn_tokens, None).await?;
                                 if pick.model.starts_with("external:") {
                                     return Ok(RouteResult { think: None, model: pick.model, reason: "kept on your server: as good for this question".to_string() });
                                 }
@@ -3345,7 +3562,7 @@ async fn route_core(
     // This computer or the person's own server: one offline hardware pool,
     // weighed by the grade rule, whichever Auto mode (a health question may
     // go to the person's own server - it is their hardware).
-    let pick = pick_device_or_server(app, task, lean, turn_tokens).await?;
+    let pick = pick_device_or_server(app, task, lean, turn_tokens, own_place.filter(|_| !medical)).await?;
     let model = pick.model;
     // A question memory has something for goes to a model measured clearly
     // better at answering from memory, when the pick is measured poor at it.
@@ -3363,6 +3580,8 @@ async fn route_core(
         } else {
             "a health question: kept on your device".to_string()
         }
+    } else if own_place.is_some() && mode == "online-offline" {
+        if difficulty == "hard" { "offline: your choice for hard questions" } else { "offline: your choice for everyday questions" }.to_string()
     } else if mode == "online-offline" {
         "offline: no fresh info needed".to_string()
     } else {
@@ -3408,10 +3627,13 @@ pub(crate) async fn pick_device_or_server(
     task: &str,
     lean: &str,
     turn_tokens: Option<u32>,
+    place: Option<ServerPref>,
 ) -> Result<RouteResult, String> {
     let local = pick_offline_detail(app, task, lean, false, turn_tokens).await;
     let (ext_models, ext_tps) = crate::engine::external_models_cached(app);
-    let pref = server_pref(store_pref(app, "chatServerPref").as_deref());
+    // The person's choice for this job (Settings, "Where each job runs"),
+    // else the one setting for chat.
+    let pref = place.unwrap_or_else(|| server_pref(store_pref(app, "chatServerPref").as_deref()));
     let here = local.as_ref().ok().map(|l| (crate::model_caps::caps_for(&l.name).by_task(task), l.tps));
     if let Some((ext_id, why)) = server_takes(pref, lean, &ext_models, task, here, ext_tps) {
         // A turn the server's window cannot hold stays here (the window
@@ -3443,11 +3665,11 @@ pub(crate) async fn agent_local_pick(app: &AppHandle, task: &str, lean: &str) ->
 /// "server" = the server's best recognized model whenever it answers;
 /// anything else = what the grade rule chose.
 pub(crate) async fn apply_project_server_pref(app: &AppHandle, model: String, task: &str, lean: &str) -> String {
-    match store_pref(app, "projectServerPref").as_deref() {
-        Some("device") if model.starts_with("external:") => {
+    match project_pref(app, Job::Lead) {
+        ServerPref::Device if model.starts_with("external:") => {
             pick_offline_for(app, task, lean, true, None).await.unwrap_or(model)
         }
-        Some("server") if !model.starts_with("external:") && !model.starts_with("online:") => {
+        ServerPref::Server if !model.starts_with("external:") && !model.starts_with("online:") => {
             let (ext_models, _) = crate::engine::external_models_cached(app);
             let choice = best_external(&ext_models, task).map(|(id, _)| id).or_else(|| ext_models.first().cloned());
             if let Some(id) = choice {
@@ -3871,6 +4093,100 @@ mod tests {
             om("gpt-5.6-terra", "GPT-5.6 Terra", "balanced flagship", None),
             om("sonar", "Sonar", "Perplexity search", Some(0.005)),
         ]
+    }
+
+    /// Spending: these name the model. An everyday turn that lands on the
+    /// Hard model fails here.
+    #[test]
+    fn a_long_message_takes_the_everyday_model_unless_it_is_hard() {
+        let mut models = catalog();
+        models.push(om("gpt-6-luna", "GPT-6 Luna", "fast everyday model", None));
+        for m in models.iter_mut() {
+            m.context_window = 400_000;
+        }
+        let hard = Some("online:gpt-6.3-astra");
+        let pick = |difficulty: &str| select_online_holding(&models, 150_000, "general", difficulty, hard, None);
+        assert_eq!(pick("easy").as_deref(), Some("online:gpt-6-luna"));
+        assert_eq!(pick("medium").as_deref(), Some("online:gpt-6-luna"));
+        assert_eq!(pick("").as_deref(), Some("online:gpt-6-luna"), "an unjudged long message is not a hard one");
+        assert_eq!(pick("hard").as_deref(), Some("online:gpt-6.3-astra"));
+        // The Everyday model's window is too small: the Hard model holds it.
+        for m in models.iter_mut().filter(|m| m.id != "online:gpt-6.3-astra") {
+            m.context_window = 100_000;
+        }
+        assert_eq!(select_online_holding(&models, 150_000, "general", "easy", hard, None).as_deref(), Some("online:gpt-6.3-astra"));
+        // Nothing holds it.
+        assert_eq!(select_online_holding(&models, 900_000, "general", "easy", hard, None), None);
+    }
+
+    #[test]
+    fn balanced_keeps_an_ordinary_question_home_and_online_first_only_an_easy_one() {
+        // An ordinary question is not judged at all: "unknown".
+        assert!(easy_enough("balanced", "unknown"));
+        assert!(easy_enough("balanced", "easy"));
+        assert!(easy_enough("balanced", ""));
+        assert!(!easy_enough("balanced", "hard"));
+        assert!(easy_enough("frontier", "easy"));
+        assert!(!easy_enough("frontier", "unknown"));
+        assert!(!easy_enough("frontier", "hard"));
+    }
+
+    #[test]
+    fn a_logged_decision_is_counted_by_the_kind_of_model() {
+        let models = catalog();
+        let find = |id: &str| models.iter().find(|m| m.id == id);
+        assert_eq!(decision_kind(find("online:grok-4.7-search"), "online: looks like it needs current info"), "search");
+        assert_eq!(decision_kind(find("online:gpt-6.3-astra"), "online: a hard question, using a stronger model"), "strong");
+        // A model the catalog no longer lists: the decision's own words.
+        assert_eq!(decision_kind(None, "online: seems to need up-to-date info"), "search");
+        assert_eq!(decision_kind(None, "online: a hard question, using a stronger model"), "strong");
+        assert_eq!(decision_kind(None, "online: continuing the conversation"), "everyday");
+    }
+
+    #[test]
+    fn each_job_goes_where_the_person_put_it() {
+        use JobPlace::*;
+        assert_eq!(job_place_of(None), Recommended);
+        assert_eq!(job_place_of(Some("")), Recommended);
+        assert_eq!(job_place_of(Some("device")), Device);
+        assert_eq!(job_place_of(Some("server")), Server);
+        assert_eq!(job_place_of(Some("lead")), Lead);
+        // Chat: the Hard job's place for a hard question, the Everyday
+        // job's for any other; Recommended leaves it to the dial.
+        assert_eq!(chat_place_of("hard", Recommended, Server), Some(ServerPref::Server));
+        assert_eq!(chat_place_of("easy", Recommended, Server), None);
+        assert_eq!(chat_place_of("unknown", Device, Recommended), Some(ServerPref::Device));
+        assert_eq!(chat_place_of("hard", Device, Recommended), None);
+        // Projects: a job's own choice wins over the one setting for all.
+        assert_eq!(project_pref_of(Server, ServerPref::Device), ServerPref::Server);
+        assert_eq!(project_pref_of(Device, ServerPref::Auto), ServerPref::Device);
+        assert_eq!(project_pref_of(Recommended, ServerPref::Server), ServerPref::Server);
+        assert_eq!(project_pref_of(Lead, ServerPref::Auto), ServerPref::Auto);
+        // Helpers: "the lead's model" keeps them off own hardware; the
+        // switch from before the list still counts on Recommended.
+        assert!(!helpers_at_home_of(Lead, None));
+        assert!(helpers_at_home_of(Recommended, None));
+        assert!(!helpers_at_home_of(Recommended, Some("0")));
+        assert!(helpers_at_home_of(Device, Some("0")));
+        // The lead: this computer or the server by choice, or the old switch.
+        assert!(lead_at_home_of(Device, None));
+        assert!(lead_at_home_of(Server, None));
+        assert!(lead_at_home_of(Recommended, Some("1")));
+        assert!(!lead_at_home_of(Recommended, None));
+    }
+
+    #[test]
+    fn a_new_question_after_a_hard_answer_does_not_keep_the_hard_model() {
+        // After the Hard model (neither search nor Everyday).
+        assert!(followup_keeps_model("tell me more", false, false));
+        assert!(followup_keeps_model("why?", false, false));
+        assert!(followup_keeps_model("can you explain that again", false, false));
+        assert!(!followup_keeps_model("and what is the capital of France?", false, false));
+        assert!(!followup_keeps_model("what about the second proof?", false, false));
+        assert!(!followup_keeps_model("and for 12 people?", false, false));
+        // A search model keeps its follow-ups; so does the Everyday model.
+        assert!(followup_keeps_model("and in Sydney?", true, false));
+        assert!(followup_keeps_model("and what is the capital of France?", false, true));
     }
 
     #[test]
@@ -4439,10 +4755,12 @@ mod tests {
         assert!(server_as_good("balanced", "easy", Some(8), Some(40.0), 8));
         assert!(!server_as_good("frontier", "easy", Some(8), Some(40.0), 8));
         assert!(server_as_good("frontier", "easy", Some(9), Some(40.0), 8));
-        // Not a hard or an unjudged question, not an unknown model, not a
-        // slow or unmeasured server.
+        // Not a hard question, not an unknown model, not a slow or
+        // unmeasured server. An unjudged question is an ordinary one:
+        // Balanced keeps it, Online-first does not.
         assert!(!server_as_good("balanced", "hard", Some(9), Some(40.0), 8));
-        assert!(!server_as_good("balanced", "unknown", Some(9), Some(40.0), 8));
+        assert!(server_as_good("balanced", "unknown", Some(9), Some(40.0), 8));
+        assert!(!server_as_good("frontier", "unknown", Some(9), Some(40.0), 8));
         assert!(!server_as_good("balanced", "easy", None, Some(40.0), 8));
         assert!(!server_as_good("balanced", "easy", Some(9), Some(4.0), 8));
         assert!(!server_as_good("balanced", "easy", Some(9), None, 8));

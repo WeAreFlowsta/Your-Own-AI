@@ -75,3 +75,26 @@ export function providerErrorText(raw: string): string | null {
   const code = providerErrorCode(raw);
   return code ? PROVIDER_ERROR_TEXT[code] : null;
 }
+
+/** The project program reports a failed call as its status and the
+ *  service's message, without the code ("API error (status 502 Bad
+ *  Gateway): The model's provider refused the request."). The service's
+ *  messages are fixed, so each is matched back to its code. */
+const SERVICE_MESSAGE_CODE: [string, string][] = [
+  ["The model's provider is busy right now.", "provider_busy"],
+  ["The model's provider did not answer in time.", "provider_timeout"],
+  ["The model's provider refused the request.", "provider_rejected"],
+  ["This model is not available from its provider right now.", "provider_model_unavailable"],
+  ["The model's provider stopped partway through the reply.", "provider_stream_failed"],
+  ["The model used its whole allowance thinking and wrote no answer.", "provider_empty_reply"],
+  ["The model's provider had an error.", "provider_error"],
+];
+
+/** Plain words for a project turn that ended on a provider's failure;
+ *  null when the program's report is not one of the service's. */
+export function agentProblemText(raw: string): string | null {
+  const coded = providerErrorText(raw);
+  if (coded) return coded;
+  const hit = SERVICE_MESSAGE_CODE.find(([message]) => raw.includes(message));
+  return hit ? PROVIDER_ERROR_TEXT[hit[1]] : null;
+}

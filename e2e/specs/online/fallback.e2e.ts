@@ -121,6 +121,9 @@ describe("fallback to another provider, and the models automatic routing may use
     this.timeout(180_000);
     await setAutoAllow(null);
     await browser.url("tauri://localhost/settings/");
+    // The list of models sits inside "Where each job runs", closed until asked for.
+    await (await $('[data-testid="routing-jobs-open"]')).waitForExist({ timeout: 60_000 });
+    await browser.execute(() => (document.querySelector('[data-testid="routing-jobs-open"]') as HTMLElement).click());
     await (await $('[data-testid="auto-routing-models"]')).waitForDisplayed({ timeout: 60_000 });
     const rows = (await browser.execute(() =>
       [...document.querySelectorAll('[data-testid="auto-routing-models"] [data-provider]')].map((r) => ({

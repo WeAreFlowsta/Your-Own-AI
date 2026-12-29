@@ -92,6 +92,11 @@ export default component$(() => {
           "routingOnlineShare",
           "routingOnlineEveryday",
           "routingOnlineHard",
+          "routingPlaceEveryday",
+          "routingPlaceHard",
+          "routingPlaceLead",
+          "routingPlaceReading",
+          "routingPlaceHands",
         ]) {
           const local = localStorage.getItem(key);
           if (local !== null && (await store.get(key)) == null) {

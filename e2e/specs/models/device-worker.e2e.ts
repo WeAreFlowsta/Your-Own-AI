@@ -77,11 +77,14 @@ describe("a helper's call on this device", () => {
       return r.status;
     };
     const before = (await routes()).filter((r) => r.role === "device-worker").length;
+    const here = async () => (await routes()).filter((r) => r.role === "device-worker" && r.where === "this computer").length;
+    const hereBefore = await here();
     const [hands, leader] = [await as("agent-hands"), await as("agent")];
     console.log(`e2e: hands-on call ${hands}, the leader's own ${leader}`);
     expect(hands).toBe(leader);
-    // Placed nowhere of its own: no helper is counted on this computer.
-    expect((await routes()).filter((r) => r.role === "device-worker" && r.where === "this computer").length).toBe(0);
+    // Placed nowhere of its own: no helper more is counted on this computer
+    // than the calls above already put there.
+    expect(await here()).toBe(hereBefore);
     console.log(`e2e: helper routes before ${before}, after ${(await routes()).filter((r) => r.role === "device-worker").length}`);
     const said = readFileSync(resolve(import.meta.dirname ?? ".", "../../profile/.local/share/com.solar.yourowai/logs/Your Own AI.log"), "utf8");
     expect(said).toContain("hands-on helper for");

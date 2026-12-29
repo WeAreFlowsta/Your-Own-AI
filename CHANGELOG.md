@@ -11,7 +11,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Copy an answer, and export a conversation as plain text.** (Conversations)
 - **Importing from other AI tools is one step**, says where the conversations went, and shows them on the Memory map at once. Imports can be found from Settings. (Conversations)
 - **Mistral Large 4 online**, from Mistral AI in France and run in the EU. (Online models)
-- **"More detail" under a reply**, and Response Length renamed Short, Balanced and Detailed. (Replies)
+- **Routing on one screen, and less spent on the strongest model.** Every job can go to an online model, this computer or your own server; a new question after a hard one, and a long message, no longer take the Hard model by default. (Routing)
+- **Auto response length**: the app sizes each reply to the question. Response Length is now Auto, Short and Detailed, and there is "More detail" under a reply. (Replies)
 - **Memory keeps unrelated past conversations out of a reply.** (Memory)
 - **In a project, a frontier model can lead while your own computer or server does the file changes, builds and tests.** (Projects)
 - **A model for agent work from the first minute**, offered beside your first model when the computer has the graphics card and the room for it. (Getting started)
@@ -34,6 +35,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **"Projects helper: Installing..." no longer stays on screen** while an update waits. The helper for the new version had been fetched; the row was never told.
 - **The same for the NVIDIA engine** fetched ahead of an update: its row ends with "Ready for the update".
 - **Updates install on Fedora Silverblue and other image-based systems** (Kinoite, Bazzite and the like). The system there is read-only, so "Restart to update" asked for the password and failed every time. The button now reads "Install update": the new version is put in place with the system's own tool, Your Own AI stays open, and it says "Restart your computer to finish". To get this version on such a system, install it once by hand: `rpm-ostree install --uninstall=your-own-ai ./Your.Own.AI-<version>-Linux.rpm`, then restart the computer.
+- **On Windows, an install on a second drive that never offers an update:** version 0.9.6 and earlier could not start their updater there, so they cannot fix themselves. Install this version once from the download page, over the top of the old one; updates arrive by themselves from then on.
+- **Nothing is left running after Your Own AI closes.** A memory search in the same moment as closing could start a helper just after the app had stopped the others, and it stayed running with no app.
 
 ### Getting started
 - **The welcome step offers a second model, for agent work.** Where the graphics card runs one well and the drive has room for both, the first step shows two models: one for everyday chat and one that uses tools and works in your folders. One button downloads both; the everyday model arrives first and the second follows by itself, also after a restart. Untick "Get this one too" to take only the first. Where the first model already does agent work, the step says so and there is one download, as before.
@@ -42,22 +45,49 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 
 ### Projects
 - **A frontier model leads a project and your own hardware does the rest.** With an online model leading, the helpers that change files, build and test now run on this computer or your own server when a model there is strong enough for it, free and private; the online model keeps the planning and the hard parts. Before, only helpers that read and search could run on your hardware. Where no model qualifies, nothing changes. "Project work runs on" in Settings decides between this computer and your server.
+- **A project no model here can run offers the download of one that can.** When the model on this computer cannot hold a project, the line above the message field used to point to the Offline Models page. It now names the model that would run the project on this computer, with one Download button, says so when that model is already downloading, and says plainly when no offline model that runs projects fits this computer.
+- **A waiting project says who it is waiting on, on every AI.** The line "Waiting on your server - no reply yet", and "Still thinking. A large request can take a minute or two." for an online model, only showed on an AI set to Auto. An AI set to one online model or to your server sat on "Thinking" with no word.
 - **Reading helpers use your server too**, before anything online, when this computer cannot take them.
 - **A turn's line says where its helpers ran**, now with "on your server".
+- **A request to run a command is one card.** It was shown twice with Detailed on: in the work and above the message box. It is above the message box now, and the work shows where it is waiting.
+- **Always allow downloads from a site.** When a command only downloads from one site, the card offers "Always allow downloads from (the site) in this project", and later downloads from it run without a card. Before, the tick remembered one exact command, so the next address asked again. The Permissions menu lists the sites, each with "Ask again".
+- **The tick on a request says what it covers**: "Always allow this exact command in this project", or, for a script handed to Python, "Always allow Python scripts in this project", because every later script is then allowed. Where the reach cannot be told, there is no tick.
+- A request no longer says "Auto stopped here" while permissions are set to Ask.
+
+### Routing
+- **Settings, Routing is one screen.** A dial for how much goes online, where your last questions went, and one list, "Where each job runs", closed until you ask for it. Nothing needs changing.
+- **Any job can go to this computer or your own server.** Everyday questions, hard questions, leading a project, reading and searching, and changing files each have Recommended, an online model, This computer and Your server. With no plan the same list covers chat and project work on your own hardware.
+- **Balanced does what it says.** An ordinary question now stays on your own hardware when the model there is as good. Before, only a question with a code or math word in it could stay.
+- **"Your server" for leading a project moves the lead.** The server's best model leads whenever the server answers.
+- **Planning follows the lead.** "Writing a plan first" uses the model that leads unless you choose one for it.
+- **The web search tool uses your pick for current information**, and that pick lists only models that can search.
+- **A new question after a hard one goes back to the everyday model.** A short question asked right after a hard answer stayed on the stronger, dearer model. Only "tell me more" and the like stay with it now.
+- **A long message is not treated as a hard one.** A message too long for this computer went to the Hard model whatever it asked. It goes to the Everyday model when that can hold it.
+- **"Background work is still waiting" can be dismissed.** It stays away while the reason is the same, such as running on battery.
 
 ### Replies
 - **"More detail" under a reply.** When an answer is shorter than you wanted, one press asks the same question again for a fuller answer. It applies to that one reply; the AI's own length stays as you set it.
-- **Response Length is now Short, Balanced and Detailed.** The same three settings under clearer names (they were Conversational, Balanced and Thorough). Short gives a quick fact a sentence or two of context and opens up when a question asks to explain or compare. Detailed no longer writes a long answer to a quick fact.
+- **Response Length is now Auto, Short and Detailed.** On Auto the app sizes each reply to the question: a quick fact gets a line or two, a how or why question a few short paragraphs, and a request to explain or compare a fuller answer. A length you ask for in your message still wins. New AIs start on Auto, and AIs that were on Conversational or Balanced are on Auto now; Thorough is now called Detailed. Short keeps replies brief unless you ask for more. Replies on Auto and Short no longer close with a question of the AI's own unless it needs your answer to help.
 
 ### Memory
 - **A reply is no longer given past conversations that have nothing to do with the question.** When one past exchange was related, every other one the search found came along with it, and a reply could answer from them. Each one now has to be related itself.
 - **"Tell me more" no longer brings up the other times you said it.** A message that only carries the conversation on is looked up together with the question before it.
 - **A follow-up is answered from the conversation you are in.** The AI is told to use a past exchange only when it is about the same subject, so a question that continues this conversation is no longer answered from another one.
+- Asking about something memory already holds no longer keeps it a second time.
+- **A greeting is answered as a greeting.** "Good morning" or "thanks, that's all for now" could be given past conversations, and the reply brought them up. A greeting or a thank-you is no longer searched in memory.
+- **An answer the AI gave is not kept as something you said.** A fact it answered with, or a piece it wrote for you, could be kept as a memory item. Memory keeps what you decided or told it. A plain question about the world, or a thank-you, no longer leaves an item behind either.
+- **A follow-up stays with the conversation.** After a question that had nothing to do with your past ("How do airlines price cargo?"), a follow-up such as "and who sets the threshold for free delivery there?" could be given an old conversation of yours that shared its words, and the reply mixed the two. A follow-up that points back at the conversation now gets memory only when the question before it did.
+- **An export says what memory did.** Under each reply, a conversation export lists what memory gave it (the day and message of each past exchange and how close it was, never its text) and what was kept from the exchange.
+- **A plain question goes to the model plain.** Once memory held anything, every question carried a note saying nothing related was found, even "What is 12 times 12?", and a small model could answer a follow-up with "no record". The note now goes only with a question that may be about your own things or your past, where it keeps the model from guessing.
+- **A greeting is not told the date.** Small models sometimes answered "Good morning!" with today's date. Every other message still gets it.
+- **A reply that is all thinking is asked again.** A small model could spend its whole turn thinking and leave no answer. The app now asks once more with thinking off, and you see the answer.
 
 ### Online models
 - **Mistral Large 4** is in the online catalog: Mistral AI's flagship, based in France, with our requests run inside the EU. It reads pictures and has a 1M context.
+- **A request the model's provider refuses now stops at once in a project, on every AI.** An AI set to one online model used to send the same refused request up to fifteen times before saying so; only AIs that choose their model automatically stopped. The turn now ends with what to do, in plain words.
 
 ### Offline models
+- **A loaded model no longer makes a small graphics card look larger.** Where the driver's figure for free memory did not fall when a model loaded, the room handed back for that model was added on top, and a model too big for the card could be marked as fitting it. The figure is now held to the card's own size.
 - **A newer engine for offline models** (llama.cpp build b13735, from v1.1.1). It is needed for Muse Glimmer 1.5's picture input and brings upstream fixes and speed work for models that split between the graphics card and memory. The optional NVIDIA engine is updated with it.
 - **Muse Glimmer 1.5** replaces Muse Glimmer in the offline catalog: Meta's second release of its agent-first model, in the same two sizes, with its picture part and a small draft model that speeds up replies. A Muse Glimmer file you already have keeps working.
 - **An effort setting a model does not take no longer fails a turn.** Some models accept only certain thinking levels; a tool or project step that asked such a model for another one could fail the turn or set it thinking at its longest. The nearest level the model takes is now used.
@@ -67,13 +97,16 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Export as plain text.** The export dialog offers Markdown (.md) or Plain text (.txt).
 - **An export says clearly where it went.** The "Saved to" line is marked, brought into view, and has a "Show in folder" button.
 - **An export no longer fails where no Downloads folder is set up.** One is made in the home folder.
+- **A conversation deleted on one computer stays deleted on your others.** The computer's backup went on listing a deleted conversation, so your other computers kept showing it as a copy, and it could show again where you deleted it. A computer whose last conversation was deleted could not write its backup at all. Each computer now also keeps a note of what the others deleted.
 - **Imported conversations appear on the Memory map at once.** Added to an AI while the map was open, they did not show until the map was opened again.
 - **Importing is one step.** The Imports card asks which AI should have the conversations before you pick the file, then reads them and adds them in one go. Before, a file that was read looked finished while a second button still had to be pressed.
 - **An import says where it went.** When it finishes: "753 conversations from Perplexity are now in (your AI)", with links to see them in Conversations and on the Memory map.
-- **Imports can be found from Settings and from Conversations.** Settings has an Imports section, and the Conversations page has "Bring in from another AI tool". Imports itself stays in Add-ons.
+- **Imports can be found from Settings and from Conversations.** Settings has an Imports section, and the Conversations page has an Import button. Imports itself stays in Add-ons.
 - **Imported conversations reach the Memory map on a laptop held at a charge limit.** A battery kept at, say, 60 percent reports that it is draining while the charger is in. Your Own AI took that for running on battery and left the imported conversations unread, so they never showed on the map (Linux). A connected charger now counts as plugged in, and an import's conversations are shown on the map and in search at once, on battery too.
 - **A wireless mouse no longer makes a Linux desktop count as on battery.** Background work such as reading conversations into memory waited for no reason.
 - **Background work that has waited a day says what it waits for.** The line in the activity list said it runs "when you step away" even when the reason was the battery or memory.
+- **Dates in an attached spreadsheet are read as dates.** A date or time cell reached the AI as "[unsupported]".
+- **The project's name in the header answers the pointer**, like the buttons beside it.
 - **A project answer is no longer split by a second "Thought" row** when a model's last thinking and first words arrive together.
 
 ## [0.9.7] - 2026-12-16

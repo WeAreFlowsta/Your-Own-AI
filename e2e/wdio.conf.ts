@@ -138,6 +138,13 @@ const CAPTURE = !!process.env.YOAI_CAPTURE;
 const LONG_SPECS = /specs\/models\/queue\.e2e\.ts/;
 // Set where the run is started; the workers that run the specs inherit it.
 if (LONG_SPECS.test(process.argv.join(" "))) process.env.YOAI_E2E_LONG = "1";
+// The memory-reply leg asks 46 questions of each model: 41 to 45 minutes
+// for three small models on a 4 GB card, so the LONG limit (40 minutes) cut
+// it off at the end and the cut read as "no reply in 600 s" (12-28). It gets
+// the 90 minutes its spec asks for.
+if (/matrix-memory-reply\.e2e\.ts/.test(process.argv.join(" ")) && !process.env.YOAI_E2E_TIMEOUT_MS && !process.env.YOAI_E2E_MATRIX_ALL) {
+  process.env.YOAI_E2E_TIMEOUT_MS = "5400000";
+}
 export const config: WebdriverIO.Config = {
   runner: "local",
   // Spec sets by launch mode (e2e/run.mjs): fresh profile (the welcome

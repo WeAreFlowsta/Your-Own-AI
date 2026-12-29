@@ -69,10 +69,10 @@ export async function refreshFits(): Promise<FitMap> {
 export async function refreshCatalogModes(): Promise<CatalogModes> {
   // The app's own grades ride with the fit (bounded by size, as Auto bounds
   // them), so every recommendation ranks on them.
-  const grades = await invoke<{ key: string; mode: RunMode; fit: CatalogFit; grades?: ModelGrades }[]>("grade_catalog", {
+  const grades = await invoke<{ key: string; mode: RunMode; fit: CatalogFit; grades?: ModelGrades; project?: boolean }[]>("grade_catalog", {
     variants: catalogVariantsForGrading(),
   });
-  catalogModesCache = Object.fromEntries(grades.map((g) => [g.key, { mode: g.mode, fit: g.fit, grades: g.grades }]));
+  catalogModesCache = Object.fromEntries(grades.map((g) => [g.key, { mode: g.mode, fit: g.fit, grades: g.grades, project: g.project }]));
   return catalogModesCache;
 }
 

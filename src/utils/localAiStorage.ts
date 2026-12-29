@@ -19,6 +19,7 @@ export function toDisposition(old: string | undefined | null): LengthDisposition
   switch (old) {
     case 'thorough':
     case 'balanced':
+    case 'short':
     case 'conversational':
       return old;
     case 'report':
@@ -281,7 +282,7 @@ export async function reseedMissingDefaults(): Promise<UserDefinedAI[]> {
       model: 'auto:offline',
       systemPrompt: archetype.systemPromptTemplate,
       status: 'active',
-      lengthDisposition: 'conversational',
+      lengthDisposition: 'balanced',
       defaultMode: 'chat',
       useEmojis: false,
     };

@@ -19,8 +19,8 @@ export type ReplyOffer =
   | { messageId: string; kind: 'dig-deeper'; pages: number }
   | { messageId: string; kind: 'build' }
   | { messageId: string; kind: 'look-further' }
-  | { messageId: string; kind: 'project-model'; text: string; bigger?: string; plan: boolean };
-export type ReplyOfferTarget = 'web-once' | 'web-on' | 'web-never' | 'live-online' | 'live-use-online' | 'live-never' | 'project-online' | 'project-local' | 'project-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further';
+  | { messageId: string; kind: 'project-model'; text: string; bigger?: string; plan: boolean; get?: { filename: string; label: string; sizeGb: number } };
+export type ReplyOfferTarget = 'web-once' | 'web-on' | 'web-never' | 'live-online' | 'live-use-online' | 'live-never' | 'project-online' | 'project-local' | 'project-download' | 'project-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further';
 
 interface ChatInputBarProps {
   /** See ReplyOffer: at most one, for the last reply, gone on the next message. */
@@ -213,6 +213,9 @@ export const ChatInputBar = component$<ChatInputBarProps>(({
           {offer.kind === 'project-model' && (
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="project-offer" data-plan={offer.plan ? 'yes' : 'no'}>
               <span>{offer.text}</span>
+              {offer.get && !offer.bigger && (
+                <button type="button" class={offerLink} data-testid="project-offer-download" title={`Downloads ${offer.get.label} in the background. Ask again when it is ready.`} onClick$={() => offerGo(offer.messageId, 'project-download')}>Download ({offer.get.sizeGb.toFixed(1)} GB)</button>
+              )}
               {offer.plan ? (
                 <button type="button" class={offerLink} title="Sets this AI to Auto - Online and Offline and asks the same question again (a running turn is stopped first)" onClick$={() => offerGo(offer.messageId, 'project-online')}>Let this AI use online models</button>
               ) : (

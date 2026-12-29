@@ -12,6 +12,7 @@ import LiquidMetalButton from "./LiquidMetalButton";
 import { ActionIcon } from "./ActionIcon";
 import { AgentDiffBlock } from "./AgentDiffBlock";
 import type { AgentPermission } from "../types";
+import { alwaysTick } from "../utils/alwaysLabel";
 
 interface AgentPermissionCardProps {
   permission: AgentPermission;
@@ -33,8 +34,8 @@ function autoStopReason(reason?: string): string | undefined {
       return "reaches outside the project folder";
     case "policy_ask":
       return "your rules say ask";
-    case "needs_user":
-      return "needs your say";
+    // "needs_user" is the helper's reason for every ordinary request, with
+    // Ask on as well: it is no news about Auto, so it gets no line.
     default:
       return undefined;
   }
@@ -96,9 +97,14 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
     });
 
     const alwaysOption = permission.options.find((o) => o.kind === "allow_always" && o.optionId !== "enable-always-approve");
-    const alwaysLabel = alwaysOption?.name.toLowerCase().includes("session")
-      ? "Don't ask again for edits this session"
-      : "Don't ask again for this in this project";
+    // What the tick will really cover, said as it is (alwaysLabel.ts).
+    const site = permission.downloadHost;
+    const tick = alwaysTick({
+      command: permission.command,
+      downloadHost: site,
+      sessionOnly: alwaysOption?.name.toLowerCase().includes("session"),
+    });
+    const alwaysLabel = tick.label;
 
     const expired = permission.state === "expired";
     const allowed =
@@ -209,7 +215,7 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
             </div>
           )}
 
-          {alwaysOption && (
+          {(alwaysOption || site) && !tick.none && (
             // A real control, not a footnote: big box, full-row hit target,
             // and a visible checked state - the small default box was easy
             // to miss and hard to hit.
@@ -217,11 +223,12 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
               class={`flex items-center gap-3 rounded-lg border px-3 py-2.5 text-sm cursor-pointer select-none transition-colors ${
                 always.value
                   ? "border-[var(--text-link)]/60 bg-[var(--text-link)]/10 text-[var(--text-primary)]"
-                  : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-main)]"
+                  : "border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-main)]"
               }`}
             >
               <input
                 type="checkbox"
+                data-testid="permission-always"
                 checked={always.value}
                 onChange$={(_, el) => (always.value = el.checked)}
                 class="h-5 w-5 shrink-0 rounded accent-[var(--text-link)] cursor-pointer"

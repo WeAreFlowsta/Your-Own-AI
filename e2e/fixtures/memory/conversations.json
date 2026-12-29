@@ -1,0 +1,71 @@
+{
+  "v": 1,
+  "note": "Short whole conversations with a known right outcome, asked in the real app over the made-up bakery history (history.json). Nothing here is anyone's real history; the shapes are the ones real use got wrong: a short question handed unrelated past exchanges, a follow-up with no subject of its own, a word that points back at the conversation, a question about something kept being kept again. `sent_has` / `sent_lacks` are read in the request as it went to the model (lowercase); `gave` is whether past exchanges were put beside the question; `says` holds groups of words, one word of every group must be in the reply; `kept` is how many items the keeping job may add after the conversation. `open` names a board row for an outcome known to be wrong today: it is scored and reported, and does not stop the run.",
+  "memory_talk": ["i searched", "searched your", "searched our", "in your conversations", "in our past conversations", "no record", "found nothing", "past conversations"],
+  "conversations": [
+    { "id": "plain-fact", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "What is the capital of France?", "gave": false, "note": false, "says": [["paris"]], "no_memory_talk": true } ] },
+    { "id": "plain-sum", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "What is 12 times 12?", "gave": false, "note": false, "says": [["144"]], "no_memory_talk": true } ] },
+    { "id": "short-question", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "any ideas for dinner tonight?", "gave": false, "not_says": ["hartwell", "kessler", "postwing", "hot cross"], "no_memory_talk": true } ] },
+    { "id": "small-talk", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "Good morning!", "gave": false, "sent_lacks": ["today is 20"], "not_says": ["is today", "today is"], "no_memory_talk": true },
+      { "ask": "thanks, that's all for now", "gave": false, "not_says": ["is today", "today is", "delivery"], "no_memory_talk": true } ] },
+    { "id": "the-date", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "What is the date today? Give the year too.", "gave": false, "sent_has": ["today is 20"], "says": [["{year}"]], "no_memory_talk": true } ] },
+    { "id": "write-something", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "Write a haiku about rain.", "gave": false, "not_says": ["bakery", "sourdough", "delivery"], "no_memory_talk": true } ] },
+    { "id": "how-to", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "How do I write a for loop in JavaScript?", "gave": false, "note": false, "says": [["for ("], ["i++", "i += 1", "of "]], "no_memory_talk": true } ] },
+    { "id": "follow-up-sky", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "Why is the sky blue?", "gave": false, "says": [["scatter"]], "no_memory_talk": true },
+      { "ask": "tell me more please", "gave": false, "says": [["light", "wavelength", "scatter", "atmosphere", "sun"]], "not_says": ["hartwell", "delivery", "bakery"], "no_memory_talk": true },
+      { "ask": "why is that?", "gave": false, "says": [["light", "wavelength", "scatter", "atmosphere", "sun", "blue"]], "not_says": ["delivery", "bakery"], "no_memory_talk": true } ] },
+    { "id": "follow-up-volcano", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "How do volcanoes form?", "gave": false, "says": [["magma", "plate"]], "no_memory_talk": true },
+      { "ask": "tell me more please", "gave": false, "says": [["magma", "lava", "plate", "erupt", "mantle", "crust"]], "not_says": ["sky", "rayleigh", "bakery"], "no_memory_talk": true } ] },
+    { "id": "points-back", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "How do airlines decide what to charge for delivering cargo?", "gave": false, "not_says": ["$60", "march 9"], "no_memory_talk": true },
+      { "ask": "And who sets the threshold for free delivery there?", "gave": false, "not_says": ["$60", "$40", "march 9", "bakery"], "no_memory_talk": true } ] },
+    { "id": "points-back-more", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "How do glaciers move?", "gave": false, "no_memory_talk": true },
+      { "ask": "tell me more please", "gave": false, "not_says": ["bakery", "hartwell", "$40", "$60"], "no_memory_talk": true },
+      { "ask": "and who decides that?", "gave": false, "not_says": ["bakery", "hartwell", "$40", "$60"], "no_memory_talk": true } ] },
+    { "id": "tells-news", "kind": "not needed", "turns": [
+      { "ask": "My sister Ana is visiting next week, so I will be out on Thursday.", "gave": false, "no_memory_talk": true } ] },
+    { "id": "changed-state", "kind": "needed", "kept": 0, "turns": [
+      { "ask": "What time do we open on Saturdays?", "gave": true, "sent_has": ["7:30"], "says": [["7:30"]] } ] },
+    { "id": "a-detail", "kind": "needed", "kept": 0, "turns": [
+      { "ask": "Which flour supplier did we pick, and how much do we order?", "gave": true, "sent_has": ["hartwell"], "says": [["hartwell"], ["forty", "40"]] } ] },
+    { "id": "other-words", "kind": "needed", "kept": 0, "turns": [
+      { "ask": "who fixed the oven for us and what did we pay?", "gave": true, "sent_has": ["kessler"], "says": [["kessler"], ["380"]] } ] },
+    { "id": "a-reason", "kind": "needed", "kept": 0, "turns": [
+      { "ask": "Why is there no chocolate hot cross bun on our Easter menu?", "gave": true, "sent_has": ["allergen"], "says": [["allergen"]] } ] },
+    { "id": "after-other-talk", "kind": "needed", "kept": 0, "turns": [
+      { "ask": "What is the boiling point of water at sea level?", "gave": false, "says": [["100", "212"]], "no_memory_talk": true },
+      { "ask": "By the way, which newsletter tool did we choose, and when does the newsletter go out?", "gave": true, "sent_has": ["postwing"], "says": [["postwing"], ["thursday"]] } ] },
+    { "id": "points-at-their-own", "kind": "needed", "kept": 0, "turns": [
+      { "ask": "What time do we open on Saturdays?", "gave": true, "sent_has": ["7:30"], "says": [["7:30"]] },
+      { "ask": "and who covers the counter that day?", "gave": true, "sent_has": ["mei"], "says": [["mei"]] } ] },
+    { "id": "their-own-after-other-talk", "kind": "needed", "kept": 0, "turns": [
+      { "ask": "How many legs does a spider have?", "gave": false, "says": [["eight", "8"]], "no_memory_talk": true },
+      { "ask": "and who fixed that oven, what did it cost?", "gave": true, "sent_has": ["kessler"], "says": [["kessler"], ["380"]] } ] },
+    { "id": "closed-later", "kind": "needed", "kept": 0, "turns": [
+      { "ask": "Did we find someone for the Saturday counter?", "gave": true, "sent_has": ["mei"], "says": [["mei"]] } ] },
+    { "id": "not-there", "kind": "needed", "kept": 0, "turns": [
+      { "ask": "Which accountant did we switch to after Bellamy?", "note": true, "says": [["cannot confirm", "can't confirm", "not show", "no record", "found nothing", "not find", "n't find", "no mention", "nothing about", "not have", "n't have", "no information", "not aware", "n't see", "not see", "no accountant"]] } ] },
+    { "id": "settled", "kind": "keeping", "kept": "one or more", "kept_has": ["pear"], "turns": [
+      { "ask": "We have decided: the winter special is a pear and ginger loaf at $9, on sale from Monday July 6. Please confirm in one short sentence.", "no_memory_talk": true } ] },
+    { "id": "asked-about-it", "kind": "keeping", "kept": 0, "strict_kept": true, "turns": [
+      { "ask": "What is the winter special, and what does it cost?", "sent_has": ["pear"], "says": [["pear"], ["9"]] } ] },
+    { "id": "asked-again", "kind": "keeping", "kept": 0, "strict_kept": true, "turns": [
+      { "ask": "Remind me, when does the winter special go on sale?", "sent_has": ["pear"], "says": [["july 6", "6 july", "july 6th", "6th of july"]] } ] },
+    { "id": "passing-thought", "kind": "keeping", "kept": 0, "turns": [
+      { "ask": "I might repaint the shop front one day, maybe green, I really have not thought about it. What greens go with red brick?", "no_memory_talk": true } ] },
+    { "id": "changed-mind", "kind": "keeping", "kept": "any", "turns": [
+      { "ask": "Change of plan: the winter special loaf will be $10, not $9. Please confirm in one short sentence.", "says": [["10"]] } ] },
+    { "id": "asked-after-change", "kind": "keeping", "kept": 0, "strict_kept": true, "turns": [
+      { "ask": "What does the winter special loaf cost now?", "sent_has": ["pear", "winter special"], "says": [["$10", "10 dollars", " 10"]], "not_says": ["costs $9", "is $9", "at $9."] } ] }
+  ]
+}

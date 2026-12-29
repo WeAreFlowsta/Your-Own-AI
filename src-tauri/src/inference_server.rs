@@ -489,6 +489,8 @@ async fn turn_memory_as(app: &AppHandle, ai: &ResolvedAi, surface: crate::memory
         model: Some(ai.model.clone()),
         further: false,
         previous_question: None,
+        previous_gave: None,
+        previous_reply: None,
         on_wire_from: None,
         skip_search: system_only,
         has_earlier: false,
@@ -1048,6 +1050,8 @@ async fn memory_assemble_dev(State(app): State<AppHandle>, Json(body): Json<Valu
             model: body["model"].as_str().map(str::to_string),
             further: body["further"].as_bool().unwrap_or(false),
             previous_question: body["previousQuestion"].as_str().map(str::to_string),
+            previous_gave: body["previousGave"].as_bool(),
+            previous_reply: body["previousReply"].as_str().map(str::to_string),
             on_wire_from: body["onWireFrom"].as_u64().map(|w| w as u32),
             skip_search: false,
             has_earlier: false,
@@ -1771,7 +1775,7 @@ async fn chat_completions(
                 device_worker_where = if takes { "this computer" } else { "this computer (the AI is offline only)" };
                 DEVICE_WORKERS_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 device_slot = Some(DeviceWorkerSlot);
-            } else if crate::router::store_pref(&app, "projectServerPref").as_deref() != Some("device")
+            } else if crate::router::project_pref(&app, crate::router::Job::Reading) != crate::router::ServerPref::Device
                 && crate::engine::external_ctx_cached(&app)
                     .map_or(true, |ctx| ctx >= crate::agent_bridge::WORKER_WINDOW.load(std::sync::atomic::Ordering::SeqCst))
                 && crate::router::worker_server_pick(&app).is_some()
@@ -1791,7 +1795,7 @@ async fn chat_completions(
         }
         if hands_only {
             use crate::router::{HandsPlace, ServerPref};
-            let pref = crate::router::server_pref(crate::router::store_pref(&app, "projectServerPref").as_deref());
+            let pref = crate::router::project_pref(&app, crate::router::Job::Hands);
             let loaded = app.state::<crate::llm::LLMState>().first().current_model.lock().await.clone();
             let in_flight = DEVICE_WORKERS_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst);
             let cap = device_worker_cap(crate::llm::get_system_info().ok().and_then(|i| i.total_vram_gb));
@@ -1968,6 +1972,22 @@ async fn chat_completions(
                 )
             }
         }
+    } else if (ai.model.starts_with("online:") || ai.model.starts_with("external:"))
+        && (model.trim().ends_with(":agent") || header_str(&headers, "x-your-own-ai-mode").as_deref() == Some("agent"))
+    {
+        // An AI set to one model: no routing ran, and the screen still
+        // needs to know what a silent turn waits on. Without this a project
+        // on an AI set to an online model or to the person's server sat on
+        // "Thinking" with no word of who had not answered (seen 12-28; the
+        // waiting line of 12-15 only ever showed on an Auto AI).
+        use tauri::Emitter as _;
+        let _ = app.emit(
+            "agent-route",
+            json!({
+                "ai": ai.name, "model": ai.model, "online": ai.model.starts_with("online:"), "server": ai.model.starts_with("external:"),
+                "reason": "", "role": "leader", "where": "",
+            }),
+        );
     }
 
     // An Auto-mode call that carries a picture and resolved to a local model
@@ -2531,6 +2551,23 @@ async fn chat_completions(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/json")
         .to_string();
+
+    // An online failure goes back as it came, and one the service marks as
+    // not worth sending again (the provider refused the request itself)
+    // says so in the header the project program reads, whichever way the
+    // AI's model was chosen: an AI set to one model used to get the same
+    // refused request sent fifteen times.
+    if online_id.is_some() && !status.is_success() {
+        let bytes = match upstream.bytes().await {
+            Ok(b) => b,
+            Err(e) => return err(StatusCode::BAD_GATEWAY, &format!("upstream read: {e}"), "upstream_error"),
+        };
+        let mut b = Response::builder().status(status).header(header::CONTENT_TYPE, content_type);
+        if says_do_not_retry(&bytes) {
+            b = b.header("x-should-retry", "false");
+        }
+        return b.body(Body::from(bytes)).unwrap_or_else(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e}"), "internal_error"));
+    }
 
     // Branch on the RESPONSE shape, not the request flag — the online proxy
     // always streams SSE even when the caller asked for stream:false.
@@ -4236,7 +4273,8 @@ async fn responses_web_search(
             "web_search_offline",
         );
     }
-    let search_model = crate::router::DEFAULT_FRESH.trim_start_matches("online:");
+    let search_model = crate::router::search_model_now(&app).await;
+    let search_model = search_model.trim_start_matches("online:");
     let (answer, sources) = match web_search_once(&app, &ai.name, &query).await {
         Ok(r) => r,
         // A refusal the agent can act on: the page reader needs no plan.
@@ -4313,7 +4351,8 @@ pub(crate) async fn web_search_once(app: &AppHandle, who: &str, query: &str) -> 
         Ok(t) => t,
         Err(_) => return Err(SearchFailure::Auth),
     };
-    let search_model = crate::router::DEFAULT_FRESH.trim_start_matches("online:");
+    let search_model = crate::router::search_model_now(app).await;
+    let search_model = search_model.trim_start_matches("online:");
     log::info!("[inference] web search for {} via {} ({} chars)", who, search_model, query.len());
     let upstream = crate::flowsta::with_test_failure(reqwest::Client::new().post(format!("{}/v1/chat/completions", crate::flowsta::proxy_url())))
         .bearer_auth(token)

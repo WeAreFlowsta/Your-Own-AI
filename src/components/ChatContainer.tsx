@@ -17,7 +17,7 @@ type SidePanelContent = { messageId: string; codeString: string; language: strin
 interface ChatContainerProps {
   messages: Message[];
   messagesEndRef: Signal<HTMLDivElement | undefined>;
-  retry$: QRL<(id: string, target?: 'online' | 'device' | 'alt' | 'tools' | 'more-detail' | 'web-once' | 'web-on' | 'web-never' | 'live-online' | 'live-use-online' | 'live-never' | 'project-online' | 'project-local' | 'project-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further') => void>;
+  retry$: QRL<(id: string, target?: 'online' | 'device' | 'alt' | 'tools' | 'more-detail' | 'web-once' | 'web-on' | 'web-never' | 'live-online' | 'live-use-online' | 'live-never' | 'project-online' | 'project-local' | 'project-download' | 'project-never' | 'build-install' | 'build-dismiss' | 'build-never' | 'dig-deeper' | 'look-further') => void>;
   canRouteOnline: boolean;
   canUseTools?: boolean;
   onGround$?: QRL<(id: string) => void>;
@@ -294,6 +294,7 @@ export default component$<ChatContainerProps>((props) => {
           furtherFor={replyOffer?.kind === 'look-further' ? replyOffer.messageId : undefined}
           onPermissionRespond$={props.onPermissionRespond$}
           onPermissionOffscreen$={props.onPermissionOffscreen$}
+          permissionBelow={props.pendingPermission?.requestId ?? null}
           onOpenTerminal$={props.onOpenTerminal$}
           agentRetryStatus={props.agentRetryStatus}
           agentWaitingOn={props.agentWaitingOn}

@@ -21,3 +21,10 @@ test("it does not move the turn to another model by itself", () => {
 test("an error that is not a coded one is left alone", () => {
   assert.equal(providerErrorText("connection reset"), null);
 });
+
+test("a project turn's refused request is said plainly, without the status", async () => {
+  const { agentProblemText } = await import("../src/utils/onlineErrors.ts");
+  const said = agentProblemText("API error (status 502 Bad Gateway): The model's provider refused the request.");
+  assert.equal(said, "The model's provider refused this request. Try rephrasing it, or pick another model.");
+  assert.equal(agentProblemText("API error (status 500): something else"), null);
+});

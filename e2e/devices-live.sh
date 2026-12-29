@@ -198,6 +198,30 @@ done
 e2e/no-fork-check.sh "$A" "$B" || { echo "FAIL: a conductor reported a fork or a moved chain head (above)" >&2; exit 1; }
 echo "== all four phases passed; profiles kept at $ROOT"
 
+# DEVICES_CONV_DELETE=1: conversations deleted on A while B is open stay
+# deleted, and go from B (specs/devices/conv-deleted.e2e.ts, phases i and
+# j). Both devices on this build. Runs before the deleted-AI phases, which
+# take the AI the conversation belongs to.
+if [ "${DEVICES_CONV_DELETE:-}" = 1 ] && [ "$A_TREE" = "$(pwd)" ] && [ "$B_TREE" = "$(pwd)" ]; then
+  export CONV_DELETED_FILE="$LOGS/deleted-conversations"
+  echo "== phase i: B open on the default ports, A driven: A deletes its conversations"
+  FLOWSTA_AUTH_MATERIAL="$B_AUTH" YOAI_E2E_HOME="$B" YOAI_VAULT_PORT="$P2" YOAI_E2E_WITH_MODELS=1 YOAI_E2E_MODELS_DIR="$LOGS/no-models" YOAI_E2E_WITH_RENDEZVOUS=1 TAURI_WEBDRIVER_PORT=4446 e2e/launch-app.sh > "$LOGS/device-b-phase-i.log" 2>&1 &
+  for _ in $(seq 1 60); do curl -s -m 2 http://127.0.0.1:11435/health | grep -q '"ok"' && break; sleep 2; done
+  curl -s -m 2 http://127.0.0.1:11435/health | grep -q '"ok"' || { echo "device B never came up for phase i"; exit 1; }
+  i_ok=0
+  YOAI_E2E_LONG=1 YOAI_E2E_HOME="$A" YOAI_VAULT_PORT="$P1" YOAI_PORT_OFFSET=100 YOAI_E2E_WITH_RENDEZVOUS=1 CONV_DELETED_PHASE=i node e2e/run.mjs models --spec e2e/specs/devices/conv-deleted.e2e.ts || i_ok=1
+  killB; gone || { echo "device B did not stop after phase i"; exit 1; }
+  echo "== phase j: A open on the default ports, B driven: the conversations go from B"
+  YOAI_E2E_HOME="$A" YOAI_VAULT_PORT="$P1" YOAI_E2E_WITH_MODELS=1 YOAI_E2E_MODELS_DIR="$LOGS/no-models" YOAI_E2E_WITH_RENDEZVOUS=1 TAURI_WEBDRIVER_PORT=4446 e2e/launch-app.sh > "$LOGS/device-a-phase-j.log" 2>&1 &
+  for _ in $(seq 1 60); do curl -s -m 2 http://127.0.0.1:11435/health | grep -q '"ok"' && break; sleep 2; done
+  curl -s -m 2 http://127.0.0.1:11435/health | grep -q '"ok"' || { echo "device A never came up for phase j"; exit 1; }
+  j_ok=0
+  FLOWSTA_AUTH_MATERIAL="$B_AUTH" YOAI_E2E_LONG=1 YOAI_E2E_HOME="$B" YOAI_VAULT_PORT="$P2" YOAI_PORT_OFFSET=100 YOAI_E2E_WITH_RENDEZVOUS=1 CONV_DELETED_PHASE=j node e2e/run.mjs models --spec e2e/specs/devices/conv-deleted.e2e.ts || j_ok=1
+  killA; gone || true
+  [ "$i_ok" = 0 ] && [ "$j_ok" = 0 ] || { echo "FAIL: deleted conversations (phase i $i_ok, phase j $j_ok; 1 = failed)"; exit 1; }
+  echo "== conversations deleted on A stayed deleted, and went from B"
+fi
+
 # DEVICES_DELETE=1: an AI deleted on A goes from B (specs/devices/deleted.e2e.ts,
 # phases g and h). Only with both devices on this build: an earlier release
 # keeps no list of deletes. A deletes the renamed AI and backs up; V2 takes

@@ -78,7 +78,9 @@ import {
   clearHeldTurn,
   FIRST_MODEL_CHANGED,
   FIRST_MODEL_READY,
+  markAgentModelQueued,
 } from "../../utils/firstModel";
+import { offerOnceDownloading } from "../../utils/actionLabels";
 
 import type { SelectedAiModel, ChatAction, AttachedFile, AttachedImage, UserDefinedAI, Message, LibraryDocGiven } from "../../types";
 import { activeTools } from "../../utils/carry";
@@ -170,7 +172,7 @@ export default component$(() => {
       model: "",
       systemPrompt: "",
       status: "active",
-      lengthDisposition: "conversational",
+      lengthDisposition: "balanced",
       defaultMode: "chat",
       useEmojis: false,
     },
@@ -2259,7 +2261,7 @@ export default component$(() => {
   // Retry, redo on the other side, or - for an AI that carries tools -
   // "Answer again with tools": the direct reply and its question leave the
   // list (as any retry does) and the same question goes through a session.
-  const retryOrTools$ = $(async (id: string, target?: "online" | "device" | "alt" | "tools" | "more-detail" | "web-once" | "web-on" | "web-never" | "live-online" | "live-use-online" | "live-never" | "project-online" | "project-local" | "project-never" | "build-install" | "build-dismiss" | "build-never" | "dig-deeper" | "look-further") => {
+  const retryOrTools$ = $(async (id: string, target?: "online" | "device" | "alt" | "tools" | "more-detail" | "web-once" | "web-on" | "web-never" | "live-online" | "live-use-online" | "live-never" | "project-online" | "project-local" | "project-download" | "project-never" | "build-install" | "build-dismiss" | "build-never" | "dig-deeper" | "look-further") => {
     // An open offer's button: its words go as the person's message, by
     // the same path as typing them.
     if (target === "look-further") {
@@ -2308,6 +2310,21 @@ export default component$(() => {
     if (target === "project-never") {
       try { localStorage.setItem(`project-offer-off:${selectedAi.value.id}`, "1"); } catch { /* preference */ }
       chatState.messages = chatState.messages.map((m) => (m.id === id ? { ...m, projectOffer: undefined } : m));
+      return;
+    }
+    // Nothing installed can run the project: the model the line names is
+    // fetched in the background (its row is in the tray), as the welcome
+    // step's model for agent work is. The line then says it is on its way.
+    if (target === "project-download") {
+      const get = chatState.messages.find((m) => m.id === id)?.projectOffer?.get;
+      if (!get) return;
+      uiLog(`[project] downloading ${get.filename} for this project`);
+      markAgentModelQueued(get.filename, get.label);
+      chatState.messages = chatState.messages.map((m) =>
+        m.id === id && m.projectOffer
+          ? { ...m, projectOffer: offerOnceDownloading(m.projectOffer) }
+          : m,
+      );
       return;
     }
     if (target === "project-online" || target === "project-local") {

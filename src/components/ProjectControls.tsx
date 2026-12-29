@@ -1,4 +1,5 @@
-import { component$, useSignal, useVisibleTask$, type QRL } from "@builder.io/qwik";
+import { $, component$, useSignal, useVisibleTask$, type QRL } from "@builder.io/qwik";
+import { invoke } from "@tauri-apps/api/core";
 import { AGENT_VIEW_EVENT, getAgentView, setAgentView, type AgentView } from "../utils/agentView";
 import {
   MANY_COMPACTIONS,
@@ -48,6 +49,23 @@ const PANEL =
 
 export default component$<ProjectControlsProps>((props) => {
   const open = useSignal<"context" | "permissions" | null>(null);
+  // Sites the person ticked "don't ask again for downloads from" in this
+  // project: read when the panel opens, each one removable.
+  const sites = useSignal<string[]>([]);
+  const readSites = $(async () => {
+    try {
+      sites.value = await invoke<string[]>("download_sites");
+    } catch {
+      sites.value = [];
+    }
+  });
+  const forgetSite = $(async (host: string) => {
+    try {
+      sites.value = await invoke<string[]>("forget_download_site", { host });
+    } catch {
+      /* the list stays as it was */
+    }
+  });
   // The saved choice from the first paint, not Detailed and then a switch.
   const view = useSignal<AgentView>(() => getAgentView("project"));
   /** The choice was changed while this session was open. */
@@ -182,7 +200,10 @@ export default component$<ProjectControlsProps>((props) => {
               data-mode={props.permissionMode}
               aria-expanded={open.value === "permissions"}
               title={PERMISSION_HINTS[props.permissionMode]}
-              onClick$={() => { open.value = open.value === "permissions" ? null : "permissions"; }}
+              onClick$={() => {
+                open.value = open.value === "permissions" ? null : "permissions";
+                if (open.value) void readSites();
+              }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style={{ color: props.permissionMode === "all" ? "#f59e0b" : undefined }}>
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -218,6 +239,24 @@ export default component$<ProjectControlsProps>((props) => {
                   <p class="text-[11px] leading-snug text-[var(--text-muted)]">
                     Ask is on. Auto needs a newer Your Own AI Build: update it in Settings, Components, then reopen the project.
                   </p>
+                )}
+                {sites.value.length > 0 && (
+                  <div class="mt-2 border-t border-[var(--border-subtle)] pt-2" data-testid="project-download-sites">
+                    <p class="mb-1 text-[11px] leading-snug text-[var(--text-muted)]">Downloads always allowed from:</p>
+                    {sites.value.map((host) => (
+                      <div key={host} class="flex items-center justify-between gap-2 py-0.5 text-xs text-[var(--text-secondary)]">
+                        <span class="truncate">{host}</span>
+                        <button
+                          type="button"
+                          data-testid="project-download-site-remove"
+                          class="shrink-0 cursor-pointer text-[11px] text-[var(--text-link)] hover:underline"
+                          onClick$={() => forgetSite(host)}
+                        >
+                          Ask again
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             )}

@@ -737,21 +737,32 @@ fn sibling_conversations_path(app: &tauri::AppHandle) -> Option<std::path::PathB
     crate::profile::root(app).ok().map(|r| r.join(SIBLING_CONVERSATIONS_FILE))
 }
 
-/// The other devices' conversation index as of the last round (empty before one).
+/// The other devices' conversation index as of the last round (empty
+/// before one), without the conversations this device deleted: another
+/// device's backup can still list one until its own next backup.
 pub(crate) fn sibling_conversations(app: &tauri::AppHandle) -> Vec<SiblingConversation> {
-    sibling_conversations_path(app)
+    let ledger = crate::conversation_cache::deleted_ledger(app);
+    let mut all: Vec<SiblingConversation> = sibling_conversations_path(app)
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    all.retain(|c| !crate::conversation_cache::names_deleted(&ledger, &c.label, c.started_at));
+    all
 }
 
 fn index_of(manifest: &serde_json::Value, device: &crate::vault_escrow::SiblingDevice) -> Vec<SiblingConversation> {
+    // The manifest's own list of deletions outranks its list of
+    // conversations (a backup that still lists one it names as deleted).
+    let deleted: Vec<crate::conversation_cache::DeletedConversation> = serde_json::from_value(manifest["deleted"].clone()).unwrap_or_default();
     manifest["conversations"]
         .as_array()
         .map(|a| {
             a.iter()
                 .filter_map(|c| {
                     let label = c["label"].as_str()?.to_string();
+                    if crate::conversation_cache::names_deleted(&deleted, &label, c["started_at"].as_i64().unwrap_or(0)) {
+                        return None;
+                    }
                     Some(SiblingConversation {
                         device: device.id.clone(),
                         device_name: device.name.clone(),
@@ -1098,6 +1109,12 @@ pub(crate) async fn sync_from_siblings(app: &tauri::AppHandle, force: bool) -> R
         if let Some(manifest) = &manifest {
             sibling_index.retain(|c| c.device != device.id);
             sibling_index.extend(index_of(manifest, device));
+            // What that device deleted stays deleted here as well.
+            let theirs: Vec<crate::conversation_cache::DeletedConversation> = serde_json::from_value(manifest["deleted"].clone()).unwrap_or_default();
+            let noted = crate::conversation_cache::fold_deleted(app, theirs);
+            if noted > 0 {
+                log::info!("[config-sync] {} deleted conversation(s) noted from {}", noted, device.name.as_deref().unwrap_or("another device"));
+            }
             // The sibling's memory while it is off: its facts and its rows.
             if let Some(hc) = app.try_state::<std::sync::Arc<crate::commands_holochain::HolochainState>>() {
                 if let Ok(key) = hc.get().and_then(|m| m.data_key()) {
@@ -1698,6 +1715,11 @@ mod tests {
         assert_eq!(idx[0].agent.as_deref(), Some("agentA"));
         assert_eq!(idx[0].title.as_deref(), Some("Hello"));
         assert!(idx[1].agent.is_none(), "an older manifest names no agent");
+        // A conversation the manifest names as deleted is not listed.
+        let mut with_delete = manifest.clone();
+        with_delete["deleted"] = serde_json::json!([{ "hash": "zz", "started_at": 6, "deleted_at": 9 }]);
+        let idx = super::index_of(&with_delete, &dev);
+        assert_eq!(idx.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), vec!["conv-aaaa"]);
     }
 
     fn ai(id: &str, founding: &str, name: &str, updated: i64) -> serde_json::Value {

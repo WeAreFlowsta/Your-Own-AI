@@ -364,6 +364,15 @@ pub(crate) struct TurnInput {
     /// The person's question before this one, in the open conversation.
     #[serde(default)]
     pub previous_question: Option<String>,
+    /// Did memory give the reply before this one anything it found?
+    /// Absent when the sender cannot say; the follow-up rule then does
+    /// not apply.
+    #[serde(default)]
+    pub previous_gave: Option<bool>,
+    /// The start of the reply before this one: what "this data" or
+    /// "there" may point at.
+    #[serde(default)]
+    pub previous_reply: Option<String>,
     /// The first sequence of the open conversation that is being sent with
     /// this turn: messages from there on are not "found".
     #[serde(default)]
@@ -622,7 +631,13 @@ pub(crate) async fn for_turn(app: &tauri::AppHandle, input: TurnInput) -> TurnMe
         (note, None) => note,
     };
     TurnMemory {
-        system_part: if about_you.is_empty() { format!("{text}\n{today}") } else { format!("{text}\n{}\n{today}", about_them_text(&about_you)) },
+        // A greeting is not told the date: small models answered "Good
+        // morning!" with "Today is ..." (the memory conversations run,
+        // 2026-12-29). Every other message is.
+        system_part: {
+            let date = if only_courtesy(&input.question) { String::new() } else { format!("\n{today}") };
+            if about_you.is_empty() { format!("{text}{date}") } else { format!("{text}\n{}{date}", about_them_text(&about_you)) }
+        },
         before_question,
         after_question,
         remember,
@@ -784,6 +799,30 @@ pub(crate) fn follow_up_query(previous: Option<&str>, question: &str) -> Option<
 /// the reply listed four conversations in which the person had said it).
 /// A word outside the list, a number or a name makes it a question of
 /// its own.
+/// A greeting, a thank-you or a goodbye and nothing else ("Good morning!",
+/// "thanks, that's all for now"). It asks nothing, so memory is not
+/// searched for it: "Good morning!" sat above the related floor beside a
+/// past exchange about morning opening hours, and the reply to a thank-you
+/// brought up a delivery change nobody had asked about (the memory
+/// conversations run, 2026-12-29). Every word must be one of these and one
+/// must be the greeting or the thanks itself: "Good morning, what time do
+/// we open on Saturdays?" is a question and is searched.
+pub(crate) fn only_courtesy(message: &str) -> bool {
+    const ANCHOR: [&str; 20] = [
+        "hi", "hello", "hey", "hiya", "howdy", "morning", "afternoon", "evening", "night", "goodnight", "thanks", "thank", "cheers", "bye", "goodbye", "welcome", "appreciated", "appreciate", "ta", "greetings",
+    ];
+    const AROUND: [&str; 49] = [
+        "a", "again", "all", "and", "are", "awesome", "back", "cool", "day", "doing", "for", "good", "got", "great", "have", "help", "how", "i", "i'm", "is", "it", "later", "lot", "lovely", "much", "nice", "now", "ok",
+        "okay", "well", "perfect", "see", "so", "soon", "that", "that's", "the", "there", "this", "to", "today", "very", "you", "your", "really", "am", "that'll", "be", "everything",
+    ];
+    let low = message.to_lowercase().replace('\u{2019}', "'");
+    if low.chars().any(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    !words.is_empty() && words.len() <= 10 && words.iter().any(|w| ANCHOR.contains(w)) && words.iter().all(|w| ANCHOR.contains(w) || AROUND.contains(w))
+}
+
 pub(crate) fn has_no_subject(question: &str) -> bool {
     const CARRY_ON: [&str; 96] = [
         "a", "about", "again", "ahead", "all", "also", "an", "and", "another", "any", "anything", "are", "bit", "but", "can", "carry", "come", "continue", "could", "deeper", "detail", "details", "did",
@@ -798,6 +837,76 @@ pub(crate) fn has_no_subject(question: &str) -> bool {
     }
     let mut words = low.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty()).peekable();
     words.peek().is_some() && words.all(|w| CARRY_ON.contains(&w))
+}
+
+/// Does the question point back at the open conversation and at nothing
+/// of the person's own? "And who sets the threshold for free delivery
+/// there?" after a question about airlines; "Who prepares this data" after
+/// an answer that spoke of data. Searched by its own words, such a
+/// question finds whatever past exchange shares them (a shop's delivery
+/// threshold, at 0.64), and no score tells that apart from a real question
+/// about the past (measured 2026-12-29: searched together with the
+/// question before it, the wrong exchanges still sat at 0.40 to 0.50 and a
+/// right one at 0.37).
+/// So fixed words decide, and `follows_the_conversation` uses the answer
+/// only when the question before was given nothing.
+/// - A word of the person's own or of the past ("we", "my", "remind me",
+///   "last week") makes it a question about their past: never this.
+/// - "there", unless it only says something exists ("is there", "there is").
+/// - "this", "that", "these", "those", "such": when the thing named after
+///   it is in the conversation ("this data"), or nothing is named ("who
+///   decides that?"). "that oven repair" in a conversation with no oven in
+///   it names something of the person's own and is searched as always.
+pub(crate) fn points_back(question: &str, conversation: &str) -> bool {
+    const OWN: [&str; 30] = [
+        "i", "i'm", "i've", "i'd", "i'll", "me", "my", "mine", "we", "we're", "we've", "we'd", "we'll", "our", "ours", "us", "remind", "remember", "recall", "earlier", "previously", "ago", "last", "yesterday", "before", "past",
+        "history", "memory", "conversation", "conversations",
+    ];
+    const POINTER: [&str; 5] = ["this", "that", "these", "those", "such"];
+    const EXISTS: [&str; 12] = ["is", "are", "was", "were", "isn't", "aren't", "wasn't", "weren't", "be", "been", "any", "no"];
+    // Words that can follow a pointer without naming a thing.
+    const NOT_A_THING: &[&str] = &[
+        "the", "a", "an", "same", "true", "right", "wrong", "why", "how", "what", "when", "where", "who", "it", "they", "also", "still", "always", "really", "not", "by", "as", "if", "then", "there",
+        "is", "are", "was", "were", "be", "does", "do", "did", "can", "could", "will", "would", "should", "might", "may", "has", "have", "had", "mean", "means", "work", "works", "happen", "happens", "happened",
+        "change", "changed", "and", "or", "but", "in", "on", "at", "for", "to", "of", "with", "from", "so", "too",
+    ];
+    let low = question.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    if words.is_empty() || words.iter().any(|w| OWN.contains(w)) {
+        return false;
+    }
+    let said = conversation.to_lowercase();
+    let in_conversation = |w: &str| {
+        let stem = w.trim_end_matches('s');
+        stem.chars().count() >= 3 && said.split(|c: char| !c.is_alphanumeric()).any(|x| x.trim_end_matches('s') == stem)
+    };
+    words.iter().enumerate().any(|(i, w)| {
+        if *w == "there" {
+            let exists = |x: Option<&&str>| x.is_some_and(|x| EXISTS.contains(x));
+            return !(exists(words.get(i + 1)) || (i > 0 && exists(words.get(i - 1))));
+        }
+        if !POINTER.contains(w) {
+            return false;
+        }
+        let named: Vec<&&str> = words.iter().skip(i + 1).take(2).take_while(|x| !NOT_A_THING.contains(x)).collect();
+        named.is_empty() || named.iter().any(|x| in_conversation(x))
+    })
+}
+
+/// A follow-up gets what the question it follows got. When the reply
+/// before this one was given nothing from memory, the conversation is not
+/// about the person's past, and a message that only carries it on ("tell
+/// me more") or points back at it ("and who sets that there?") is not
+/// searched: its words would find unrelated exchanges that share them.
+/// After a greeting the rule does not apply (the first real question
+/// follows it), nor when the person asked memory to look further.
+pub(crate) fn follows_the_conversation(input: &TurnInput) -> bool {
+    let previous = input.previous_question.as_deref().unwrap_or("").trim();
+    if input.further || input.previous_gave != Some(false) || previous.is_empty() || only_courtesy(previous) {
+        return false;
+    }
+    let conversation = format!("{previous}\n{}", input.previous_reply.as_deref().unwrap_or(""));
+    has_no_subject(&input.question) || points_back(&input.question, &conversation)
 }
 
 /// Two searches as one: each message once, at its better score, best first.
@@ -872,6 +981,17 @@ async fn found_beside(
     }
     if !stores_open {
         return not_run(WhyNot::VaultLocked);
+    }
+    // A greeting or a thank-you asks nothing: nothing is searched for it
+    // and nothing is put beside it.
+    if only_courtesy(&input.question) {
+        log::info!("[memory] a greeting or a thank-you: not searched");
+        return (None, None, Vec::new(), None);
+    }
+    // A follow-up in a conversation memory had nothing for: not searched.
+    if follows_the_conversation(input) {
+        log::info!("[memory] a follow-up that points back at a conversation memory gave nothing to: not searched");
+        return (None, None, Vec::new(), None);
     }
     // What was said a moment ago in another conversation is found too: the
     // search waits, briefly, for a turn just recorded here to be read.
@@ -1089,7 +1209,42 @@ async fn found_beside(
         // and how many found messages stayed here because they are about the person's health.
         rec.more.insert("sent".into(), serde_json::json!({ "passages": rec.exchanges.len(), "lines": rec.lines.len(), "note": stand.note.is_some(), "held": held_health }));
     }
+    // Nothing related was found and the search has nothing else to say:
+    // a question that is not about the person's past goes to the model
+    // with nothing beside it ("What is 12 times 12?" carried about 460
+    // characters saying nothing was found, and a small model then answered
+    // a follow-up with "no record"). A question that speaks of their own
+    // things or of the past keeps the note: it is what has the model say
+    // that it searched and found nothing, and not guess.
+    // Names no conversation mentions do not hold the note there: "What
+    // is the capital of France?" carried "No conversation anywhere
+    // mentions: France".
+    if rec.exchanges.is_empty() && rec.lines.is_empty() && stand.note.is_none() && rec.search.partial_percent.is_none() && rec.search.withheld == 0 && held_health == 0 && !may_be_about_their_past(&input.question) {
+        log::info!("[memory] nothing related, and the question is not about their past: nothing goes beside it");
+        rec.block = String::new();
+        return (None, Some(rec), Vec::new(), None);
+    }
     (Some(b.text), Some(rec), texts, stand.note)
+}
+
+/// Could the message be about the person's own things or their past?
+/// Fixed words, no model: a word of their own ("we", "our", "my", "us"),
+/// a word of the past ("remind", "remember", "last", "earlier", "decided",
+/// "ago", ...), or "I" beside a past word ("did I", "I said"). Wide on
+/// purpose: it only decides whether the note "nothing related was found"
+/// goes beside a question the search found nothing for, and leaving the
+/// note out wrongly lets a model guess about a past that is not there.
+/// "How do I write a for loop?" and "give me three tips" are not this.
+pub(crate) fn may_be_about_their_past(message: &str) -> bool {
+    const OWN: &[&str] = &["we", "we're", "we've", "we'd", "we'll", "us", "our", "ours", "my", "mine", "myself", "ourselves"];
+    const PAST: &[&str] = &[
+        "remind", "remember", "remembered", "recall", "earlier", "previously", "ago", "last", "yesterday", "before", "past", "history", "memory", "memories", "conversation", "conversations", "decided",
+        "decision", "agreed", "discussed", "talked", "mentioned", "chose", "chosen", "picked", "noted", "saved", "kept", "again", "already", "still",
+    ];
+    const WITH_I: &[&str] = &["did", "have", "had", "was", "said", "told", "asked", "wrote", "tell", "say", "ask", "set", "put", "use", "used", "go", "went", "pay", "paid", "order", "ordered", "buy", "bought"];
+    let low = message.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    words.iter().any(|w| OWN.contains(w) || PAST.contains(w)) || words.windows(2).any(|w| (w[0] == "i" && WITH_I.contains(&w[1])) || (w[1] == "i" && WITH_I.contains(&w[0])))
 }
 
 /// Whether memory has something related to a question. Asked before the
@@ -1374,6 +1529,12 @@ mod tests {
         for m in ["tell me more please", "Tell me more.", "tell me a little more please", "why is that?", "go on", "and then?", "ok, what else?", "Can you explain that a bit more?", "what does that mean", "really?", "it\u{2019}s interesting, continue"] {
             assert!(has_no_subject(m), "{m}");
         }
+        for m in ["Good morning!", "thanks, that's all for now", "Hi there", "Thank you so much, have a great day", "ok thanks", "Good night", "hello, how are you doing today?", "Thanks for your help"] {
+            assert!(only_courtesy(m), "{m}");
+        }
+        for m in ["Good morning, what time do we open on Saturdays?", "thanks, and the morning delivery?", "thanks, and the morning one?", "What did we decide this morning?", "Thanks. Now the price for 12 loaves", "morning shift", "tell me more", "Is it good?", ""] {
+            assert!(!only_courtesy(m), "{m}");
+        }
         for m in ["Who prepares this data", "and the 700c tubes, who supplies those?", "tell me more about the Japan trip", "why is the sky blue?", "what did we decide on 12 March?", "and Priya?", "", "  ", "?"] {
             assert!(!has_no_subject(m), "{m}");
         }
@@ -1384,6 +1545,74 @@ mod tests {
                 let ask = q["ask"].as_str().unwrap();
                 assert!(!has_no_subject(ask), "{ask}");
             }
+        }
+    }
+
+    #[test]
+    fn a_follow_up_that_points_back_gets_what_the_question_before_it_got() {
+        let cargo = "How do airlines decide what to charge for delivering cargo?\nAirlines price cargo by weight, volume and route.";
+        let overshoot = "what is it called when we use more than the world can regenerate\nEarth Overshoot Day. The date is worked out each year from footprint data.";
+        let water = "What is the boiling point of water at sea level?\n100 degrees Celsius.";
+        for (q, said) in [
+            ("And who sets the threshold for free delivery there?", cargo),
+            ("Who prepares this data", overshoot),
+            ("who decides that?", cargo),
+            ("and how do those work", cargo),
+            ("Is that the same in Europe?", cargo),
+        ] {
+            assert!(points_back(q, said), "{q}");
+        }
+        for (q, said) in [
+            ("and who fixed that oven, what did it cost?", water),
+            ("tell me about that oven repair", water),
+            ("Why is there no chocolate hot cross bun on the Easter menu?", water),
+            ("is there a record of the flour order?", water),
+            ("And who sets the threshold for free delivery for us there?", cargo),
+            ("remind me who sets that", cargo),
+            ("what did we decide about this?", cargo),
+            ("Which accountant handles the books?", water),
+            ("", water),
+        ] {
+            assert!(!points_back(q, said), "{q}");
+        }
+        let turn = |question: &str, previous: Option<&str>, gave: Option<bool>| TurnInput {
+            question: question.into(),
+            previous_question: previous.map(str::to_string),
+            previous_reply: Some("Airlines price cargo by weight, volume and route.".into()),
+            previous_gave: gave,
+            ..serde_json::from_value(serde_json::json!({ "surface": "chat" })).unwrap()
+        };
+        let there = "And who sets the threshold for free delivery there?";
+        let prev = "How do airlines decide what to charge for delivering cargo?";
+        assert!(follows_the_conversation(&turn(there, Some(prev), Some(false))));
+        assert!(follows_the_conversation(&turn("tell me more please", Some(prev), Some(false))));
+        assert!(!follows_the_conversation(&turn(there, Some(prev), Some(true))), "the conversation is about their past");
+        assert!(!follows_the_conversation(&turn(there, Some(prev), None)), "the sender could not say");
+        assert!(!follows_the_conversation(&turn(there, None, Some(false))), "a first message");
+        assert!(!follows_the_conversation(&turn("tell me about that there", Some("Good morning!"), Some(false))), "after a greeting");
+        assert!(!follows_the_conversation(&turn("Which flour supplier did we pick?", Some(prev), Some(false))));
+        assert!(!follows_the_conversation(&turn("What time does the bakery open on Saturdays?", Some(prev), Some(false))), "a question of its own");
+        let mut further = turn(there, Some(prev), Some(false));
+        further.further = true;
+        assert!(!follows_the_conversation(&further), "they asked memory to look further");
+    }
+
+    #[test]
+    fn the_nothing_related_note_stays_only_beside_a_message_that_may_be_about_their_past() {
+        for m in [
+            "Which accountant did we switch to after Bellamy?",
+            "What is our delivery threshold?",
+            "remind me what the fee is",
+            "What did I say about the roster?",
+            "did I order the flour",
+            "My sister Ana is visiting next week.",
+            "what was decided about the Easter menu",
+            "Is the newsletter still on Thursdays?",
+        ] {
+            assert!(may_be_about_their_past(m), "{m}");
+        }
+        for m in ["What is the capital of France?", "What is 12 times 12?", "any ideas for dinner tonight?", "How do I write a for loop in JavaScript?", "give me three tips for sleeping better", "Write a haiku about rain.", "Why is the sky blue?", "How do airlines decide what to charge for cargo?", ""] {
+            assert!(!may_be_about_their_past(m), "{m}");
         }
     }
 

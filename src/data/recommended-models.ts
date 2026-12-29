@@ -2239,7 +2239,9 @@ export type RunMode = 'gpu' | 'cpu' | 'moe-split' | 'too-big';
 /** The grader's fit, the same four words the downloaded rows use. */
 export type CatalogFit = 'green' | 'split' | 'yellow' | 'red';
 /** The grader's verdict per catalog filename (see getRunMode). */
-export type CatalogModes = Record<string, { mode: RunMode; fit: CatalogFit; grades?: ModelGrades }>;
+export type CatalogModes = Record<string, { mode: RunMode; fit: CatalogFit; grades?: ModelGrades;
+  /** It would have the room a project session starts on (Rust `CatalogGrade.project`). */
+  project?: boolean }>;
 /** The app's own grades for a model, 0 to 10 (Rust `model_caps_for`): the
  *  same figures Auto routes on. `known` is false for a name the registry
  *  does not hold (middling defaults). */
@@ -2485,6 +2487,24 @@ export function agentCompanionPick(firstFamilyId: string, modes: CatalogModes | 
     if (family.id === firstFamilyId || family.category === 'specialist' || !family.capabilities.includes('agentic')) continue;
     const variant = family.variants
       .filter((v) => getRunMode(v, modes) === 'gpu' && gradeOf(v, modes, 'agent') >= PROJECT_ABLE)
+      .sort((a, b) => gradeOf(b, modes, 'agent') - gradeOf(a, modes, 'agent') || b.size - a.size)[0];
+    if (variant) picks.push({ family, variant });
+  }
+  return rankPicks(picks, modes, 'agent')[0] ?? null;
+}
+
+/**
+ * The model to offer at a project's door, when nothing on this computer can
+ * run the project: the best-graded agent model that is not installed and
+ * would have a project's room here. Null when the catalog has none.
+ */
+export function projectDoorPick(modes: CatalogModes | null, installed: Set<string>): CatalogPick | null {
+  if (!modes) return null;
+  const picks: CatalogPick[] = [];
+  for (const family of modelFamilies) {
+    if (family.category === 'specialist' || !family.capabilities.includes('agentic')) continue;
+    const variant = family.variants
+      .filter((v) => !installed.has(v.filename) && modes[v.filename]?.project === true && gradeOf(v, modes, 'agent') >= PROJECT_ABLE)
       .sort((a, b) => gradeOf(b, modes, 'agent') - gradeOf(a, modes, 'agent') || b.size - a.size)[0];
     if (variant) picks.push({ family, variant });
   }

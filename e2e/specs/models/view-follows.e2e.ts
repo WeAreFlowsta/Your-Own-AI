@@ -18,8 +18,14 @@ type Place = {
   reply: number;
 };
 
+// Measured just after the page has drawn (the first moment after a frame,
+// which is after the view has been moved for that frame): words that
+// arrived since the last frame are in the document before the view has
+// moved for them, and a measurement taken in that gap shows a place
+// nobody ever sees.
 const place = () =>
-  browser.execute((): Place | null => {
+  browser.execute(async (): Promise<Place | null> => {
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(() => r(null), 0)));
     const list = document.querySelector("[data-chat-list]") as HTMLElement | null;
     const all = [...document.querySelectorAll('[data-testid="chat-message"]')] as HTMLElement[];
     const last = all[all.length - 1];
@@ -98,18 +104,32 @@ describe("where the chat's view is", () => {
 
   it("follows a reply longer than the page, its end just above the bottom", async function () {
     this.timeout(1_800_000);
-    await ask(LONG);
-    await browser.waitUntil(async () => (await place()) !== null && (await streaming()), { timeout: 120_000, timeoutMsg: "the long reply never started" });
-    await browser.pause(800);
-    const sent = await place();
-    said("a long question, just sent", sent);
-    questionAtTheTop(sent);
-    // Until the reply fills the page, the question stays where it is.
-    const early = await place();
-    if (early && early.reply < early.page - 120) questionAtTheTop(early);
-    // Once it is longer than the page, its end is at the bottom each time
-    // it is looked at.
-    await browser.waitUntil(async () => { const p = await place(); return !!p && p.reply > p.page + 150; }, { timeout: 900_000, interval: 500, timeoutMsg: "the reply never grew longer than the page" });
+    // A small model now and then stops such a list early, before the reply
+    // is longer than the page: it is asked again, three times at most.
+    let grew = false;
+    for (let attempt = 1; attempt <= 3 && !grew; attempt++) {
+      if (attempt > 1) await waitForReplyDone(900_000);
+      await ask(LONG);
+      await browser.waitUntil(async () => (await place()) !== null && (await streaming()), { timeout: 120_000, timeoutMsg: "the long reply never started" });
+      await browser.pause(800);
+      const sent = await place();
+      said(`a long question, just sent (attempt ${attempt})`, sent);
+      questionAtTheTop(sent);
+      // Until the reply fills the page, the question stays where it is.
+      const early = await place();
+      if (early && early.reply < early.page - 120) questionAtTheTop(early);
+      // Once it is longer than the page, its end is at the bottom each time
+      // it is looked at.
+      await browser.waitUntil(
+        async () => {
+          const p = await place();
+          grew = !!p && p.reply > p.page + 150;
+          return grew || !(await streaming());
+        },
+        { timeout: 900_000, interval: 500, timeoutMsg: "the reply neither grew longer than the page nor ended" },
+      );
+    }
+    expect(grew).toBe(true);
     const looks: Place[] = [];
     for (let i = 0; i < 5 && (await streaming()); i++) {
       await browser.pause(1200);

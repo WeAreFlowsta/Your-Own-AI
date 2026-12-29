@@ -72,7 +72,7 @@ describe("hands-on project work on the person's own server", () => {
         await invoke("stop_build_agent").catch(() => {});
         await browser.execute(() => localStorage.removeItem("build-binary-path")).catch(() => {});
         await invoke("remove_external_engine").catch(() => undefined);
-        await setRoutingPrefs({ routingOnlineAgent: null, routingOnlineShare: null, routingProjectThrifty: null, projectServerPref: null });
+        await setRoutingPrefs({ routingOnlineAgent: null, routingOnlineShare: null, routingProjectThrifty: null, projectServerPref: null, routingPlaceHands: null, routingPlaceLead: null });
         await resetAiModels();
       })(),
       new Promise((r) => setTimeout(r, 15_000)),
@@ -171,5 +171,43 @@ describe("hands-on project work on the person's own server", () => {
     console.log(`e2e: decisions\n${said.slice(-2).map((l) => l.replace(/^.*\[inference\] /, "  ")).join("\n")}`);
     expect(said.some((l) => l.includes("takes your server"))).toBe(true);
     expect(said.some((l) => l.includes("takes the leader's route"))).toBe(true);
+  });
+
+  // Settings > Routing, "Where each job runs": a job's own choice wins
+  // over the one setting for all project work.
+  it("puts each project job where the job list says", async function () {
+    if (!ready) this.skip();
+    this.timeout(300_000);
+    const fresh = async () => {
+      await browser.execute(() => { (window as any).__yoaiRoutes = []; });
+    };
+    // Project work as a whole on this computer, the hands-on job on the server: the job wins.
+    await setRoutingPrefs({ projectServerPref: "device", routingPlaceHands: "server" });
+    await fresh();
+    const there = await call("agent-hands");
+    let seen = await helperRoutes();
+    console.log(`e2e: hands-on job on the server ${JSON.stringify(there)} ${JSON.stringify(seen)}`);
+    expect(there.status).toBe(200);
+    expect(seen[0].where).toBe("your server");
+    expect(seen[0].model).toBe(`external:${SERVED_AS}`);
+    // The hands-on job on this computer, project work as a whole on the server: the job wins.
+    await setRoutingPrefs({ projectServerPref: "server", routingPlaceHands: "device" });
+    await fresh();
+    const here = await call("agent-hands");
+    seen = await helperRoutes();
+    console.log(`e2e: hands-on job on this computer ${JSON.stringify(here)} ${JSON.stringify(seen)}`);
+    expect([200, 402]).toContain(here.status);
+    expect(seen[0].server).toBe(false);
+    // Leading the work on the server: the server's model leads (decided, nothing is run).
+    await setRoutingPrefs({ projectServerPref: null, routingPlaceHands: null, routingPlaceLead: "server" });
+    const lead = await invoke<{ model: string; reason: string }>("route_model", { mode: "online-offline", query: "Add a test for the parser.", task: "code", difficulty: "unknown", lean: "balanced", onlineShare: "frontier", agent: true });
+    console.log(`e2e: lead on the server | ${lead.model} | ${lead.reason}`);
+    expect(lead.model).toBe(`external:${SERVED_AS}`);
+    expect(lead.reason).toBe("project work on your server (your choice)");
+    // Back on Recommended: the online model leads.
+    await setRoutingPrefs({ routingPlaceLead: null });
+    const online = await invoke<{ model: string; reason: string }>("route_model", { mode: "online-offline", query: "Add a test for the parser.", task: "code", difficulty: "unknown", lean: "balanced", onlineShare: "frontier", agent: true });
+    console.log(`e2e: lead on Recommended | ${online.model} | ${online.reason}`);
+    expect(online.model.startsWith("online:")).toBe(true);
   });
 });

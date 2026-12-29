@@ -366,6 +366,10 @@ export interface TurnRoom {
   online: boolean;
   /** The person's question before this one in the open conversation. */
   previousQuestion?: string | null;
+  /** Did memory give the reply before this one anything it found? */
+  previousGave?: boolean | null;
+  /** The start of the reply before this one. */
+  previousReply?: string | null;
   /** "Share memory with this AI" (an online AI's switch). Absent: shared. */
   memoryShared?: boolean;
 }
@@ -425,6 +429,8 @@ export async function memoryForTurn(
       further: opts?.room?.further ?? false,
       online: opts?.room?.online ?? opts?.sharing?.online ?? false,
       previousQuestion: opts?.room?.previousQuestion ?? null,
+      previousGave: opts?.room?.previousGave ?? null,
+      previousReply: opts?.room?.previousReply ?? null,
       memoryShared: opts?.room?.memoryShared ?? opts?.sharing?.memoryShared ?? null,
       // The open conversation is sent whole with the turn.
       onWireFrom: 0,
@@ -684,6 +690,13 @@ export function byMeaningAndWords<T extends { score: number; text: string }>(fou
   return pool
     .map((hit, i) => ({ hit, score: hit.score + (most > 0 ? (WORDS_WEIGHT * match[i]) / most : 0) }))
     .sort((a, b) => b.score - a.score);
+}
+
+/** Did memory give a reply anything it found (exchanges, a saved note,
+ *  what is true now)? Read from the record kept with the reply. */
+export function replyGaveFromMemory(given: unknown): boolean {
+  const g = given as { search?: { ran?: boolean }; exchanges?: unknown[]; lines?: unknown[]; note_items?: unknown[] } | null | undefined;
+  return !!g?.search?.ran && (g.exchanges?.length ?? 0) + (g.lines?.length ?? 0) + (g.note_items?.length ?? 0) > 0;
 }
 
 /**

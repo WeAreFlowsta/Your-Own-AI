@@ -212,13 +212,21 @@ describe("what memory holds now, on the made-up history", () => {
     // its pair with the January one is settled, so it is not judged.
     const { report } = await dev("POST", "memory-tidy", { force: "1", queue: new60 });
     console.log(`e2e: tidying, both kept by the person: ${JSON.stringify(report)}`);
+    console.log(`e2e: every item after it: ${JSON.stringify((await invoke<unknown[]>("memory_items")).map((i: any) => ({ id: i.id.slice(0, 9), text: String(i.text).slice(0, 90), state: i.item?.state, why: i.item?.why, by: i.item?.by, confirmed: !!i.item?.confirmed, replaced_by: (i.item?.replaced_by ?? "").slice(0, 9) })))}`);
     const pair = (report.pairs as { earlier: string; later: string; verdict: string }[]).find((p) => p.earlier === eight && p.later === half7);
     expect(pair).toBeTruthy();
     // Whatever the model said, the older item stands: a "replaces" becomes a question.
     expect((await item(eight)).item.state).toBe("current");
     expect((await item(half7)).item.state).toBe("current");
     if (pair!.verdict === "REPLACES") expect(report.asked).toBeGreaterThanOrEqual(1);
-    expect(report.replaced).toBe(0);
+    // Nothing the person confirmed was replaced. (An item the app kept by
+    // itself during this run can replace the AI's own unconfirmed January
+    // note, which needs no asking: 12-28, the gate.)
+    expect((await item(new60)).item.state).toBe("current");
+    for (const p of report.pairs as { earlier: string; later: string; verdict: string }[]) {
+      if (p.verdict !== "REPLACES" || p.earlier === old40) continue;
+      expect((await item(p.earlier)).item.state).toBe("current");
+    }
     // And the delivery pair, undone before, was not judged again.
     expect((report.pairs as { earlier: string; later: string }[]).some((p) => p.earlier === old40 && p.later === new60)).toBe(false);
 

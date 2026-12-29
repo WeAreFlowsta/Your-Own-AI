@@ -33,6 +33,14 @@ async function hold(port: number): Promise<{ server: net.Server; asked: () => st
   }
   throw new Error(`port ${port} never came free for the test's own listener`);
 }
+/** Whether something answers on `port`. */
+const listening = (port: number) =>
+  new Promise<boolean>((done) => {
+    const s = net.connect(port, "127.0.0.1");
+    s.once("connect", () => { s.destroy(); done(true); });
+    s.once("error", () => done(false));
+    setTimeout(() => { s.destroy(); done(false); }, 3_000).unref();
+  });
 
 describe("another program holds the engines' usual ports", () => {
   const held: { name: string; port: number; server: net.Server; asked: () => string[] }[] = [];
@@ -47,7 +55,19 @@ describe("another program holds the engines' usual ports", () => {
     await waitForChat();
     // The app's own servers stop, and "someone else" takes their ports.
     for (const stop of ["stop_llama_server", "stop_embedding_server", "stop_utility_server"]) await invoke(stop).catch(() => undefined);
-    for (const [name, port] of Object.entries(PORTS)) held.push({ name, port, ...(await hold(port)) });
+    // A port some other program on this machine really holds (the app's own
+    // servers are stopped, and it still answers) is the case itself: it is
+    // left to that program, and checked afterwards to be running still.
+    const theirs: { name: string; port: number }[] = [];
+    for (const [name, port] of Object.entries(PORTS)) {
+      try {
+        held.push({ name, port, ...(await hold(port)) });
+      } catch (e) {
+        if (!(await listening(port))) throw e;
+        theirs.push({ name, port });
+        console.log(`e2e: the ${name} port ${port} is held by another program on this machine: left to it`);
+      }
+    }
     console.log(`e2e: the test holds ${held.map((h) => `${h.name} ${h.port}`).join(", ")}`);
 
     await ask("Ports test: name one color and nothing else.");
@@ -60,6 +80,7 @@ describe("another program holds the engines' usual ports", () => {
 
     // Nobody's server was ended, and no prompt was sent to it.
     for (const h of held) expect(h.server.listening).toBe(true);
+    for (const t of theirs) expect(await listening(t.port)).toBe(true);
     // What it was asked is the app's "is my server up?" (GET /health, while
     // the app had no server of its own yet), never a prompt or anything else.
     for (const h of held) {

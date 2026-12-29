@@ -10,6 +10,9 @@ interface ConversationViewProps {
   onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', always: boolean) => void>;
   /** The pending permission card reporting its viewport visibility. */
   onPermissionOffscreen$?: QRL<(offscreen: boolean) => void>;
+  /** The request whose card is shown above the message box: the work log
+   *  shows a quiet line for it, not a second card. */
+  permissionBelow?: number | null;
   /** Run a suggested command in the user's own terminal. */
   onOpenTerminal$?: QRL<(command: string) => void>;
   /** Live retry text for the active agent turn. */
@@ -56,6 +59,7 @@ export default component$<ConversationViewProps>(({
   messagesEndRef,
   onPermissionRespond$,
   onPermissionOffscreen$,
+  permissionBelow,
   onOpenTerminal$,
   agentRetryStatus,
   agentWaitingOn,
@@ -93,6 +97,7 @@ export default component$<ConversationViewProps>(({
           offerFurther={!!furtherFor && message.id === furtherFor}
           onPermissionRespond$={onPermissionRespond$}
           onPermissionOffscreen$={onPermissionOffscreen$}
+          permissionBelow={permissionBelow}
           onOpenTerminal$={onOpenTerminal$}
           agentRetryStatus={agentRetryStatus}
           agentWaitingOn={agentWaitingOn}

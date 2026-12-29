@@ -19,7 +19,8 @@ import { hearInstruction, setOpenProject } from "../utils/ruleOffers";
 import { skillNameFromPath } from "../utils/skills";
 import { maskText } from "../utils/secretMask";
 import { invoke } from "@tauri-apps/api/core";
-import { describeAction, subjectOfLabel, errorOf, tooLargeToRead, noRoomWords, refusedForRoom, type NoRoom } from "../utils/actionLabels";
+import { describeAction, subjectOfLabel, errorOf, tooLargeToRead, noRoomWords, refusedForRoom, type NoRoom, type ProjectDoor } from "../utils/actionLabels";
+import { projectDoor } from "../utils/projectDoor";
 import { MCP_PRESETS } from "../utils/mcp";
 import { summaryOf } from "../utils/agentSummary";
 import { uiLog } from "../utils/uiLog";
@@ -74,7 +75,7 @@ import {
   memoryPromptBlock,
 } from "../utils/workspaceMemory";
 import type { UseChatState } from "./useChat";
-import { extractOnlineError } from "../utils/onlineErrors";
+import { agentProblemText, extractOnlineError } from "../utils/onlineErrors";
 import { autoCompactOn, isProgramCommand } from "../utils/projectContext";
 
 export interface AgentSessionState {
@@ -365,7 +366,7 @@ function actionOutput(update: any): { output?: string; outputLines?: number } {
 /** A project turn that had no room to start: the reason goes in the turn
  *  (never as an error), the way up on the line above the message field
  *  unless the person asked not to be offered it for this AI. */
-function sayNoRoom(props: { chatState: { messages: Message[] }; selectedAi: { value: { id?: string } } }, id: string | null, short: NoRoom) {
+function sayNoRoom(props: { chatState: { messages: Message[] }; selectedAi: { value: { id?: string } } }, id: string | null, short: NoRoom, door: ProjectDoor = { kind: "none" }) {
   if (!id) return;
   let entitled = false;
   let off = false;
@@ -375,7 +376,8 @@ function sayNoRoom(props: { chatState: { messages: Message[] }; selectedAi: { va
   } catch {
     /* unknown = no plan, offer shown */
   }
-  const { reason, offer } = noRoomWords(short, entitled);
+  const { reason, offer } = noRoomWords(short, entitled, door);
+  const get = !short.bigger && door.kind === "get" ? { filename: door.filename, label: door.label, sizeGb: door.sizeGb } : undefined;
   props.chatState.messages = props.chatState.messages.map((m) =>
     m.id === id
       ? {
@@ -383,7 +385,7 @@ function sayNoRoom(props: { chatState: { messages: Message[] }; selectedAi: { va
           isLoading: false,
           error: undefined,
           agentLog: [...(m.agentLog ?? []).filter((i) => i.id !== "hint-no-room"), { id: "hint-no-room", type: "notice" as const, text: reason }],
-          projectOffer: off ? undefined : { text: offer, bigger: short.bigger ?? undefined, plan: entitled },
+          projectOffer: off ? undefined : { text: offer, bigger: short.bigger ?? undefined, plan: entitled, get },
         }
       : m,
   );
@@ -912,7 +914,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
       if (short) {
         const id = turnId.value;
         uiLog(`[send] agent: not sent, no room (${short.model} holds ${short.window}; a model here that can: ${short.bigger ?? "none"})`);
-        sayNoRoom(props, id, short);
+        // Nothing here can run it: what the catalog has for this computer.
+        sayNoRoom(props, id, short, short.bigger ? undefined : await projectDoor());
         state.status = "ready";
         state.liveStatus = "";
         props.chatState.isLoading = false;
@@ -1474,6 +1477,13 @@ export function useAgentSession(props: UseAgentSessionProps) {
       // the whole session to approve-everything. Never pick it here - the
       // card's "always" is a grant for THIS action, nothing wider.
       const choices = perm.options.filter((o) => o.optionId !== "enable-always-approve");
+      // "Don't ask again for downloads from <site>": the app keeps the site
+      // itself and allows this one download. The helper's own "always" would
+      // remember this exact command instead, and ask at the next address.
+      const keepSite = decision === "allow" && always && !!perm.downloadHost;
+      if (keepSite || (decision === "reject" && perm.downloadHost)) {
+        wantKinds.splice(0, wantKinds.length, decision === "allow" ? "allow_once" : "reject_once");
+      }
       let option = undefined as (typeof perm.options)[number] | undefined;
       for (const k of wantKinds) {
         option = choices.find((o) => o.kind === k);
@@ -1484,7 +1494,9 @@ export function useAgentSession(props: UseAgentSessionProps) {
 
       const scoped = option.kind?.endsWith("always");
       const receipt =
-        decision === "allow"
+        keepSite
+          ? `Allowed: ${receiptSubject(perm)} - downloads from ${perm.downloadHost} always allowed in this project`
+          : decision === "allow"
           ? `Allowed: ${receiptSubject(perm)} - ${scoped ? alwaysScope(option.name) : "once"}`
           : `Declined: ${receiptSubject(perm)}${scoped ? ` - ${alwaysScope(option.name)}` : ""}`;
 
@@ -1493,7 +1505,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
         state: "answered",
         receipt,
         decision,
-        scope: scoped ? "always" : "once",
+        scope: scoped || keepSite ? "always" : "once",
         optionKind: option!.kind,
         answeredAt: new Date().toISOString(),
         via: "button",
@@ -1544,6 +1556,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       await invokeTauri("respond_agent_permission", {
         requestId,
         optionId: option.optionId,
+        rememberSite: keepSite,
       });
     },
   );
@@ -2074,7 +2087,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
             finishTurn("The online model couldn't continue - details below.");
           } else {
             finishTurn(
-              raw ? `The agent hit a problem: ${raw}` : "The agent hit an error.",
+              agentProblemText(raw) ??
+                (raw ? `The agent hit a problem: ${raw}` : "The agent hit an error."),
             );
           }
         }
@@ -2459,6 +2473,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
         })(),
         diff: sentDiff ?? (asked ? diffOf(asked.path, asked.oldText, asked.newText) : undefined),
         locations,
+        downloadHost: typeof e.payload?.downloadHost === "string" ? e.payload.downloadHost : undefined,
         options: (params.options ?? []).map((o: any) => ({
           optionId: o.optionId,
           name: o.name,
@@ -2534,6 +2549,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
       const tc = params.toolCall ?? {};
       const opt = (params.options ?? []).find((o: any) => o.optionId === e.payload?.optionId);
       const scoped = typeof opt?.kind === "string" && opt.kind.endsWith("always");
+      // A download from a site the person allowed for this project.
+      const site = typeof e.payload?.downloadHost === "string" ? (e.payload.downloadHost as string) : undefined;
       const permission: AgentPermission = {
         requestId: e.payload?.id,
         toolCallId: typeof tc.toolCallId === "string" ? tc.toolCallId : undefined,
@@ -2543,10 +2560,14 @@ export function useAgentSession(props: UseAgentSessionProps) {
             : tc.title
           : "Read this project's memory",
         kind: tc.kind,
+        command: site && typeof tc.rawInput?.command === "string" ? tc.rawInput.command : undefined,
+        downloadHost: site,
         locations: (tc.locations ?? []).map((l: any) => l?.path).filter(Boolean),
         options: [],
         state: "answered",
-        receipt: "Allowed automatically - reading this project's memory (app policy)",
+        receipt: site
+          ? `Allowed: download from ${site} - always allowed in this project`
+          : "Allowed automatically - reading this project's memory (app policy)",
         decision: "allow",
         scope: scoped ? "always" : "once",
         optionKind: opt?.kind,
@@ -2977,9 +2998,9 @@ export function useAgentSession(props: UseAgentSessionProps) {
       if (id && state.mode === "project" && (refusedForRoom(errorText) || /API error/i.test(errorText ?? ""))) {
         const refused = refusedForRoom(errorText);
         invokeTauri("agent_room")
-          .then((short) => {
+          .then(async (short) => {
             const s = short as NoRoom | null;
-            if (s) sayNoRoom(props, id, s);
+            if (s) sayNoRoom(props, id, s, s.bigger ? undefined : await projectDoor());
             else if (refused) uiLog("[rail] the engine refused a request for room, and the window reads large enough");
           })
           .catch(() => {});

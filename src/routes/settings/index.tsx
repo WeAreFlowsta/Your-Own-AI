@@ -45,100 +45,9 @@ import {
 import { LuChevronDown, LuChevronLeft } from "@qwikest/icons/lucide";
 import { AutoRoutingModels } from "../../components/AutoRoutingModels";
 import { RoutingBreakdown } from "../../components/RoutingBreakdown";
-import { ServerPrefRow } from "../../components/ServerPrefRow";
+import { RoutingJobs } from "../../components/RoutingJobs";
+import { RoutingOwnHardware } from "../../components/RoutingOwnHardware";
 import { AUTO_ROUTING_CHANGED } from "../../utils/autoRouting";
-
-/** One "which online model answers" row: label + recommended-or-override
-    dropdown. Native <select> popups are GTK-themed on webkit (they ignore our
-    light/dark vars), so this uses the same custom-dropdown pattern as the
-    Offline Models sort control. */
-const OnlineModelPicker = component$<{
-  label: string;
-  hint: string;
-  recommended: string;
-  storageKey: string;
-  selected: Signal<string>;
-  models: Signal<{ id: string; display_name: string }[]>;
-}>((props) => {
-  const open = useSignal(false);
-  const currentLabel = props.selected.value
-    ? (props.models.value.find((m) => m.id === props.selected.value)?.display_name ??
-      props.selected.value.replace("online:", ""))
-    : `Recommended (${props.recommended})`;
-  return (
-    <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 py-3 border-b border-[var(--border-subtle)] last:border-b-0">
-      <div class="flex-1 min-w-0">
-        <div class="text-sm font-medium text-[var(--text-primary)]">{props.label}</div>
-        <div class="text-xs text-[var(--text-secondary)] mt-0.5">{props.hint}</div>
-      </div>
-      <div class="relative shrink-0">
-        <button
-          type="button"
-          onClick$={() => { open.value = !open.value; }}
-          class="flex items-center justify-between gap-2 min-w-[13rem] px-3 py-2 rounded-xl text-sm bg-[var(--bg-main)] text-[var(--text-primary)] border border-[var(--border-subtle)] hover:opacity-90 focus:outline-none"
-        >
-          <span class="truncate">{currentLabel}</span>
-          <LuChevronDown class="w-4 h-4 text-[var(--text-muted)] flex-shrink-0" />
-        </button>
-        {open.value && (
-          <>
-            <div class="fixed inset-0 z-40" onClick$={() => { open.value = false; }} />
-            <div class="absolute right-0 top-full mt-1 min-w-[13rem] max-h-64 overflow-y-auto z-50 rounded-lg bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] shadow-xl py-1">
-              <div class="px-3 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Online models
-              </div>
-              <button
-                type="button"
-                onClick$={async () => {
-                  props.selected.value = "";
-                  localStorage.removeItem(props.storageKey);
-                  open.value = false;
-                  try {
-                    const { Store } = await import("@tauri-apps/plugin-store");
-                    const store = await Store.load("settings.json");
-                    await store.set(props.storageKey, "");
-                    await store.save();
-                  } catch { /* store mirror is best-effort */ }
-                }}
-                class={`block w-full text-left px-3 py-1.5 text-sm hover:bg-[var(--bg-card)] transition-colors ${
-                  !props.selected.value
-                    ? "text-[var(--text-primary)] font-medium"
-                    : "text-[var(--text-secondary)]"
-                }`}
-              >
-                Recommended ({props.recommended})
-              </button>
-              {props.models.value.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick$={async () => {
-                    props.selected.value = m.id;
-                    localStorage.setItem(props.storageKey, m.id);
-                    open.value = false;
-                    try {
-                      const { Store } = await import("@tauri-apps/plugin-store");
-                      const store = await Store.load("settings.json");
-                      await store.set(props.storageKey, m.id);
-                      await store.save();
-                    } catch { /* store mirror is best-effort */ }
-                  }}
-                  class={`block w-full text-left px-3 py-1.5 text-sm hover:bg-[var(--bg-card)] transition-colors ${
-                    m.id === props.selected.value
-                      ? "text-[var(--text-primary)] font-medium"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {m.display_name}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  );
-});
 
 /** The page's section order — drives both the layout and the jump nav. */
 const SECTIONS = [
@@ -305,14 +214,7 @@ export default component$(() => {
   const memoryInReplies = useSignal(true);
   // The one online dial ("How much goes online"); frontier-first by default.
   const routingShare = useSignal<"frontier" | "balanced" | "hard" | "local">("frontier");
-  const shareRecent = useSignal<{ online: number; total: number } | null>(null);
   const routingLean = useSignal<"speed" | "balanced" | "quality">("balanced");
-  // Per-slot online model overrides ("" = the router's recommended default).
-  const onlineAgent = useSignal("");
-  const onlinePlanning = useSignal("");
-  // Project cost levers (router reads the store mirror at session start).
-  const projectDeviceSubagents = useSignal(true);
-  const projectThrifty = useSignal(false);
   // A server of their own is connected (Engines): the "Your server" rows show.
   const serverConnected = useSignal(false);
   const routingExplainerOpen = useSignal(false);
@@ -333,9 +235,6 @@ export default component$(() => {
       caps?: { overall: number; coding: number; reasoning: number; math: number; agent: number; known: boolean };
     }[]
   >([]);
-  const onlineFresh = useSignal("");
-  const onlineEveryday = useSignal("");
-  const onlineHard = useSignal("");
   const onlineModels = useSignal<{ id: string; display_name: string }[]>([]);
   // The router's recommended id per slot (Rust DEFAULT_*), named through the
   // online list - the labels can never drift from the defaults.
@@ -350,17 +249,12 @@ export default component$(() => {
     window.addEventListener(AUTO_ROUTING_CHANGED, refresh);
     cleanup(() => window.removeEventListener(AUTO_ROUTING_CHANGED, refresh));
   });
-  const recName = (slot: string): string => {
-    const id = routingDefaults.value[slot];
-    if (!id) return "recommended";
-    return (
-      onlineModels.value.find((m) => m.id === id || m.id === id.replace("online:", ""))?.display_name ??
-      id.replace("online:", "")
-    );
-  };
   // Tool-capable subset for the Agent slot (a tools-blind pick would mean
   // broken folder sessions - the picker only offers models that can drive).
   const onlineAgentModels = useSignal<{ id: string; display_name: string }[]>([]);
+  // The models that can search the live web: the only ones "Needs current
+  // information" offers (the router passes over any other).
+  const onlineSearchModels = useSignal<{ id: string; display_name: string }[]>([]);
   // May online routing options be OFFERED? (signed in + plan; starts true so
   // a slow check never hides controls from a paying user.)
   const onlineEntitled = useSignal(true);
@@ -455,24 +349,14 @@ export default component$(() => {
     if (savedShare === "balanced" || savedShare === "hard" || savedShare === "local") {
       routingShare.value = savedShare;
     }
-    import("@tauri-apps/api/core")
-      .then(({ invoke }) => invoke<{ online: number; total: number }>("routing_online_share_recent"))
-      .then((r) => (shareRecent.value = r))
-      .catch(() => {});
     const savedLean = localStorage.getItem("routingOfflineLean");
     if (savedLean === "speed" || savedLean === "quality") {
       routingLean.value = savedLean;
     }
-    onlineFresh.value = localStorage.getItem("routingOnlineFresh") || "";
-    onlineAgent.value = localStorage.getItem("routingOnlineAgent") || "";
-    projectDeviceSubagents.value =
-      localStorage.getItem("routingProjectDeviceSubagents") !== "0";
-    projectThrifty.value = localStorage.getItem("routingProjectThrifty") === "1";
     import("@tauri-apps/api/core")
       .then(({ invoke }) => invoke<{ url: string | null }>("external_engine_info"))
       .then((info) => (serverConnected.value = !!info.url))
       .catch(() => {});
-    onlinePlanning.value = localStorage.getItem("routingOnlinePlanning") || "";
     import("@tauri-apps/api/core")
       .then(({ invoke }) =>
         invoke<{ at_ms: number; model: string; reason: string }[]>(
@@ -492,8 +376,6 @@ export default component$(() => {
         routingOverview.value = fits.map((f) => ({ ...f, caps: byName.get(f.name) }));
       })
       .catch(() => {});
-    onlineEveryday.value = localStorage.getItem("routingOnlineEveryday") || "";
-    onlineHard.value = localStorage.getItem("routingOnlineHard") || "";
 
     import("@tauri-apps/api/app")
       .then(({ getVersion }) => getVersion())
@@ -510,8 +392,12 @@ export default component$(() => {
           // Populate the per-slot model pickers from the live catalog.
           const { invoke } = await import("@tauri-apps/api/core");
           const models =
-            await invoke<{ id: string; display_name: string }[]>("list_online_models");
+            await invoke<{ id: string; display_name: string; description?: string; routing?: { tier?: string | null } | null; pricing?: { search_per_call_usd?: number | null } | null }[]>("list_online_models");
           onlineModels.value = models.map(({ id, display_name }) => ({ id, display_name }));
+          // The router's own marks of a search model (router.rs is_search_model).
+          onlineSearchModels.value = models
+            .filter((m) => m.routing?.tier === "search" || /search|sonar|perplexity/i.test(`${m.id} ${m.display_name} ${m.description ?? ""}`) || m.pricing?.search_per_call_usd != null)
+            .map(({ id, display_name }) => ({ id, display_name }));
           routingDefaults.value = await invoke<Record<string, string>>("routing_defaults").catch(() => ({}));
           Promise.all(
             onlineModels.value.map(async (m) => {
@@ -1158,49 +1044,42 @@ export default component$(() => {
                   Routing
                 </h2>
                 <p class="text-sm text-[var(--text-secondary)] mb-5">
-                  How the Auto modes pick a model for each question. Offline
-                  routing chooses among the models on this computer; online
-                  routing decides when a question goes to an online model, and
-                  which one. AIs set to a specific model are never routed. You
-                  don't need to change anything here.
+                  {onlineEntitled.value
+                    ? "An AI set to Auto sends each question to the best place for it: this computer, or an online model. It works as it is. Change something here only if you want to."
+                    : "An AI set to Auto picks the best model on this computer for each question. It works as it is."}
                 </p>
 
-                {/* Offline routing: for everyone, both Auto modes. */}
-                <h3 class="text-lg font-semibold text-[var(--text-primary)]">
-                  Offline models
-                </h3>
-                <p class="text-sm text-[var(--text-secondary)] mt-1 mb-4">
-                  The models on this computer, from the Offline Models page.
-                  Both Auto modes - Offline Only and Online and Offline - pick
-                  from them.
-                </p>
-                {/* Biases the fit-aware offline pick. */}
-                <h4 class="text-base font-semibold text-[var(--text-primary)]">
-                  Choosing a model
-                </h4>
-                <p class="text-sm text-[var(--text-secondary)] mt-1 mb-3">
-                  What the pick leans toward among the models you've downloaded.
-                </p>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-2">
+                {onlineEntitled.value ? (
+                  <>
+                    {/* The one online dial. */}
+                    <h3 class="text-lg font-semibold text-[var(--text-primary)]">
+                      How much goes online
+                    </h3>
+                    <p class="text-sm text-[var(--text-secondary)] mt-1 mb-3">
+                      For AIs set to "Auto - Online and Offline". Health questions always stay on your own hardware.
+                    </p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-5">
                   {[
-                    { id: "speed", label: "Prefer fastest", hint: "Measured speed on this computer wins; until measured, a model that fits fully on your GPU" },
-                    { id: "balanced", label: "Balanced", hint: "Best capability that still runs well" },
-                    { id: "quality", label: "Prefer strongest", hint: "The most capable model, even if slower" },
+                    { id: "frontier", label: "Online-first", hint: "Online, unless your own hardware is better for the question" },
+                    { id: "balanced", label: "Balanced", hint: "Your own hardware answers when it is as good" },
+                    { id: "hard", label: "Hard and up-to-date only", hint: "Online for hard questions and the live web. The rest stays home" },
+                    { id: "local", label: "Local-first", hint: "Online only for the live web" },
                   ].map((opt) => (
                     <button
                       key={opt.id}
-                      onClick$={() => setLean(opt.id as "speed" | "balanced" | "quality")}
+                      data-testid={`dial-${opt.id}`}
+                      onClick$={() => setShare(opt.id as "frontier" | "balanced" | "hard" | "local")}
                       class={`text-left rounded-xl p-3 border transition-colors ${
-                        routingLean.value === opt.id
+                        routingShare.value === opt.id
                           ? "bg-[var(--bg-button-primary)] text-[var(--text-button-primary)] border-[var(--border-subtle)]"
                           : "bg-[var(--bg-main)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:opacity-90"
                       }`}
-                      aria-pressed={routingLean.value === opt.id}
+                      aria-pressed={routingShare.value === opt.id}
                     >
                       <div class="font-semibold text-sm">{opt.label}</div>
                       <div
                         class={`text-xs mt-1 ${
-                          routingLean.value === opt.id ? "" : "text-[var(--text-secondary)]"
+                          routingShare.value === opt.id ? "" : "text-[var(--text-secondary)]"
                         }`}
                       >
                         {opt.hint}
@@ -1208,32 +1087,49 @@ export default component$(() => {
                     </button>
                   ))}
                 </div>
-                <p class="text-xs text-[var(--text-muted)] mb-5">
-                  Tip: pausing a model on the Offline Models page also removes it
-                  from the Auto pool.
-                </p>
 
-                {/* Health questions: always answered on the device; this
-                    picks WHICH installed model answers them. Starts as the
-                    first model downloaded; installing a medical specialist
-                    asks once whether to switch (never a silent hijack). */}
-                {installedChatModels.value.length > 0 && (
+                    <RoutingBreakdown />
+                    <div class="border-t border-[var(--border-subtle)] my-5" />
+                  </>
+                ) : (
                   <>
-                    <h4 class="text-base font-semibold text-[var(--text-primary)]">
-                      Health questions
-                    </h4>
-                    <p class="text-sm text-[var(--text-secondary)] mt-1 mb-2">
-                      Health questions stay on your device. This chooses which
-                      model answers them - a medical model gives more grounded
-                      health answers when you have one.
-                      {onlineEntitled.value &&
-                        " Choosing an online model is possible too: each health question then asks before anything leaves your device."}
-                    </p>
-                    <div class="relative inline-block mb-2">
+                    <RoutingOwnHardware lean={routingLean} setLean$={setLean} server={serverConnected.value} />
+                    <div class="border-t border-[var(--border-subtle)] my-5" />
+                  </>
+                )}
+
+                {/* One list of jobs, chat and project work. Recommended
+                    names must match the router's DEFAULT_* ids in router.rs
+                    (they are read from it: routing_defaults). */}
+                <RoutingJobs
+                  entitled={onlineEntitled.value}
+                  projects={buildInstalled.value}
+                  server={serverConnected.value}
+                  hasLocal={installedChatModels.value.length > 0}
+                  dial={routingShare.value}
+                  recommended={routingDefaults.value}
+                  chatModels={onlineModels}
+                  searchModels={onlineSearchModels}
+                  toolModels={onlineAgentModels}
+                >
+                  {/* Health questions: answered on the device unless the
+                      person chooses otherwise; this picks WHICH model
+                      answers them. Installing a medical specialist asks
+                      once whether to switch (never a silent hijack). */}
+                  {installedChatModels.value.length > 0 && (
+                    <div q:slot="health" data-testid="job-health" class="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-6 py-3.5 border-t border-[var(--border-subtle)]">
+                      <div class="flex-1 min-w-0">
+                        <div class="text-sm font-semibold text-[var(--text-primary)]">Health questions</div>
+                        <div class="text-xs text-[var(--text-secondary)] mt-0.5">
+                          Stay on your own hardware unless you choose otherwise. A medical model gives more grounded answers when you have one
+                        </div>
+                      </div>
+                      <div class="shrink-0 sm:w-[21rem]">
+                    <div class="relative">
                       <button
                         type="button"
                         onClick$={() => { medicalPickerOpen.value = !medicalPickerOpen.value; }}
-                        class="flex items-center justify-between gap-2 min-w-[16rem] px-3 py-2 rounded-xl text-sm bg-[var(--bg-main)] text-[var(--text-primary)] border border-[var(--border-subtle)] hover:opacity-90 focus:outline-none"
+                        class="flex items-center justify-between gap-2 w-full min-h-[44px] px-3.5 py-2 rounded-xl text-sm bg-[var(--bg-main)] text-[var(--text-primary)] border border-[var(--border-subtle)] hover:opacity-90 focus:outline-none"
                       >
                         <span class="truncate">
                           {medicalModel.value.startsWith("online:")
@@ -1247,7 +1143,7 @@ export default component$(() => {
                       {medicalPickerOpen.value && (
                         <>
                           <div class="fixed inset-0 z-40" onClick$={() => { medicalPickerOpen.value = false; }} />
-                          <div class="absolute left-0 top-full mt-1 min-w-[16rem] max-h-64 overflow-y-auto z-50 rounded-lg bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] shadow-xl py-1">
+                          <div class="absolute right-0 top-full mt-1 w-full max-h-64 overflow-y-auto z-50 rounded-lg bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] shadow-xl py-1">
                             <div class="px-3 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                               On your device
                             </div>
@@ -1299,7 +1195,7 @@ export default component$(() => {
                       )}
                     </div>
                     {medicalModel.value.startsWith("online:") && (
-                      <p class="text-xs text-[var(--text-muted)] mb-5">
+                      <p class="text-xs text-[var(--text-muted)] mt-1">
                         {medicalOnlineAlwaysSig.value ? (
                           <>
                             Sending health questions online without asking
@@ -1322,240 +1218,46 @@ export default component$(() => {
                         )}
                       </p>
                     )}
-                    {!medicalModel.value.startsWith("online:") && <span class="block mb-3" />}
-                  </>
-                )}
-
-                {serverConnected.value && (
-                  <div class="mt-5" data-testid="routing-your-server">
-                    <h4 class="text-base font-semibold text-[var(--text-primary)]">Your server</h4>
-                    <p class="text-xs text-[var(--text-secondary)] mt-1">
-                      Who answers when a question stays on your own hardware. Auto compares the models
-                      here with the ones on your server. If the server stops answering, work carries on here.
-                    </p>
-                    <ServerPrefRow storageKey="chatServerPref" title="Chat" />
-                    {buildInstalled.value && <ServerPrefRow storageKey="projectServerPref" title="Project work" />}
-                  </div>
-                )}
-
-                <div class="border-t border-[var(--border-subtle)] my-5" />
-
-                {/* Online routing: only OFFERED with a plan - a door line
-                    otherwise (settings already made keep working; billing is
-                    enforced per request). */}
-                <h3 class="text-lg font-semibold text-[var(--text-primary)]">
-                  Online models
-                </h3>
-                {!onlineEntitled.value ? (
-                  <p class="text-sm text-[var(--text-secondary)] mt-1">
-                    With a plan, Auto - Online and Offline sends a question
-                    online when an online model answers it better, and keeps
-                    the rest on your device. Plans are an optional paid
-                    service; everything offline stays free.{' '}
-                    <a href="/online-models" class="text-[var(--text-link)] hover:underline">See online models</a>
-                  </p>
-                ) : (
-                <>
-                <p class="text-sm text-[var(--text-secondary)] mt-1">
-                  Only for AIs set to "Auto - Online and Offline". Health
-                  questions always stay on your device, and "Offline Only" AIs
-                  never go online.
-                </p>
-                {/* The one online dial. */}
-                <h4 class="text-base font-semibold text-[var(--text-primary)] mt-5">
-                  How much goes online
-                </h4>
-                <p class="text-sm text-[var(--text-secondary)] mt-1 mb-3">
-                  {shareRecent.value && shareRecent.value.total >= 5
-                    ? `About ${Math.round((10 * shareRecent.value.online) / shareRecent.value.total)} in 10 of your recent questions went online.`
-                    : "Where an ordinary question is answered. Questions that need the live web always go online; health questions never do."}
-                </p>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-5">
-                  {[
-                    { id: "frontier", label: "Online-first", hint: "Online unless a model of yours is better for the question" },
-                    { id: "balanced", label: "Balanced", hint: "Your own hardware answers when it is as good" },
-                    { id: "hard", label: "Hard and up-to-date only", hint: "Online for hard questions and ones that need the live web. The rest stays on your own hardware" },
-                    { id: "local", label: "Local-first", hint: "Online only for the live web; hard questions stay home" },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      data-testid={`dial-${opt.id}`}
-                      onClick$={() => setShare(opt.id as "frontier" | "balanced" | "hard" | "local")}
-                      class={`text-left rounded-xl p-3 border transition-colors ${
-                        routingShare.value === opt.id
-                          ? "bg-[var(--bg-button-primary)] text-[var(--text-button-primary)] border-[var(--border-subtle)]"
-                          : "bg-[var(--bg-main)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:opacity-90"
-                      }`}
-                      aria-pressed={routingShare.value === opt.id}
-                    >
-                      <div class="font-semibold text-sm">{opt.label}</div>
-                      <div
-                        class={`text-xs mt-1 ${
-                          routingShare.value === opt.id ? "" : "text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {opt.hint}
                       </div>
-                    </button>
-                  ))}
-                </div>
+                    </div>
+                  )}
+                  {onlineEntitled.value && <AutoRoutingModels />}
+                </RoutingJobs>
 
-                <RoutingBreakdown />
-
-                {/* Per-slot online model picks. Escalation itself has no
-                    toggle: choosing online-offline mode IS the consent to go
-                    online when it helps (auto:Offline is the never-online
-                    choice). Recommended names must match the router's
-                    DEFAULT_* ids in router.rs. */}
-                <h4 class="text-base font-semibold text-[var(--text-primary)] mt-5">
-                  Online models by job
-                </h4>
-                <p class="text-sm text-[var(--text-secondary)] mt-1 mb-1">
-                  When a question goes online, these are the models that take
-                  it. Recommended picks are chosen for each job; change them if
-                  you'd rather use a different one. Your downloaded models are
-                  set under Offline models above.
-                </p>
-                <OnlineModelPicker
-                  label="Everyday questions"
-                  hint="Frontier quality at the lowest price - most questions"
-                  recommended={recName("everyday")}
-                  storageKey="routingOnlineEveryday"
-                  selected={onlineEveryday}
-                  models={onlineModels}
-                />
-                <OnlineModelPicker
-                  label="Hard questions"
-                  hint="Deep reasoning, tricky code, complex math"
-                  recommended={
-                    recName("hard_code") === recName("hard_general")
-                      ? recName("hard_code")
-                      : `${recName("hard_code")} for technical, ${recName("hard_general")} otherwise`
-                  }
-                  storageKey="routingOnlineHard"
-                  selected={onlineHard}
-                  models={onlineModels}
-                />
-                <OnlineModelPicker
-                  label="Needs current information"
-                  hint="Searches the live web and cites sources"
-                  recommended={recName("fresh")}
-                  storageKey="routingOnlineFresh"
-                  selected={onlineFresh}
-                  models={onlineModels}
-                />
-                <AutoRoutingModels />
-                {/* Attachments: one control with one meaning - the standing
-                    answer to "may my documents and images go to online
-                    models?". Off (default): the router keeps attachment turns
-                    on your device, and picking an online model by hand asks
-                    first. On: the router may route them online when that is
-                    better, with no per-turn ask. */}
+                {onlineEntitled.value ? (
+                  <>
                 <div class="mt-5 mb-5">
                   <SettingToggle
                     title="Send attachments to online models"
                     checked={allowAttachmentsOnline}
                     onToggle$={toggleAttachmentsOnline}
                   >
-                    Off: a question with an image or document attached stays on
-                    your device, even for an "Auto - Online and Offline" AI, and
-                    choosing an online model yourself asks before anything
-                    leaves. On: online models may be used for attachments when
-                    they'd do a better job, without asking each time. Offline
-                    AIs never send anything anywhere.
+                    Off: a question with a picture or document stays on your
+                    own hardware, and choosing an online model yourself asks
+                    first. On: Auto may send it online when that would do a
+                    better job.
                   </SettingToggle>
                 </div>
 
-                {buildInstalled.value && (
+                    <div class="border-t border-[var(--border-subtle)] my-5" />
+                    <RoutingOwnHardware lean={routingLean} setLean$={setLean} server={serverConnected.value} />
+                  </>
+                ) : (
                   <>
                     <div class="border-t border-[var(--border-subtle)] my-5" />
-                    <h4 class="text-base font-semibold text-[var(--text-primary)]">
-                      Project work online
-                    </h4>
-                    <p class="text-sm text-[var(--text-secondary)] mt-1 mb-3">
-                      Only models that can drive tools are used, and a session
-                      never changes model midway. Online, these take it; a
-                      helper that searches the project runs on this computer
-                      when a capable model fits (below).
+                    {/* Online routing: only OFFERED with a plan - a door
+                        line otherwise (settings already made keep working;
+                        billing is enforced per request). */}
+                    <h3 class="text-lg font-semibold text-[var(--text-primary)]">
+                      Online models
+                    </h3>
+                    <p class="text-sm text-[var(--text-secondary)] mt-1">
+                      With a plan, Auto can send a question online when an
+                      online model answers it better, and keeps the rest
+                      here. Plans are optional. Everything offline stays free.{' '}
+                      <a href="/online-models" class="text-[var(--text-link)] hover:underline">See online models</a>
                     </p>
-                    <OnlineModelPicker
-                      label="Agent work on projects"
-                      hint="The agent, and the helpers it hands file changes, builds and tests to - only models that can drive tools are listed"
-                      recommended={recName("agent")}
-                      storageKey="routingOnlineAgent"
-                      selected={onlineAgent}
-                      models={onlineAgentModels}
-                    />
-                    <OnlineModelPicker
-                      label="Planning"
-                      hint="The helper that plans before changes: it reads the project and writes the plan, and changes nothing"
-                      recommended={recName("plan")}
-                      selected={onlinePlanning}
-                      storageKey="routingOnlinePlanning"
-                      models={onlineAgentModels}
-                    />
-                    {/* Cost levers - both mirrored to the Rust-readable
-                        store; the router reads them at session start. */}
-                    <label class="flex items-start gap-3 mt-4 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={projectDeviceSubagents.value}
-                        onChange$={async (_, el) => {
-                          projectDeviceSubagents.value = el.checked;
-                          localStorage.setItem("routingProjectDeviceSubagents", el.checked ? "1" : "0");
-                          try {
-                            const { Store } = await import("@tauri-apps/plugin-store");
-                            const store = await Store.load("settings.json");
-                            await store.set("routingProjectDeviceSubagents", el.checked ? "1" : "0");
-                            await store.save();
-                          } catch { /* store mirror is best-effort */ }
-                        }}
-                        class="rounded mt-0.5"
-                      />
-                      <span>
-                        <span class="block text-sm text-[var(--text-primary)]">
-                          Do project work on this device when a model here can
-                        </span>
-                        <span class="block text-xs text-[var(--text-muted)]">
-                          The online model plans and leads. Searching and reading,
-                          and with a stronger model the file changes, builds and
-                          tests, run on this device or your own server when a
-                          capable model runs comfortably there - free and private.
-                          Otherwise they use the session's online model. Takes
-                          effect next project open.
-                        </span>
-                      </span>
-                    </label>
-                    <label class="flex items-start gap-3 mt-3 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={projectThrifty.value}
-                        onChange$={async (_, el) => {
-                          projectThrifty.value = el.checked;
-                          localStorage.setItem("routingProjectThrifty", el.checked ? "1" : "0");
-                          try {
-                            const { Store } = await import("@tauri-apps/plugin-store");
-                            const store = await Store.load("settings.json");
-                            await store.set("routingProjectThrifty", el.checked ? "1" : "0");
-                            await store.save();
-                          } catch { /* store mirror is best-effort */ }
-                        }}
-                        class="rounded mt-0.5"
-                      />
-                      <span>
-                        <span class="block text-sm text-[var(--text-primary)]">
-                          Keep whole project sessions on this device when possible
-                        </span>
-                        <span class="block text-xs text-[var(--text-muted)]">
-                          When a capable model fits your hardware, project
-                          sessions stay fully on-device - slower, but free and
-                          private. Otherwise they go online as usual.
-                        </span>
-                      </span>
-                    </label>
                   </>
-                )}
-                </>
                 )}
 
                 <div class="border-t border-[var(--border-subtle)] my-5" />

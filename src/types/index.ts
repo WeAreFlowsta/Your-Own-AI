@@ -103,8 +103,12 @@ export interface UpdateUserAiData {
   sampling?: { temperature?: number; topP?: number; minP?: number; repeatPenalty?: number };
 }
 
-/** The AI's resting length lean — a soft default, not a cap. */
-export type LengthDisposition = 'conversational' | 'balanced' | 'thorough';
+/** The AI's Response Length. Shown as Auto, Short and Detailed. Auto is
+ *  stored as 'balanced'; 'conversational' (the default until 0.9.8, when it
+ *  was shown as Short) is read as Auto too, so nothing stored is rewritten
+ *  and a device on an earlier release still reads every value. A Short
+ *  chosen from 0.9.8 on is 'short'. See `lengthSetting`. */
+export type LengthDisposition = 'conversational' | 'balanced' | 'short' | 'thorough';
 
 /** What kind of answer this one turn is. Drives the thinking/structure ceremony.
  *  Set by the sparkle action (explicit) → classifier (optional) → 'chat'. */
@@ -190,7 +194,7 @@ export interface Message {
   liveOffer?: boolean;
   /** Project work on a model this computer runs gave up (steps went red, or it answered a question
    *  about the folder without reading it): the one line above the composer with the way up. */
-  projectOffer?: { text: string; bigger?: string; plan: boolean };
+  projectOffer?: { text: string; bigger?: string; plan: boolean; get?: { filename: string; label: string; sizeGb: number } };
   /** An AI pinned to an online model that failed before its first word: the
    *  error line offers this model, from another provider, one tap away. */
   altModel?: { model: string; name: string };
@@ -421,6 +425,9 @@ export interface AgentPermission {
   /** The edit shown as a real diff (collapsed preview + "show all"). */
   diff?: AgentActionDiff;
   locations?: string[];
+  /** The command is nothing but a download from this one site (the app
+   *  read it, strictly): the card can offer to stop asking for the site. */
+  downloadHost?: string;
   options: { optionId: string; name: string; kind?: string }[];
   state: 'pending' | 'answered' | 'expired';
   /** One-line receipt after answering, e.g. "Allowed: npm install - once". */
