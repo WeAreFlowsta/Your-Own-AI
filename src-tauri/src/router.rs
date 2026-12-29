@@ -1941,16 +1941,46 @@ async fn local_can_hold(app: &AppHandle, need: u64) -> bool {
 
 /// An online model whose context holds `need` tokens: the user's slot pick
 /// when it does, else the best general pick among those that do.
-async fn pick_online_holding(app: &AppHandle, need: u64, task: &str, pref: Option<&str>) -> Option<String> {
-    let models = routing_models_now(app, &[pref]).await?;
-    let roomy: Vec<crate::flowsta::OnlineModel> = models
-        .into_iter()
-        .filter(|m| m.context_window >= need)
-        .collect();
+async fn pick_online_holding(app: &AppHandle, need: u64, task: &str, difficulty: &str, hard: Option<&str>, everyday: Option<&str>) -> Option<String> {
+    let models = routing_models_now(app, &[hard, everyday]).await?;
+    select_online_holding(&models, need, task, difficulty, hard, everyday)
+}
+
+/// The online model for a turn too long for any model on this device
+/// (pure). Length is not difficulty: the Everyday model takes it when its
+/// window holds the turn, and the Hard chooser only when the question was
+/// judged hard or nothing cheaper holds it (every long message went to the
+/// Hard model, the audit of 2026-12-29).
+pub(crate) fn select_online_holding(
+    models: &[crate::flowsta::OnlineModel],
+    need: u64,
+    task: &str,
+    difficulty: &str,
+    hard: Option<&str>,
+    everyday: Option<&str>,
+) -> Option<String> {
+    let roomy: Vec<crate::flowsta::OnlineModel> = models.iter().filter(|m| m.context_window >= need).cloned().collect();
     if roomy.is_empty() {
         return None;
     }
-    select_online(&roomy, task, false, pref)
+    if difficulty != "hard" {
+        if let Some(m) = select_online_everyday(&roomy, everyday) {
+            return Some(m.id);
+        }
+    }
+    select_online(&roomy, task, false, hard)
+}
+
+/// Whether a follow-up keeps the online model that answered the turn
+/// before (pure). A search model keeps its follow-ups (they need the live
+/// web too) and so does the Everyday model (nothing is cheaper). Any other
+/// model - the Hard pick, or one the person asked for once with "Try this
+/// answer online" - keeps only a turn with no subject of its own ("tell me
+/// more", "why?"). "And what is the capital of France?" is a new question:
+/// it is routed afresh, and comes back to the Hard model only when it is
+/// judged hard itself (the audit of 2026-12-29).
+pub(crate) fn followup_keeps_model(query: &str, prev_is_search: bool, prev_is_everyday: bool) -> bool {
+    prev_is_search || prev_is_everyday || crate::memory_prompt::has_no_subject(query)
 }
 
 async fn pick_online(app: &AppHandle, task: &str, fresh: bool, pref: Option<&str>) -> Option<String> {
@@ -1992,6 +2022,15 @@ async fn inherit_followup(
             // The same model when it is still there; else the slot for the
             // previous task (a search model stays a search model).
             let same = prev.model.as_deref().and_then(by_id);
+            if let Some(kept) = same.as_deref() {
+                let bare = |id: &str| id.strip_prefix("online:").unwrap_or(id).to_string();
+                let is_search = models.iter().find(|m| m.id == kept).is_some_and(is_search_model);
+                let is_everyday = pick_online_everyday(app, picks.everyday.as_deref()).await.is_some_and(|(id, _)| bare(&id) == bare(kept));
+                if !followup_keeps_model(query, is_search, is_everyday) {
+                    log::info!("[router] a follow-up with a subject of its own, after a stronger model - routing afresh");
+                    return None;
+                }
+            }
             let model = match same {
                 Some(m) => m,
                 None => {
@@ -3185,7 +3224,7 @@ async fn route_core(
         if let Some(need) = turn_tokens {
             let need = (need as u64).saturating_add(REPLY_ROOM_TOKENS as u64);
             if !known_not_entitled && !local_can_hold(app, need).await {
-                if let Some(model) = pick_online_holding(app, need, task, hard_pref()).await {
+                if let Some(model) = pick_online_holding(app, need, task, difficulty, hard_pref(), picks.everyday.as_deref()).await {
                     log::info!("[router] ~{need} tokens is more than any model here holds - online");
                     return Ok(RouteResult {
                         think: None,
@@ -3871,6 +3910,44 @@ mod tests {
             om("gpt-5.6-terra", "GPT-5.6 Terra", "balanced flagship", None),
             om("sonar", "Sonar", "Perplexity search", Some(0.005)),
         ]
+    }
+
+    /// Spending: these name the model. An everyday turn that lands on the
+    /// Hard model fails here.
+    #[test]
+    fn a_long_message_takes_the_everyday_model_unless_it_is_hard() {
+        let mut models = catalog();
+        models.push(om("gpt-6-luna", "GPT-6 Luna", "fast everyday model", None));
+        for m in models.iter_mut() {
+            m.context_window = 400_000;
+        }
+        let hard = Some("online:gpt-6.3-astra");
+        let pick = |difficulty: &str| select_online_holding(&models, 150_000, "general", difficulty, hard, None);
+        assert_eq!(pick("easy").as_deref(), Some("online:gpt-6-luna"));
+        assert_eq!(pick("medium").as_deref(), Some("online:gpt-6-luna"));
+        assert_eq!(pick("").as_deref(), Some("online:gpt-6-luna"), "an unjudged long message is not a hard one");
+        assert_eq!(pick("hard").as_deref(), Some("online:gpt-6.3-astra"));
+        // The Everyday model's window is too small: the Hard model holds it.
+        for m in models.iter_mut().filter(|m| m.id != "online:gpt-6.3-astra") {
+            m.context_window = 100_000;
+        }
+        assert_eq!(select_online_holding(&models, 150_000, "general", "easy", hard, None).as_deref(), Some("online:gpt-6.3-astra"));
+        // Nothing holds it.
+        assert_eq!(select_online_holding(&models, 900_000, "general", "easy", hard, None), None);
+    }
+
+    #[test]
+    fn a_new_question_after_a_hard_answer_does_not_keep_the_hard_model() {
+        // After the Hard model (neither search nor Everyday).
+        assert!(followup_keeps_model("tell me more", false, false));
+        assert!(followup_keeps_model("why?", false, false));
+        assert!(followup_keeps_model("can you explain that again", false, false));
+        assert!(!followup_keeps_model("and what is the capital of France?", false, false));
+        assert!(!followup_keeps_model("what about the second proof?", false, false));
+        assert!(!followup_keeps_model("and for 12 people?", false, false));
+        // A search model keeps its follow-ups; so does the Everyday model.
+        assert!(followup_keeps_model("and in Sydney?", true, false));
+        assert!(followup_keeps_model("and what is the capital of France?", false, true));
     }
 
     #[test]

@@ -784,6 +784,30 @@ pub(crate) fn follow_up_query(previous: Option<&str>, question: &str) -> Option<
 /// the reply listed four conversations in which the person had said it).
 /// A word outside the list, a number or a name makes it a question of
 /// its own.
+/// A greeting, a thank-you or a goodbye and nothing else ("Good morning!",
+/// "thanks, that's all for now"). It asks nothing, so memory is not
+/// searched for it: "Good morning!" sat above the related floor beside a
+/// past exchange about morning opening hours, and the reply to a thank-you
+/// brought up a delivery change nobody had asked about (the memory
+/// conversations run, 2026-12-29). Every word must be one of these and one
+/// must be the greeting or the thanks itself: "Good morning, what time do
+/// we open on Saturdays?" is a question and is searched.
+pub(crate) fn only_courtesy(message: &str) -> bool {
+    const ANCHOR: [&str; 20] = [
+        "hi", "hello", "hey", "hiya", "howdy", "morning", "afternoon", "evening", "night", "goodnight", "thanks", "thank", "cheers", "bye", "goodbye", "welcome", "appreciated", "appreciate", "ta", "greetings",
+    ];
+    const AROUND: [&str; 49] = [
+        "a", "again", "all", "and", "are", "awesome", "back", "cool", "day", "doing", "for", "good", "got", "great", "have", "help", "how", "i", "i'm", "is", "it", "later", "lot", "lovely", "much", "nice", "now", "ok",
+        "okay", "well", "perfect", "see", "so", "soon", "that", "that's", "the", "there", "this", "to", "today", "very", "you", "your", "really", "am", "that'll", "be", "everything",
+    ];
+    let low = message.to_lowercase().replace('\u{2019}', "'");
+    if low.chars().any(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    !words.is_empty() && words.len() <= 10 && words.iter().any(|w| ANCHOR.contains(w)) && words.iter().all(|w| ANCHOR.contains(w) || AROUND.contains(w))
+}
+
 pub(crate) fn has_no_subject(question: &str) -> bool {
     const CARRY_ON: [&str; 96] = [
         "a", "about", "again", "ahead", "all", "also", "an", "and", "another", "any", "anything", "are", "bit", "but", "can", "carry", "come", "continue", "could", "deeper", "detail", "details", "did",
@@ -872,6 +896,12 @@ async fn found_beside(
     }
     if !stores_open {
         return not_run(WhyNot::VaultLocked);
+    }
+    // A greeting or a thank-you asks nothing: nothing is searched for it
+    // and nothing is put beside it.
+    if only_courtesy(&input.question) {
+        log::info!("[memory] a greeting or a thank-you: not searched");
+        return (None, None, Vec::new(), None);
     }
     // What was said a moment ago in another conversation is found too: the
     // search waits, briefly, for a turn just recorded here to be read.
@@ -1373,6 +1403,12 @@ mod tests {
     fn a_message_with_no_subject_of_its_own_is_told_from_a_question() {
         for m in ["tell me more please", "Tell me more.", "tell me a little more please", "why is that?", "go on", "and then?", "ok, what else?", "Can you explain that a bit more?", "what does that mean", "really?", "it\u{2019}s interesting, continue"] {
             assert!(has_no_subject(m), "{m}");
+        }
+        for m in ["Good morning!", "thanks, that's all for now", "Hi there", "Thank you so much, have a great day", "ok thanks", "Good night", "hello, how are you doing today?", "Thanks for your help"] {
+            assert!(only_courtesy(m), "{m}");
+        }
+        for m in ["Good morning, what time do we open on Saturdays?", "thanks, and the morning delivery?", "thanks, and the morning one?", "What did we decide this morning?", "Thanks. Now the price for 12 loaves", "morning shift", "tell me more", "Is it good?", ""] {
+            assert!(!only_courtesy(m), "{m}");
         }
         for m in ["Who prepares this data", "and the 700c tubes, who supplies those?", "tell me more about the Japan trip", "why is the sky blue?", "what did we decide on 12 March?", "and Priya?", "", "  ", "?"] {
             assert!(!has_no_subject(m), "{m}");

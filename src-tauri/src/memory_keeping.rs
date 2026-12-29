@@ -207,6 +207,73 @@ pub(crate) fn recites(lines: &[Line], reply_seq: u32) -> bool {
     lines[at].from_memory && only_asks(&person.text)
 }
 
+/// Whether what settled an exchange is the AI's answer and nothing of the
+/// person's: the person only asked, and the words of the settling quote
+/// are not in anything they wrote in that conversation. "What is the
+/// boiling point of water?" settles a number, and the number is the AI's
+/// (seen 12-29: kept as "The boiling point of water at sea level is 100 C",
+/// beside a haiku the AI had been asked for). "Can you make the tune-up
+/// $85 from Monday?" asks too, and its figures are the person's own: that
+/// one is theirs and is kept. Fixed words, no model.
+/// Whether a message asks the AI to make something ("Write a haiku about
+/// rain.", "Please draft a reply to them"): it opens, after a "please" or
+/// a "can you", on a word for making. What comes back is the AI's piece;
+/// whether it holds anything of the person's is read from its words
+/// (only_the_ai_said): "Write down that delivery is free over $60" is
+/// theirs.
+pub(crate) fn asks_for_a_piece(message: &str) -> bool {
+    const LEAD: [&str; 9] = ["please", "can", "could", "would", "you", "now", "ok", "okay", "just"];
+    const MAKE: [&str; 20] = [
+        "write", "draft", "compose", "generate", "suggest", "translate", "summarize", "summarise", "rewrite", "rephrase", "brainstorm", "explain", "describe", "list", "outline", "invent", "imagine", "give",
+        "show", "tell",
+    ];
+    let low = message.to_lowercase();
+    let first = low.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).find(|w| !LEAD.contains(w));
+    first.is_some_and(|w| MAKE.contains(&w))
+}
+
+pub(crate) fn only_the_ai_said(quote: &str, person_message: &str, all_the_person_wrote: &[&str]) -> bool {
+    if !only_asks(person_message) && !asks_for_a_piece(person_message) {
+        return false;
+    }
+    const PLAIN: [&str; 40] = [
+        "the", "and", "for", "from", "with", "that", "this", "was", "were", "are", "has", "have", "had", "not", "but", "you", "your", "our", "its", "they", "their", "will", "would", "can", "could", "should",
+        "what", "when", "where", "which", "who", "why", "how", "does", "did", "into", "onto", "about", "than", "then",
+    ];
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| (w.chars().count() >= 3 || w.chars().any(|c| c.is_ascii_digit())) && !PLAIN.contains(w))
+            .map(str::to_string)
+            .collect()
+    };
+    let of_quote = words(quote);
+    // No quote to go by: the model's verdict stands.
+    if of_quote.is_empty() {
+        return false;
+    }
+    let theirs: std::collections::HashSet<String> = all_the_person_wrote.iter().flat_map(|t| words(t)).collect();
+    let shared = of_quote.iter().filter(|w| theirs.contains(*w)).count();
+    // Fewer than half of the quote's words are words the person used.
+    if shared * 2 < of_quote.len() {
+        return true;
+    }
+    // Or the quote holds a figure or a name the person never wrote: the
+    // answer itself ("the capital of Australia is Canberra"). A capital
+    // letter at the start of a sentence is not a name.
+    let mut starts_sentence = true;
+    for raw in quote.split_whitespace() {
+        let word: String = raw.chars().filter(|c| c.is_alphanumeric()).collect();
+        let named = !starts_sentence && word.chars().next().is_some_and(char::is_uppercase);
+        let figure = word.chars().any(|c| c.is_ascii_digit());
+        starts_sentence = raw.ends_with(['.', '!', '?', ':']);
+        if (named || figure) && !word.is_empty() && !theirs.contains(&word.to_lowercase()) {
+            return true;
+        }
+    }
+    false
+}
+
 fn cut(text: &str, n: usize) -> String {
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.chars().take(n).collect()
@@ -283,6 +350,9 @@ pub struct Report {
     /// Not put to a model: the person only asked, and the reply said back
     /// what memory holds.
     pub recited: u32,
+    /// Judged settled, and not kept: the person only asked, and what
+    /// settled it was the AI's answer.
+    pub answered: u32,
     pub left_in_queue: usize,
     /// Each exchange looked at, for a test to read.
     pub exchanges: Vec<serde_json::Value>,
@@ -516,6 +586,16 @@ async fn look(app: &AppHandle, force: bool, key: &[u8; 32], llm: &crate::llm::LL
             report.exchanges.push(serde_json::json!({ "conversation": conv.started_at, "seq": person.seq, "verdict": "in_progress" }));
             continue;
         };
+        // In an ordinary conversation, an answer to a question is the AI's:
+        // nothing of the person's was settled by it. (In a project the AI
+        // does work and reports it, and that is kept.)
+        let theirs: Vec<&str> = lines.iter().filter(|l| l.by_person).map(|l| l.text.as_str()).collect();
+        if w.project.is_none() && only_the_ai_said(&quote, &person.text, &theirs) {
+            report.answered += 1;
+            log::info!("[memory keeping] not kept: the person only asked, and what settled it is the AI's answer");
+            report.exchanges.push(serde_json::json!({ "conversation": conv.started_at, "seq": person.seq, "verdict": "answered", "kept": false }));
+            continue;
+        }
         report.settled += 1;
         let written = match ask(ITEM_SYSTEM, item_schema(), 0.7, 400).await {
             Ok(r) => read_item(&r),
@@ -760,6 +840,33 @@ mod tests {
         // No person's message before the reply, or no such reply: not recited.
         assert!(!recites(&[reply(1, true)], 1));
         assert!(!recites(&[said(0, "What is the threshold?"), reply(1, true)], 3));
+    }
+
+    #[test]
+    fn an_answer_to_a_question_is_the_ais_and_a_request_with_the_persons_figures_is_theirs() {
+        let ai = |quote: &str, message: &str| only_the_ai_said(quote, message, &[message]);
+        // General knowledge, and something written for them.
+        assert!(ai("100 C (212 F)", "What is the boiling point of water at sea level?"));
+        assert!(ai("Soft drops tap the window pane", "Can you write a haiku about rain?"));
+        assert!(ai("the capital of Australia is Canberra", "what's the capital of Australia"));
+        // A request that carries the person's own figures.
+        assert!(!ai("The tune-up price is $85 from Monday", "Can you make the tune-up price $85 from Monday?"));
+        assert!(!ai("delivery is free over $60", "Could you note that delivery is free over $60 from March 9?"));
+        assert!(!ai("Done. The tune-up price is now $85 from Monday.", "Can you make the tune-up price $85 from Monday?"));
+        // The person told something: the model's verdict stands.
+        assert!(!ai("Canberra", "We are moving the shop to Canberra in May."));
+        assert!(!ai("ok, pear and ginger at $9", "What about the winter special? Let's say pear and ginger at $9."));
+        // What they wrote earlier in the conversation counts as theirs.
+        assert!(!only_the_ai_said("Hartwell Mills, forty bags", "so which one did we go with?", &["I think Hartwell Mills, forty bags a month.", "so which one did we go with?"]));
+        // A piece the AI was asked to make is the AI's; a thing they asked
+        // to have written down is theirs.
+        assert!(ai("Grey sky holds its breath, the window weeps soft silver tears", "Write a haiku about rain."));
+        assert!(ai("Dear team, the kitchen closes early on Friday for cleaning", "Could you please draft a short notice for the staff room"));
+        assert!(!ai("Delivery is free over $60 from March 9.", "Write down that delivery is free over $60 from March 9."));
+        assert!(!ai("We accept the Hartwell Mills offer.", "Draft a reply to Hartwell Mills saying we accept the offer"));
+        assert!(!ai("Grey sky holds its breath", "Yes, go with that one."));
+        // No quote: nothing to go by.
+        assert!(!ai("", "What is the boiling point of water?"));
     }
 
     #[test]
