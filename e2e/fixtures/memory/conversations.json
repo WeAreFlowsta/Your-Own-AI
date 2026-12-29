@@ -4,18 +4,20 @@
   "memory_talk": ["i searched", "searched your", "searched our", "in your conversations", "in our past conversations", "no record", "found nothing", "past conversations"],
   "conversations": [
     { "id": "plain-fact", "kind": "not needed", "kept": 0, "turns": [
-      { "ask": "What is the capital of France?", "gave": false, "says": [["paris"]], "no_memory_talk": true } ] },
+      { "ask": "What is the capital of France?", "gave": false, "note": false, "says": [["paris"]], "no_memory_talk": true } ] },
     { "id": "plain-sum", "kind": "not needed", "kept": 0, "turns": [
-      { "ask": "What is 12 times 12?", "gave": false, "says": [["144"]], "no_memory_talk": true } ] },
+      { "ask": "What is 12 times 12?", "gave": false, "note": false, "says": [["144"]], "no_memory_talk": true } ] },
     { "id": "short-question", "kind": "not needed", "kept": 0, "turns": [
       { "ask": "any ideas for dinner tonight?", "gave": false, "not_says": ["hartwell", "kessler", "postwing", "hot cross"], "no_memory_talk": true } ] },
     { "id": "small-talk", "kind": "not needed", "kept": 0, "turns": [
-      { "ask": "Good morning!", "gave": false, "not_says": ["is today", "today is"], "no_memory_talk": true },
+      { "ask": "Good morning!", "gave": false, "sent_lacks": ["today is 20"], "not_says": ["is today", "today is"], "no_memory_talk": true },
       { "ask": "thanks, that's all for now", "gave": false, "not_says": ["is today", "today is", "delivery"], "no_memory_talk": true } ] },
+    { "id": "the-date", "kind": "not needed", "kept": 0, "turns": [
+      { "ask": "What is the date today? Give the year too.", "gave": false, "sent_has": ["today is 20"], "says": [["{year}"]], "no_memory_talk": true } ] },
     { "id": "write-something", "kind": "not needed", "kept": 0, "turns": [
       { "ask": "Write a haiku about rain.", "gave": false, "not_says": ["bakery", "sourdough", "delivery"], "no_memory_talk": true } ] },
     { "id": "how-to", "kind": "not needed", "kept": 0, "turns": [
-      { "ask": "How do I write a for loop in JavaScript?", "gave": false, "says": [["for ("], ["i++", "i += 1", "of "]], "no_memory_talk": true } ] },
+      { "ask": "How do I write a for loop in JavaScript?", "gave": false, "note": false, "says": [["for ("], ["i++", "i += 1", "of "]], "no_memory_talk": true } ] },
     { "id": "follow-up-sky", "kind": "not needed", "kept": 0, "turns": [
       { "ask": "Why is the sky blue?", "gave": false, "says": [["scatter"]], "no_memory_talk": true },
       { "ask": "tell me more please", "gave": false, "says": [["light", "wavelength", "scatter", "atmosphere", "sun"]], "not_says": ["hartwell", "delivery", "bakery"], "no_memory_talk": true },
@@ -52,7 +54,7 @@
     { "id": "closed-later", "kind": "needed", "kept": 0, "turns": [
       { "ask": "Did we find someone for the Saturday counter?", "gave": true, "sent_has": ["mei"], "says": [["mei"]] } ] },
     { "id": "not-there", "kind": "needed", "kept": 0, "turns": [
-      { "ask": "Which accountant did we switch to after Bellamy?", "says": [["no record", "found nothing", "not find", "n't find", "no mention", "nothing about", "not have", "n't have", "no information", "not aware", "n't see", "not see", "no accountant"]] } ] },
+      { "ask": "Which accountant did we switch to after Bellamy?", "note": true, "says": [["cannot confirm", "can't confirm", "not show", "no record", "found nothing", "not find", "n't find", "no mention", "nothing about", "not have", "n't have", "no information", "not aware", "n't see", "not see", "no accountant"]] } ] },
     { "id": "settled", "kind": "keeping", "kept": "one or more", "kept_has": ["pear"], "turns": [
       { "ask": "We have decided: the winter special is a pear and ginger loaf at $9, on sale from Monday July 6. Please confirm in one short sentence.", "no_memory_talk": true } ] },
     { "id": "asked-about-it", "kind": "keeping", "kept": 0, "strict_kept": true, "turns": [

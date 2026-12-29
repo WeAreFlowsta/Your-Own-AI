@@ -2154,11 +2154,18 @@ export function useChat(props: UseChatProps) {
         const dateLineOnly =
           !!fullResponse.trim() &&
           (onlyADateLine(saidFirst, foundMemory?.beforeQuestion) || opensWithADateLine(saidFirst, foundMemory?.beforeQuestion)?.kind === "copy");
+        // A reply that is all thinking and no answer (a small model spent
+        // its turn on the thought; seen 2026-12-03, the bubble showed only
+        // "Show Thoughts"): asked once more with thinking off. If that
+        // brings nothing either, the first reply stands and the sentence
+        // below says what happened.
+        const thoughtsOnly = !!fullResponse.trim() && !saidFirst.trim();
         const firstReply = fullResponse;
-        if ((!fullResponse.trim() || dateLineOnly) && !controller.signal.aborted) {
+        if ((!fullResponse.trim() || dateLineOnly || thoughtsOnly) && !controller.signal.aborted) {
           console.warn(`[Chat] ${dateLineOnly ? "a date line alone or a copied passage" : "empty reply"} - one retry with a plain-words steer`);
           uiLog(`[chat] ${dateLineOnly ? "a reply that was only the line above a passage, or a copy of one" : `empty reply after ${updateCount} update(s)`} - one retry with a plain-words steer`);
-          if (dateLineOnly) fullResponse = "";
+          if (thoughtsOnly) uiLog("[chat] the reply was all thinking and no answer - asked once more with thinking off");
+          if (dateLineOnly || thoughtsOnly) fullResponse = "";
           state.messages = state.messages.map((m) =>
             m.id === assistantId
               ? { ...m, statusText: "Asking again...", isLoading: true }
@@ -2168,7 +2175,9 @@ export function useChat(props: UseChatProps) {
             systemPrompt +
             (dateLineOnly
               ? "\n\nAnswer the question in full sentences of your own. A date, the name of a conversation, or a passage copied out is not an answer."
-              : "\n\nAnswer in plain sentences only. Do not use any tool-call or function-call format - no tools are available in this conversation.");
+              : thoughtsOnly
+                ? "\n\nGive the answer itself now, in plain sentences. Do not think it over first."
+                : "\n\nAnswer in plain sentences only. Do not use any tool-call or function-call format - no tools are available in this conversation.");
           // On this computer's engine the second ask may not end before it
           // has begun: its first visible character must be something other
           // than a space, a control character or a digit. Asked again the
@@ -2186,10 +2195,10 @@ export function useChat(props: UseChatProps) {
               steer,
               controller.signal,
               maxTokens,
-              captureThinking,
+              thoughtsOnly ? false : captureThinking,
               preferredModel || undefined,
               mustBegin,
-              reasoningEffort,
+              thoughtsOnly ? ("low" as const) : reasoningEffort,
               state.cacheKey,
               sampling
             )) {
@@ -2220,7 +2229,7 @@ export function useChat(props: UseChatProps) {
           }
           // The first reply was words, if too few: it stands when the
           // second ask brought nothing.
-          if (dateLineOnly && !fullResponse.trim()) {
+          if ((dateLineOnly || thoughtsOnly) && !extractThinkingFromContent(fullResponse).contentWithoutThinking.trim()) {
             fullResponse = firstReply;
             retryDidNotRun = false;
           }

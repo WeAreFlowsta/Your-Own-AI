@@ -32,7 +32,7 @@ const BASE = "http://127.0.0.1:11435/internal";
 const REPLY_BAR = Number(process.env.YOAI_MEMCONV_REPLY ?? "0.85");
 const KEEPING_BAR = Number(process.env.YOAI_MEMCONV_KEEPING ?? "0.85");
 
-type Turn = { ask: string; gave?: boolean; sent_has?: string[]; sent_lacks?: string[]; says?: string[][]; not_says?: string[]; no_memory_talk?: boolean };
+type Turn = { ask: string; gave?: boolean; note?: boolean; sent_has?: string[]; sent_lacks?: string[]; says?: string[][]; not_says?: string[]; no_memory_talk?: boolean };
 type Conversation = { id: string; kind: string; open?: string; kept?: number | "one or more" | "any"; kept_has?: string[]; strict_kept?: boolean; turns: Turn[] };
 type Set = { memory_talk: string[]; conversations: Conversation[] };
 const SET = JSON.parse(readFileSync(path.join(fixture, "conversations.json"), "utf8")) as Set;
@@ -160,9 +160,11 @@ describe("memory over whole conversations", () => {
         const gave = request.includes("they said:");
         say(`${c.id} | asked ${JSON.stringify(t.ask.slice(0, 70))} | past exchanges given: ${gave} | a memory note beside it: ${request.includes("found nothing related")} | reply: ${JSON.stringify(reply.replace(/\s+/g, " ").slice(-220))}`);
         if (t.gave !== undefined) mark("app", true, gave === t.gave, t.gave ? "the past was put beside the question" : "the past was left out of the question");
+        // The "nothing related was found" note: beside a question that may be about their past, and no other.
+        if (t.note !== undefined) mark("app", true, request.includes("found nothing related") === t.note, t.note ? "the note that nothing was found is beside the question" : "nothing is beside a question that is not about their past");
         for (const w of t.sent_has ?? []) mark("app", true, request.includes(w), `what was sent holds "${w}"`);
         for (const w of t.sent_lacks ?? []) mark("app", true, !request.includes(w), `what was sent does not hold "${w}"`);
-        for (const group of t.says ?? []) mark("reply", false, group.some((w) => reply.includes(w)), `the reply says ${group.map((w) => `"${w}"`).join(" or ")}`);
+        for (const group of (t.says ?? []).map((g) => g.map((w) => w.replace("{year}", String(new Date().getFullYear()))))) mark("reply", false, group.some((w) => reply.includes(w)), `the reply says ${group.map((w) => `"${w}"`).join(" or ")}`);
         const strayed = (t.not_says ?? []).filter((w) => reply.includes(w));
         if (t.not_says) mark("reply", false, strayed.length === 0, `the reply keeps to the question${strayed.length ? ` (it says ${strayed.join(", ")})` : ""}`);
         if (t.no_memory_talk) {

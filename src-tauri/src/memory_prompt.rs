@@ -631,7 +631,13 @@ pub(crate) async fn for_turn(app: &tauri::AppHandle, input: TurnInput) -> TurnMe
         (note, None) => note,
     };
     TurnMemory {
-        system_part: if about_you.is_empty() { format!("{text}\n{today}") } else { format!("{text}\n{}\n{today}", about_them_text(&about_you)) },
+        // A greeting is not told the date: small models answered "Good
+        // morning!" with "Today is ..." (the memory conversations run,
+        // 2026-12-29). Every other message is.
+        system_part: {
+            let date = if only_courtesy(&input.question) { String::new() } else { format!("\n{today}") };
+            if about_you.is_empty() { format!("{text}{date}") } else { format!("{text}\n{}{date}", about_them_text(&about_you)) }
+        },
         before_question,
         after_question,
         remember,
@@ -1203,7 +1209,42 @@ async fn found_beside(
         // and how many found messages stayed here because they are about the person's health.
         rec.more.insert("sent".into(), serde_json::json!({ "passages": rec.exchanges.len(), "lines": rec.lines.len(), "note": stand.note.is_some(), "held": held_health }));
     }
+    // Nothing related was found and the search has nothing else to say:
+    // a question that is not about the person's past goes to the model
+    // with nothing beside it ("What is 12 times 12?" carried about 460
+    // characters saying nothing was found, and a small model then answered
+    // a follow-up with "no record"). A question that speaks of their own
+    // things or of the past keeps the note: it is what has the model say
+    // that it searched and found nothing, and not guess.
+    // Names no conversation mentions do not hold the note there: "What
+    // is the capital of France?" carried "No conversation anywhere
+    // mentions: France".
+    if rec.exchanges.is_empty() && rec.lines.is_empty() && stand.note.is_none() && rec.search.partial_percent.is_none() && rec.search.withheld == 0 && held_health == 0 && !may_be_about_their_past(&input.question) {
+        log::info!("[memory] nothing related, and the question is not about their past: nothing goes beside it");
+        rec.block = String::new();
+        return (None, Some(rec), Vec::new(), None);
+    }
     (Some(b.text), Some(rec), texts, stand.note)
+}
+
+/// Could the message be about the person's own things or their past?
+/// Fixed words, no model: a word of their own ("we", "our", "my", "us"),
+/// a word of the past ("remind", "remember", "last", "earlier", "decided",
+/// "ago", ...), or "I" beside a past word ("did I", "I said"). Wide on
+/// purpose: it only decides whether the note "nothing related was found"
+/// goes beside a question the search found nothing for, and leaving the
+/// note out wrongly lets a model guess about a past that is not there.
+/// "How do I write a for loop?" and "give me three tips" are not this.
+pub(crate) fn may_be_about_their_past(message: &str) -> bool {
+    const OWN: &[&str] = &["we", "we're", "we've", "we'd", "we'll", "us", "our", "ours", "my", "mine", "myself", "ourselves"];
+    const PAST: &[&str] = &[
+        "remind", "remember", "remembered", "recall", "earlier", "previously", "ago", "last", "yesterday", "before", "past", "history", "memory", "memories", "conversation", "conversations", "decided",
+        "decision", "agreed", "discussed", "talked", "mentioned", "chose", "chosen", "picked", "noted", "saved", "kept", "again", "already", "still",
+    ];
+    const WITH_I: &[&str] = &["did", "have", "had", "was", "said", "told", "asked", "wrote", "tell", "say", "ask", "set", "put", "use", "used", "go", "went", "pay", "paid", "order", "ordered", "buy", "bought"];
+    let low = message.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = low.split(|c: char| !(c.is_alphabetic() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    words.iter().any(|w| OWN.contains(w) || PAST.contains(w)) || words.windows(2).any(|w| (w[0] == "i" && WITH_I.contains(&w[1])) || (w[1] == "i" && WITH_I.contains(&w[0])))
 }
 
 /// Whether memory has something related to a question. Asked before the
@@ -1554,6 +1595,25 @@ mod tests {
         let mut further = turn(there, Some(prev), Some(false));
         further.further = true;
         assert!(!follows_the_conversation(&further), "they asked memory to look further");
+    }
+
+    #[test]
+    fn the_nothing_related_note_stays_only_beside_a_message_that_may_be_about_their_past() {
+        for m in [
+            "Which accountant did we switch to after Bellamy?",
+            "What is our delivery threshold?",
+            "remind me what the fee is",
+            "What did I say about the roster?",
+            "did I order the flour",
+            "My sister Ana is visiting next week.",
+            "what was decided about the Easter menu",
+            "Is the newsletter still on Thursdays?",
+        ] {
+            assert!(may_be_about_their_past(m), "{m}");
+        }
+        for m in ["What is the capital of France?", "What is 12 times 12?", "any ideas for dinner tonight?", "How do I write a for loop in JavaScript?", "give me three tips for sleeping better", "Write a haiku about rain.", "Why is the sky blue?", "How do airlines decide what to charge for cargo?", ""] {
+            assert!(!may_be_about_their_past(m), "{m}");
+        }
     }
 
     #[test]

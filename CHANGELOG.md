@@ -78,6 +78,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **An answer the AI gave is not kept as something you said.** A fact it answered with, or a piece it wrote for you, could be kept as a memory item. Memory keeps what you decided or told it. A plain question about the world, or a thank-you, no longer leaves an item behind either.
 - **A follow-up stays with the conversation.** After a question that had nothing to do with your past ("How do airlines price cargo?"), a follow-up such as "and who sets the threshold for free delivery there?" could be given an old conversation of yours that shared its words, and the reply mixed the two. A follow-up that points back at the conversation now gets memory only when the question before it did.
 - **An export says what memory did.** Under each reply, a conversation export lists what memory gave it (the day and message of each past exchange and how close it was, never its text) and what was kept from the exchange.
+- **A plain question goes to the model plain.** Once memory held anything, every question carried a note saying nothing related was found, even "What is 12 times 12?", and a small model could answer a follow-up with "no record". The note now goes only with a question that may be about your own things or your past, where it keeps the model from guessing.
+- **A greeting is not told the date.** Small models sometimes answered "Good morning!" with today's date. Every other message still gets it.
+- **A reply that is all thinking is asked again.** A small model could spend its whole turn thinking and leave no answer. The app now asks once more with thinking off, and you see the answer.
 
 ### Online models
 - **Mistral Large 4** is in the online catalog: Mistral AI's flagship, based in France, with our requests run inside the EU. It reads pictures and has a 1M context.
