@@ -14,7 +14,7 @@
 //
 // Online turns run on GPT-6 Luna except the news turns (the search model).
 // Timings go to e2e/shots/routing-conversation.json.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { SHOTS } from "../../wdio.conf";
 import { shot, invoke, waitForChat, ask, lastReply, resetAiModels } from "../models/_helpers";
@@ -23,6 +23,9 @@ import { cheapPicks, decisions, haveIdentity, logBetween, onlineRequests, setAiM
 type Want = "device" | "online" | "fresh" | "inherit";
 type Turn = { q: string; want: Want };
 type Row = { turn: number; q: string; want: Want; side: string; model: string; reason: string; ttftMs: number; totalMs: number; loads: number; webFetches: number };
+
+type Report = { id: string; reported: string; what: string; dial: string; turns: Turn[]; last_reason_has?: string; last_reply_matches?: string; no_memory_given?: boolean };
+const REPORTS = (JSON.parse(readFileSync(resolve(import.meta.dirname ?? ".", "../../fixtures/routing/reports.json"), "utf8")) as { reports: Report[] }).reports;
 
 const report: Record<string, Row[] | Record<string, unknown>> = {};
 const save = () => writeFileSync(resolve(SHOTS, "routing-conversation.json"), JSON.stringify(report, null, 2));
@@ -188,4 +191,23 @@ describe("routing in real conversations", () => {
     ]);
     expect(judge(rows)).toEqual([]);
   });
+
+  // Faults reported from real use, each replayed with real answers
+  // (e2e/fixtures/routing/reports.json: a new report is a new row there).
+  for (const r of REPORTS) {
+    it(`a report (${r.reported}): ${r.id}`, async function () {
+      if (!ready) this.skip();
+      this.timeout(1_200_000);
+      const fromIso = new Date().toISOString();
+      const rows = await converse(`report-${r.id}`, key, "auto:online-offline", r.dial, r.turns);
+      expect(judge(rows)).toEqual([]);
+      const last = rows[rows.length - 1];
+      if (r.last_reason_has) expect(last.reason).toContain(r.last_reason_has);
+      if (r.last_reply_matches) expect(((await lastReply())?.text ?? "").toLowerCase()).toMatch(new RegExp(r.last_reply_matches));
+      if (r.no_memory_given) {
+        const given = logBetween(fromIso, new Date().toISOString()).filter((l) => /\[memory\] searched for the turn/.test(l) && !/ 0 of 0 related given/.test(l));
+        expect(given).toEqual([]);
+      }
+    });
+  }
 });

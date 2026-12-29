@@ -1,10 +1,10 @@
 /**
- * Delete all memory: one quiet row at the bottom of Memory, and the dialog
- * it opens. The dialog says what goes and what stays, place by place, and
+ * Delete all memory: the dialog the Memory page's menu opens (the event
+ * `DELETE_ALL_MEMORY_EVENT`). The dialog says what goes and what stays, place by place, and
  * asks for the word DELETE, because this cannot be undone. Nothing here
  * happens unless the person opens it.
  */
-import { component$, useSignal, $ } from '@builder.io/qwik';
+import { component$, useSignal, useVisibleTask$, $ } from '@builder.io/qwik';
 import LiquidMetalButton from '../LiquidMetalButton';
 
 interface Preview {
@@ -12,6 +12,9 @@ interface Preview {
   subjects: number;
   notUsed: number;
 }
+
+/** Sent by the Memory page's menu: open the dialog. */
+export const DELETE_ALL_MEMORY_EVENT = 'yoai-delete-all-memory';
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -74,6 +77,13 @@ export const DeleteAllMemory = component$(() => {
     busy.value = '';
   });
 
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(({ cleanup }) => {
+    const ask = () => void show();
+    window.addEventListener(DELETE_ALL_MEMORY_EVENT, ask);
+    cleanup(() => window.removeEventListener(DELETE_ALL_MEMORY_EVENT, ask));
+  });
+
   const p = preview.value;
   const choice = (on: boolean) =>
     `w-full text-left rounded-xl border px-4 py-3 ${on ? 'border-[var(--bg-button-primary)] bg-[var(--bg-dropdown)]' : 'border-[var(--border-subtle)] hover:border-[var(--border-input)]'}`;
@@ -81,12 +91,6 @@ export const DeleteAllMemory = component$(() => {
 
   return (
     <>
-      <p class="mt-8 text-xs text-[var(--text-muted)]" data-testid="delete-all-row">
-        Memory is in your Vault backup.{' '}
-        <button type="button" class="underline hover:text-[var(--text-secondary)]" data-testid="delete-all-open" onClick$={show}>
-          Delete all memory
-        </button>
-      </p>
       {open.value && (
         <div class="fixed inset-0 z-[70]" data-testid="delete-all-dialog">
           <div class="absolute inset-0 bg-black/60" onClick$={() => !busy.value && (open.value = false)} />

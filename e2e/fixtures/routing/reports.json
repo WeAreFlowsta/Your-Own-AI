@@ -1,0 +1,31 @@
+{
+  "about": "Routing faults reported from real use, each as a conversation the gate replays with real answers (e2e/specs/online/routing-conversation.e2e.ts). A new report is a new row here. want: device | online | fresh (the model that searches) | inherit (the side of the turn before, as a follow-up).",
+  "reports": [
+    {
+      "id": "web-ask-after-device",
+      "reported": "2026-12-29",
+      "what": "The device did not know two names; \"please search the web\" then stayed on the device as a follow-up, with twelve unrelated past exchanges beside it.",
+      "dial": "local",
+      "turns": [
+        { "q": "what is the connection between cubecl and burn", "want": "device" },
+        { "q": "please search the web", "want": "fresh" }
+      ],
+      "last_reason_has": "you asked for a web search",
+      "last_reply_matches": "cubecl|burn",
+      "no_memory_given": true
+    },
+    {
+      "id": "web-ask-other-words",
+      "reported": "2026-12-29",
+      "what": "The same ask in other words, after a question kept home under the most private setting.",
+      "dial": "local",
+      "turns": [
+        { "q": "what is kitsune2 in holochain", "want": "device" },
+        { "q": "can you look it up online?", "want": "fresh" }
+      ],
+      "last_reason_has": "you asked for a web search",
+      "last_reply_matches": "kitsune|holochain",
+      "no_memory_given": true
+    }
+  ]
+}

@@ -66,6 +66,11 @@ describe("deleting memory", () => {
 
     const removedBefore = removedSoFar();
     await browser.url("tauri://localhost/your-memory/");
+    // Delete all memory is in the page's menu, beside its title.
+    await press('[data-testid="memory-menu"]');
+    await (await $('[data-testid="memory-menu-list"]')).waitForDisplayed({ timeout: 15_000 });
+    await shot("memory-menu");
+    expect(await textOf('[data-testid="memory-menu-list"]')).toContain("What an online AI is sent");
     await press('[data-testid="delete-all-open"]');
     await (await $('[data-testid="delete-all-dialog"]')).waitForDisplayed({ timeout: 30_000 });
     await browser.waitUntil(async () => (await textOf('[data-testid="delete-all-counts"]')).includes("All 2 kept items, all 2 subjects"), { timeout: 30_000, timeoutMsg: "the dialog did not count what would go" });
@@ -218,6 +223,9 @@ describe("deleting memory", () => {
     expect(before.conversations).toBeGreaterThanOrEqual(1);
 
     await browser.url("tauri://localhost/your-memory/");
+    // Delete all memory is in the page's menu, beside its title.
+    await press('[data-testid="memory-menu"]');
+    await (await $('[data-testid="memory-menu-list"]')).waitForDisplayed({ timeout: 15_000 });
     await press('[data-testid="delete-all-open"]');
     await (await $('[data-testid="delete-all-dialog"]')).waitForDisplayed({ timeout: 30_000 });
     await press('[data-testid="delete-all-with-conversations"]');

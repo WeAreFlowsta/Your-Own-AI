@@ -40,6 +40,8 @@ pub struct PrevTurn {
     pub web_off: bool,
     /// Memory has something related to this turn's question to give.
     pub memory: bool,
+    /// The turn before was a health question kept on the device.
+    pub health: bool,
 }
 
 /// A short, anaphoric follow-up ("more on that", "why?", "and the second
@@ -782,7 +784,7 @@ pub(crate) fn looks_small_talk(query: &str) -> bool {
 /// both (utils/toolsGate.ts asks this rather than keeping a copy).
 #[tauri::command]
 pub fn live_web_cue(text: String) -> bool {
-    looks_time_sensitive(&text)
+    looks_time_sensitive(&text) || crate::memory_prompt::asks_for_the_web(&text)
 }
 
 fn looks_time_sensitive(query: &str) -> bool {
@@ -2018,9 +2020,18 @@ async fn inherit_followup(
     turn_tokens: Option<u32>,
     prev: &PrevTurn,
     picks: &OnlinePicks,
+    may_go_online: bool,
 ) -> Option<RouteResult> {
     let prev_side = prev.side.as_deref()?;
-    if !is_followup(query) || looks_time_sensitive(query) {
+    // The turn before was answered online, and this one may not be: the
+    // AI was set to Offline Only since, or the plan ended. A follow-up
+    // inherits a side only where that side is still allowed (found by the
+    // promises table, 2026-12-29: "tell me more" after an online turn went
+    // online on an Offline Only AI).
+    if prev_side == "online" && !may_go_online {
+        return None;
+    }
+    if !is_followup(query) || looks_time_sensitive(query) || (!prev.web_off && crate::memory_prompt::asks_for_the_web(query)) {
         return None;
     }
     if let (Some(pv), Some(qv)) = (prev.vec.as_deref(), query_vec) {
@@ -2049,6 +2060,12 @@ async fn inherit_followup(
                 // spend check, 2026-12-29).
                 let web_now = pick_online(app, prev_task, true, picks.fresh.as_deref()).await;
                 let is_search = web_now.as_deref().is_some_and(|w| bare(w) == bare(kept));
+                // The web switch was turned off since: a follow-up does not
+                // stay on the model that searches.
+                if prev.web_off && (is_search || models.iter().find(|m| bare(&m.id) == bare(kept)).is_some_and(is_search_model)) {
+                    log::info!("[router] a follow-up to a search, with the web switch off now - routing afresh");
+                    return None;
+                }
                 let is_everyday = pick_online_everyday(app, picks.everyday.as_deref()).await.is_some_and(|(id, _)| bare(&id) == bare(kept));
                 if !followup_keeps_model(query, is_search, is_everyday) {
                     log::info!("[router] a follow-up with a subject of its own, after a stronger model - routing afresh");
@@ -2908,6 +2925,44 @@ pub async fn online_fallback(
     Some(OnlineFallback { model: id, name, failed_name, reason })
 }
 
+/// The device answered that it does not know (the chat reads that from
+/// the reply's words): the online model that takes the question once. The
+/// model that searches when the AI's web switch is on, since a name the
+/// device has never heard of is most often recent or niche; the Everyday
+/// model when the web is off. None for a person with no plan, and under
+/// the most private setting, where only a question that needs the live
+/// web leaves (the chat does not ask then either).
+#[tauri::command]
+pub async fn online_when_device_did_not_know(
+    app: AppHandle,
+    task: Option<String>,
+    web_off: Option<bool>,
+    online_fresh: Option<String>,
+    online_everyday: Option<String>,
+) -> Option<OnlineFallback> {
+    if store_pref(&app, "onlineEntitled").as_deref() == Some("no") || current_share(&app) == "local" {
+        return None;
+    }
+    let task = task.filter(|t| !t.is_empty()).unwrap_or_else(|| "general".to_string());
+    let searching = if web_off == Some(true) { None } else { pick_online(&app, &task, true, online_fresh.as_deref()).await };
+    let (id, reason) = match searching {
+        Some(id) => (id, DID_NOT_KNOW_SEARCHED),
+        None => (pick_online_everyday(&app, online_everyday.as_deref()).await?.0, DID_NOT_KNOW_ASKED),
+    };
+    let bare = |id: &str| id.strip_prefix("online:").unwrap_or(id).to_string();
+    let name = crate::flowsta::online_catalog()
+        .await
+        .ok()
+        .and_then(|(all, _)| all.iter().find(|m| bare(&m.id) == bare(&id)).map(|m| m.display_name.clone()))
+        .unwrap_or_else(|| bare(&id));
+    log::info!("[router] the device did not know -> {id}");
+    remember_decision(&app, "online-offline", &current_share(&app), &task, "", &id, reason, None);
+    Some(OnlineFallback { model: id, name, failed_name: String::new(), reason: reason.to_string() })
+}
+
+pub(crate) const DID_NOT_KNOW_SEARCHED: &str = "online: your device did not know, so the web was searched";
+pub(crate) const DID_NOT_KNOW_ASKED: &str = "online: your device did not know";
+
 /// The model that takes over a project step when its model did not answer
 /// (pure; see agent_stand_in): the slot's tool-driver among the models not
 /// yet tried in this step - from another provider than the one that just
@@ -3378,6 +3433,9 @@ async fn route_core(
     // explicit user action. Auto - My hardware may still use the user's OWN
     // server: it's their hardware.
     let (medical, health_check_ran) = medical_check(app, query, query_vec, MEDICAL_MARGIN).await;
+    // "Please search the web" straight after a health question is about
+    // that question: it stays home with it.
+    let medical = medical || (prev.health && crate::memory_prompt::only_asks_for_the_web(query));
     let task: &str = if medical { "medical" } else { task };
 
     // The person's own choice of place for this kind of question.
@@ -3416,7 +3474,7 @@ async fn route_core(
         // previous turn's side and task (the mode is the consent; the
         // previous decision was made under the same dial). A turn with a
         // live-web cue of its own is not a follow-up.
-        if let Some(r) = inherit_followup(app, query, query_vec, task, lean, turn_tokens, prev, &picks).await {
+        if let Some(r) = inherit_followup(app, query, query_vec, task, lean, turn_tokens, prev, &picks, !known_not_entitled).await {
             return Ok(r);
         }
         // Fresh: Stage 0 keyword cues, Stage 1 bge-small similarity to
@@ -3444,7 +3502,12 @@ async fn route_core(
         } else {
             false
         };
-        let fresh_why = if cue_confirmed {
+        // The person's own ask for a search ("please search the web")
+        // needs no confirming: it goes to the model that searches, with
+        // the conversation, whatever the question before it was kept on.
+        let fresh_why = if !prev.web_off && crate::memory_prompt::asks_for_the_web(query) {
+            Some("you asked for a web search")
+        } else if cue_confirmed {
             Some("looks like it needs current info")
         } else if !prev.web_off
             && semantic_fresh_score(app, query, query_vec)
@@ -3555,7 +3618,7 @@ async fn route_core(
     // Offline Only: a follow-up stays with the model that answered (a
     // coding thread keeps the coder even when the hint reads "general").
     if mode == "offline" && !medical {
-        if let Some(r) = inherit_followup(app, query, query_vec, task, lean, turn_tokens, prev, &picks).await {
+        if let Some(r) = inherit_followup(app, query, query_vec, task, lean, turn_tokens, prev, &picks, false).await {
             return Ok(r);
         }
     }
@@ -3784,8 +3847,10 @@ pub async fn route_model(
     web_off: Option<bool>,
     // Memory has something related to this question (memory_related).
     memory: Option<bool>,
+    // The turn before was a health question kept on the device.
+    prev_health: Option<bool>,
 ) -> Result<RouteResult, String> {
-    let prev = PrevTurn { side: prev_side, task: prev_task, model: prev_model, vec: prev_vec, web_off: web_off.unwrap_or(false), memory: memory.unwrap_or(false) };
+    let prev = PrevTurn { side: prev_side, task: prev_task, model: prev_model, vec: prev_vec, web_off: web_off.unwrap_or(false), memory: memory.unwrap_or(false), health: prev_health.unwrap_or(false) };
     let picks = OnlinePicks {
         fresh: online_fresh,
         everyday: online_everyday,
@@ -4139,6 +4204,11 @@ mod tests {
         assert_eq!(decision_kind(find("online:gpt-6.3-astra"), "online: a hard question, using a stronger model"), "strong");
         // A model the catalog no longer lists: the decision's own words.
         assert_eq!(decision_kind(None, "online: seems to need up-to-date info"), "search");
+        assert_eq!(decision_kind(None, "online: you asked for a web search"), "search");
+        assert_eq!(decision_kind(None, DID_NOT_KNOW_SEARCHED), "search");
+        assert_eq!(decision_kind(None, DID_NOT_KNOW_ASKED), "everyday");
+        assert!(live_web_cue("please search the web".into()));
+        assert!(!live_web_cue("what the connection to cubecl and burn".into()));
         assert_eq!(decision_kind(None, "online: a hard question, using a stronger model"), "strong");
         assert_eq!(decision_kind(None, "online: continuing the conversation"), "everyday");
     }
