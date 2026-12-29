@@ -53,8 +53,9 @@ describe("importing in one step", () => {
     expect(said).toContain("See them in Conversations");
     expect(said).toContain("See them on the Memory map");
     expect(await (await $('[data-testid="import-read-next"]')).isExisting()).toBe(false);
-    const groups = (await invoke<MapData>("memory_map", { view: null })).groups ?? [];
-    expect(groups.some((g) => g.id === GROUP && g.conversations === 2)).toBe(true);
+    // The Map counts from the list of conversations the app keeps, which is
+    // read again a moment after the card speaks.
+    await browser.waitUntil(async () => ((await invoke<MapData>("memory_map", { view: null })).groups ?? []).some((g) => g.id === GROUP && g.conversations === 2), { timeout: 30_000, interval: 500, timeoutMsg: "the Map never counted the two imported conversations" });
     await shot("import-one-step");
 
     // The two links go where they say.
