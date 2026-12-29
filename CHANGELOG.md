@@ -6,16 +6,16 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 ## [0.9.8] - 2026-12-30
 
 ### Highlights
-- **Updates install on Fedora again**, on Fedora 45 and on Silverblue and other image-based systems. (Updates)
-- **The update notice can be closed**, and a row that said "Installing..." no longer stays on screen. (Updates)
-- **Copy an answer, and export a conversation as plain text.** (Conversations)
-- **Importing from other AI tools is one step**, says where the conversations went, and shows them on the Memory map at once. Imports can be found from Settings. (Conversations)
+- **Routing on one screen, and it does what it says.** Any job can go to an online model, this computer or your own server. Balanced keeps ordinary questions on your own hardware, a new question after a hard one goes back to the everyday model, and when your own hardware does not know, the question is asked online. (Routing)
+- **Memory that stays on the subject.** A reply is given a past conversation only when it relates to the question. Greetings, follow-ups and plain questions are no longer answered from unrelated history. (Memory)
+- **Auto response length.** The app sizes each reply to the question. Response Length is now Auto, Short and Detailed, with "More detail" under a reply. (Replies)
+- **Muse Glimmer 1.5**, Meta's agent-first model, now with picture input, on a newer engine for offline models. (Offline models)
+- **Project permissions that ask once.** A request to run a command is one card, the tick says exactly what it covers, and downloads from a site can be allowed for the whole project. (Projects)
+- **A frontier model can lead a project while your own computer or server does the file changes, builds and tests.** (Projects)
+- **A model for agent work from the first minute**, offered beside your first model where the computer can run it. (Getting started)
 - **Mistral Large 4 online**, from Mistral AI in France and run in the EU. (Online models)
-- **Routing on one screen, and less spent on the strongest model.** Every job can go to an online model, this computer or your own server; a new question after a hard one, and a long message, no longer take the Hard model by default. (Routing)
-- **Auto response length**: the app sizes each reply to the question. Response Length is now Auto, Short and Detailed, and there is "More detail" under a reply. (Replies)
-- **Memory keeps unrelated past conversations out of a reply.** (Memory)
-- **In a project, a frontier model can lead while your own computer or server does the file changes, builds and tests.** (Projects)
-- **A model for agent work from the first minute**, offered beside your first model when the computer has the graphics card and the room for it. (Getting started)
+- **Importing from other AI tools is one step**, and you can copy an answer or export a conversation as plain text. (Conversations)
+- **Updates install on Fedora again**, including Silverblue and other image-based systems, and the update notice can be closed. (Updates)
 
 ### Updates
 - **Updates install on Fedora 45 again.** Fedora's package tool now
