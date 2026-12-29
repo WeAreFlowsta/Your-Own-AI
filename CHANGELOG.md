@@ -11,6 +11,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Copy an answer, and export a conversation as plain text.** (Conversations)
 - **Importing from other AI tools is one step**, says where the conversations went, and shows them on the Memory map at once. Imports can be found from Settings. (Conversations)
 - **Mistral Large 4 online**, from Mistral AI in France and run in the EU. (Online models)
+- **Routing on one screen, and less spent on the strongest model.** Every job can go to an online model, this computer or your own server; a new question after a hard one, and a long message, no longer take the Hard model by default. (Routing)
 - **Auto response length**: the app sizes each reply to the question. Response Length is now Auto, Short and Detailed, and there is "More detail" under a reply. (Replies)
 - **Memory keeps unrelated past conversations out of a reply.** (Memory)
 - **In a project, a frontier model can lead while your own computer or server does the file changes, builds and tests.** (Projects)
@@ -54,6 +55,12 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - A request no longer says "Auto stopped here" while permissions are set to Ask.
 
 ### Routing
+- **Settings, Routing is one screen.** A dial for how much goes online, where your last questions went, and one list, "Where each job runs", closed until you ask for it. Nothing needs changing.
+- **Any job can go to this computer or your own server.** Everyday questions, hard questions, leading a project, reading and searching, and changing files each have Recommended, an online model, This computer and Your server. With no plan the same list covers chat and project work on your own hardware.
+- **Balanced does what it says.** An ordinary question now stays on your own hardware when the model there is as good. Before, only a question with a code or math word in it could stay.
+- **"Your server" for leading a project moves the lead.** The server's best model leads whenever the server answers.
+- **Planning follows the lead.** "Writing a plan first" uses the model that leads unless you choose one for it.
+- **The web search tool uses your pick for current information**, and that pick lists only models that can search.
 - **A new question after a hard one goes back to the everyday model.** A short question asked right after a hard answer stayed on the stronger, dearer model. Only "tell me more" and the like stay with it now.
 - **A long message is not treated as a hard one.** A message too long for this computer went to the Hard model whatever it asked. It goes to the Everyday model when that can hold it.
 - **"Background work is still waiting" can be dismissed.** It stays away while the reason is the same, such as running on battery.
