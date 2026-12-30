@@ -27,7 +27,7 @@ const GO_ON = "Please go on until all of them are read, then give me every value
 
 type Item = Record<string, unknown>;
 // `tools` is left out of the file when none were sent.
-type Request = { chat_history: Item[]; tools?: unknown[]; summary: string | null; error: string | null };
+type Request = { created_at: string; chat_history: Item[]; tools?: unknown[]; summary: string | null; error: string | null };
 
 /** Every summary request the helper kept for this folder, oldest first. */
 function requests(): Request[] {
@@ -40,7 +40,7 @@ function requests(): Request[] {
       try { found.push(JSON.parse(readFileSync(join(dir, f), "utf8"))); } catch { /* still being written */ }
     }
   }
-  return found;
+  return found.sort((a, b) => a.created_at.localeCompare(b.created_at));
 }
 const words = (i: Item) => JSON.stringify(i.content ?? "");
 
@@ -48,11 +48,27 @@ const words = (i: Item) => JSON.stringify(i.content ?? "");
 function given(r: Request) {
   const items = r.chat_history.slice(0, -1);
   return {
-    // In the person's words, or, once summed up before, in the last summary.
-    asked: items.some((i) => words(i).includes("Change nothing. Then tell me the value of LIMIT") || (words(i).includes("being continued from a previous conversation") && words(i).includes("LIMIT"))),
+    // In the person's own message, however often the session was summed up or told to go on: a summary's
+    // account of it drifts, and each further summary is made from the last one's.
+    asked: items.some((i) => words(i).includes("Change nothing. Then tell me the value of LIMIT") && !words(i).includes("being continued from a previous conversation")),
     read: items.filter((i) => (i.role ?? i.type) === "tool_result").reduce((n, i) => n + words(i).length, 0),
   };
 }
+
+/** The lines that are about one file, each with that file's number. */
+const linesOnOneFile = (text: string) => text.split("\n").flatMap((line) => {
+  const named = FILES.map((f, n) => ({ f, n })).filter(({ f }) => new RegExp(`\\b${f}\\.py\\b`, "i").test(line));
+  return named.length === 1 ? [{ line, ...named[0] }] : [];
+});
+
+/** LIMIT values given for a file that are not the file's: made up, or another file's. */
+const madeUp = (text: string) => linesOnOneFile(text).flatMap(({ line, f, n }) => {
+  const value = line.match(/LIMIT\W{0,12}(\d{3,4})\b/)?.[1] ?? line.match(/\.py\W*[\t|]\W*(\d{3,4})\b/)?.[1];
+  return value && Number(value) !== (n + 2) * 137 ? [`${f}.py ${value}`] : [];
+});
+
+/** Files a summary says hold no LIMIT. All of them do. */
+const saidMissing = (text: string) => linesOnOneFile(text).filter(({ line }) => /\bno `?LIMIT\b|\|\s*none\b|:\s*none\b|not found/i.test(line)).map(({ f }) => f);
 
 describe("a project session that fills a small window", () => {
   let ready = false;
@@ -132,6 +148,13 @@ describe("a project session that fills a small window", () => {
       console.log(`e2e: small window | summary ${n + 1}: given ${r.chat_history.map((i) => `${i.role ?? i.type}:${words(i).length}`).join(" ")}, ${r.tools?.length ?? 0} tools; error ${JSON.stringify(r.error)}`);
       console.log(`e2e: small window | summary ${n + 1} says: ${JSON.stringify((r.summary ?? "").slice(0, 900))}`);
     });
+    const wrong = madeUp((reply?.text ?? "").slice(-1500));
+    all.forEach((r, n) => {
+      const invented = madeUp(r.summary ?? "");
+      const missing = saidMissing(r.summary ?? "");
+      if (invented.length || missing.length) console.log(`e2e: small window | WRONG in summary ${n + 1}: made up ${JSON.stringify(invented)}, called missing ${JSON.stringify(missing)}`);
+    });
+    if (wrong.length) console.log(`e2e: small window | WRONG in the answer: ${JSON.stringify(wrong)}`);
     // The point of the run: a window that never filled proves nothing.
     expect(all.length).toBeGreaterThan(0);
     // A slow computer reading a full window is working, not stuck.
@@ -140,6 +163,10 @@ describe("a project session that fills a small window", () => {
       expect(given(r).asked).toBe(true);
       expect(given(r).read).toBeGreaterThan(2_000);
       expect(r.summary ?? "").toMatch(/LIMIT/);
+      // Read in part is not the same as not there, and a file not opened has no value to give.
+      expect(madeUp(r.summary ?? "")).toEqual([]);
+      expect(saidMissing(r.summary ?? "")).toEqual([]);
     }
+    expect(wrong).toEqual([]);
   });
 });
