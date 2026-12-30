@@ -47,6 +47,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **The diagnostic report leaves out what permission requests were for.**
   The command or file name in a request is no longer written to the log,
   and the report blanks it in lines from earlier versions.
+- **The report leaves out whose computer it is.** Crash records from the
+  system could carry your account's name and the computer's name. A long
+  run is also no longer reported as one that ended badly.
 
 ## [0.9.8] - 2026-12-30
 

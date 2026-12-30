@@ -298,9 +298,20 @@ const BAD_RUN_TAIL_LINES: usize = 150;
 /// starting (" line. The newest run is left out when `newest_is_running`
 /// (it is the one writing the report). A run of a version from before runs
 /// said when they close is not judged: it never says, clean or not.
-pub(crate) fn last_bad_run(log: &str, newest_is_running: bool) -> Option<String> {
-    let lines: Vec<&str> = log.lines().collect();
-    let starts: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.contains("Your Own AI ") && l.contains(" starting (")).map(|(i, _)| i).collect();
+///
+/// `next` is the log file written after this one: a file that reaches its
+/// size limit is set aside in the middle of a run, and the run goes on there.
+/// What stands before the first start in `next` belongs to this file's newest
+/// run (a long run was reported as one that ended badly, 2026-12-30).
+pub(crate) fn last_bad_run(log: &str, newest_is_running: bool, next: Option<&str>) -> Option<String> {
+    let is_start = |l: &str| l.contains("Your Own AI ") && l.contains(" starting (");
+    let went_on: Vec<&str> = next.map(|n| n.lines().take_while(|l| !is_start(l)).collect()).unwrap_or_default();
+    // It went on and `next` has no later start: that run is the one writing
+    // the report, or it goes on in a file after `next`.
+    let goes_on_past_next = !went_on.is_empty() && next.is_some_and(|n| !n.lines().any(is_start));
+    let newest_is_running = newest_is_running || goes_on_past_next;
+    let lines: Vec<&str> = log.lines().chain(went_on).collect();
+    let starts: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| is_start(l)).map(|(i, _)| i).collect();
     let mut runs: Vec<&[&str]> = starts.iter().enumerate().map(|(n, &from)| &lines[from..starts.get(n + 1).copied().unwrap_or(lines.len())]).collect();
     if newest_is_running {
         runs.pop();
@@ -323,11 +334,16 @@ fn bad_run_section(app: &AppHandle) -> String {
         Err(e) => return format!("collector failed: {e}"),
     };
     // The live file first (its newest run is this one), then the two before it.
+    let mut next: Option<String> = None;
     for (n, (path, _, _)) in files.iter().take(3).enumerate() {
-        let Ok(content) = std::fs::read_to_string(path) else { continue };
-        if let Some(found) = last_bad_run(&content, n == 0) {
+        let Ok(content) = std::fs::read_to_string(path) else {
+            next = None;
+            continue;
+        };
+        if let Some(found) = last_bad_run(&content, n == 0, next.as_deref()) {
             return format!("in {}\n{}", path.file_name().unwrap_or_default().to_string_lossy(), found);
         }
+        next = Some(content);
     }
     "every recent run closed cleanly (or is from a version that does not say)".to_string()
 }
@@ -490,11 +506,11 @@ fn crash_records() -> String {
             "kernel",
             // _TRANSPORT=kernel, NOT -k: -k means current-boot-only and
             // silently misses every crash from before the last reboot.
-            &["_TRANSPORT=kernel", "--since", "7 days ago", "--no-pager", "-q", "-g", "segfault|traps|oom|out of memory"],
+            &["_TRANSPORT=kernel", "--no-hostname", "--since", "7 days ago", "--no-pager", "-q", "-g", "segfault|traps|oom|out of memory"],
         ),
         (
             "systemd-coredump",
-            &["--since", "7 days ago", "--no-pager", "-q", "-t", "systemd-coredump"],
+            &["--no-hostname", "--since", "7 days ago", "--no-pager", "-q", "-t", "systemd-coredump"],
         ),
     ];
     for (label, args) in &queries {
@@ -660,7 +676,43 @@ fn redact(report: &str) -> String {
             }
         }
     }
-    redact_asked_titles(&redact_pipe_keys(&out))
+    redact_account(&redact_asked_titles(&redact_pipe_keys(&out)))
+}
+
+/// Windows writes who was signed in, and on which computer, into each of its
+/// crash records: the account's name and number and the computer's name. A
+/// Mac's crash report carries a fixed id for the computer.
+fn redact_account(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            let field = line.trim_start();
+            for name in ["User Name:", "User:", "Computer:"] {
+                if field.starts_with(name) {
+                    return format!("{}{name} [redacted]", &line[..line.len() - field.len()]);
+                }
+            }
+            if field.starts_with("\"crashReporterKey\"") {
+                return "\"crashReporterKey\" : [redacted]".to_string();
+            }
+            redact_account_number(line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A Windows account's number (`S-1-5-21-...`), wherever it stands.
+fn redact_account_number(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find("S-1-5-21-") {
+        out.push_str(&rest[..at]);
+        out.push_str("[account]");
+        let after = &rest[at + "S-1-5-21-".len()..];
+        let end = after.find(|c: char| !(c.is_ascii_digit() || c == '-')).unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Versions before 0.9.9 logged what each permission request was for, the
@@ -753,6 +805,18 @@ mod tests {
     }
 
     #[test]
+    fn whose_computer_it_is_stays_out_of_the_report() {
+        let old = "Event[1]\n  Event ID: 1001\n  User: S-1-5-21-1111111111-222222222-3333333333-1001\n  User Name: DESK-1\\sam\n  Computer: Desk-1\n  Description: \nP1: yourowai-llama-server.exe\nfor S-1-5-21-1-2-3-1001, twice";
+        assert_eq!(
+            redact_account(old),
+            "Event[1]\n  Event ID: 1001\n  User: [redacted]\n  User Name: [redacted]\n  Computer: [redacted]\n  Description: \nP1: yourowai-llama-server.exe\nfor [account], twice"
+        );
+        assert_eq!(redact_account("  \"crashReporterKey\" : \"AAAA-BBBB\","), "\"crashReporterKey\" : [redacted]");
+        let log = "[t][app_lib][INFO] Computer use is off";
+        assert_eq!(redact_account(log), log);
+    }
+
+    #[test]
     fn pipe_key_at_end_of_text() {
         let out = redact_pipe_keys("x?k=abc123");
         assert_eq!(out, "x?k=[redacted]");
@@ -784,31 +848,50 @@ mod bad_run_tests {
     #[test]
     fn the_run_before_this_one_that_never_closed_is_shown() {
         let log = [run("0.9.1", true, &["one"], true), run("0.9.1", true, &["two", "the last thing it did"], false), run("0.9.1", true, &["this run"], false)].join("\n");
-        let found = last_bad_run(&log, true).expect("the middle run ended badly");
+        let found = last_bad_run(&log, true, None).expect("the middle run ended badly");
         assert!(found.contains("the last thing it did") && !found.contains("this run") && !found.contains("one\n"), "{found}");
         // Not the run writing the report, even though it has not closed.
-        assert!(last_bad_run(&run("0.9.1", true, &["this run"], false), true).is_none());
+        assert!(last_bad_run(&run("0.9.1", true, &["this run"], false), true, None).is_none());
         // The same file read as a rotated one: its newest run counts.
-        assert!(last_bad_run(&run("0.9.1", true, &["crashed"], false), false).is_some());
+        assert!(last_bad_run(&run("0.9.1", true, &["crashed"], false), false, None).is_some());
     }
 
     #[test]
     fn clean_runs_and_runs_of_an_older_version_are_not_called_bad() {
         let clean = [run("0.9.1", true, &["a"], true), run("0.9.1", true, &["b"], true), run("0.9.1", true, &["now"], false)].join("\n");
-        assert!(last_bad_run(&clean, true).is_none());
+        assert!(last_bad_run(&clean, true, None).is_none());
         // 0.9.0 never said when it closed: nothing can be told from its silence.
         let older = [run("0.9.0", false, &["quit by the person"], false), run("0.9.1", true, &["now"], false)].join("\n");
-        assert!(last_bad_run(&older, true).is_none());
+        assert!(last_bad_run(&older, true, None).is_none());
         // The most recent bad run wins over an older one.
         let two = [run("0.9.1", true, &["first crash"], false), run("0.9.1", true, &["second crash"], false), run("0.9.1", true, &["now"], false)].join("\n");
-        assert!(last_bad_run(&two, true).unwrap().contains("second crash"));
+        assert!(last_bad_run(&two, true, None).unwrap().contains("second crash"));
+    }
+
+    #[test]
+    fn a_run_that_goes_on_in_the_next_file_is_not_called_bad() {
+        let full = run("0.9.8", true, &["the file is full here"], false);
+        let end = format!("[t][app_lib][INFO] more of it\n[t][app_lib][INFO] {RUN_CLOSED}\n");
+        let now = run("0.9.8", true, &["now"], false);
+        // It closed cleanly in the next file.
+        assert!(last_bad_run(&full, false, Some(&format!("{end}{now}"))).is_none());
+        // It is still going there: the run writing the report.
+        assert!(last_bad_run(&full, false, Some("[t][app_lib][INFO] more of it")).is_none());
+        // It ended badly there: its last lines are the ones in the next file.
+        let bad = last_bad_run(&full, false, Some(&format!("[t][app_lib][INFO] its last line\n{now}"))).unwrap();
+        assert!(bad.contains("its last line") && !bad.contains("] now"), "{bad}");
+        // The next file starts with a new run: this one ended where it stops.
+        assert!(last_bad_run(&full, false, Some(&now)).is_some());
+        // An older bad run in the full file is still found.
+        let both = [run("0.9.8", true, &["crashed"], false), full].join("\n");
+        assert!(last_bad_run(&both, false, Some(&format!("{end}{now}"))).unwrap().contains("crashed"));
     }
 
     #[test]
     fn a_long_run_is_cut_to_its_end() {
         let body: Vec<String> = (0..1000).map(|i| format!("line {i}")).collect();
         let refs: Vec<&str> = body.iter().map(String::as_str).collect();
-        let found = last_bad_run(&[run("0.9.1", true, &refs, false), run("0.9.1", true, &["now"], false)].join("\n"), true).unwrap();
+        let found = last_bad_run(&[run("0.9.1", true, &refs, false), run("0.9.1", true, &["now"], false)].join("\n"), true, None).unwrap();
         assert!(found.contains("line 999") && !found.contains("line 100\n"), "its end, not its start");
         assert!(found.lines().count() <= BAD_RUN_TAIL_LINES + 3);
     }
