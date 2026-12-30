@@ -403,18 +403,7 @@ async fn check_once(app: &tauri::AppHandle, data_dir: &Path) -> Result<String, S
         return Ok(format!("{} is out; an MSI install does not update itself", release.version));
     }
     let endpoint = url::Url::parse(&latest_json_url(&channel)).map_err(|e| format!("bad endpoint: {}", e))?;
-    let builder = app.updater_builder();
-    // The plugin finds the app's own file through a canonicalized path, and
-    // on some Windows installs (a drive Windows cannot resolve to a final
-    // path: the same installs where `resource_dir()` fails) that lookup
-    // errors with "cannot find the file" and the updater never starts. The
-    // path the system reports for the running program is given instead.
-    #[cfg(windows)]
-    let builder = match std::env::current_exe() {
-        Ok(exe) => builder.executable_path(exe),
-        Err(_) => builder,
-    };
-    let updater = match builder.endpoints(vec![endpoint]).and_then(|b| b.build()) {
+    let updater = match app.updater_builder().endpoints(vec![endpoint]).and_then(|b| b.build()) {
         Ok(updater) => updater,
         Err(e) => {
             // A newer release is out and this copy cannot fetch it: say so,
@@ -888,6 +877,18 @@ pub async fn restart_to_update(app: tauri::AppHandle, without_backup: Option<boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tauri's lookup of the app's own file is ours (vendor/README.md): with
+    /// the published one, a copy on a Windows drive the system does not list
+    /// never updates. A Tauri update that moves to another version would
+    /// leave the copy unused without a word.
+    #[test]
+    fn the_app_is_built_with_our_copy_of_the_lookup_of_its_own_file() {
+        let lock = include_str!("../Cargo.lock").replace("\r\n", "\n");
+        let entries: Vec<&str> = lock.split("[[package]]").filter(|p| p.contains("name = \"tauri-utils\"\n")).collect();
+        assert_eq!(entries.len(), 1, "more than one tauri-utils: some of Tauri does not use our copy");
+        assert!(!entries[0].contains("source = "), "tauri-utils comes from the registry again: see src-tauri/vendor/README.md");
+    }
 
     #[test]
     fn an_rpm_update_is_installed_without_the_signature_check_rpm_6_fails_it_on() {
