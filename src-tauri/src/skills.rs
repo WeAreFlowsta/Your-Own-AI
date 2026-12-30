@@ -346,7 +346,7 @@ fn install_from(app: &AppHandle, root: &Path, source: SkillSource) -> Result<Str
     }
     copy_dir(root, &dest)?;
     write_sidecar(&dest, &source)?;
-    log::info!("[skills] installed '{name}' from {} ({})", source.kind, source.url.clone().or(source.path.clone()).unwrap_or_default());
+    log::info!("[skills] installed {} from {}", crate::report_scrub::nth("skill", &name), source.kind);
     Ok(name)
 }
 
@@ -540,7 +540,7 @@ pub async fn skills_remove(app: AppHandle, name: String) -> Result<(), String> {
     let dir = skills_dir(&app)?.join(&name);
     if dir.join("SKILL.md").is_file() {
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-        log::info!("[skills] removed '{name}'");
+        log::info!("[skills] removed {}", crate::report_scrub::nth("skill", &name));
     }
     Ok(())
 }
@@ -805,7 +805,7 @@ pub async fn skills_prompt_block(
         .map(|sk| format!("- {}: {}", sk.name, sk.description.chars().take(160).collect::<String>()))
         .collect::<Vec<_>>()
         .join("\n");
-    log::info!("[skills] chat block: {} of {} chosen ({} tokens): {}", used.len(), skills.len(), spent, used.join(", "));
+    log::info!("[skills] chat block: {} of {} chosen ({} tokens): {}", used.len(), skills.len(), spent, used.iter().map(|n| crate::report_scrub::nth("skill", n)).collect::<Vec<_>>().join(", "));
     let block = if bodies.is_empty() {
         format!("This AI has these skills (their full instructions are brought in when a question calls for them):\n{index}")
     } else {
@@ -834,7 +834,7 @@ pub async fn skills_check_update(app: AppHandle, name: String) -> Result<Option<
     {
         Ok(r) => r.json().await.unwrap_or(serde_json::Value::Null),
         Err(e) => {
-            log::warn!("[skills] update check for '{name}' failed: {e}");
+            log::warn!("[skills] update check for {} failed: {e}", crate::report_scrub::nth("skill", &name));
             return Ok(None);
         }
     };

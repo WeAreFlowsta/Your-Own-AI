@@ -435,7 +435,7 @@ pub(crate) async fn resolve_material_from_identity(app: &tauri::AppHandle, data_
         Ok(Some(m)) => Some((m, "this device's Vault")),
         Ok(None) | Err(_) => match fetch_escrow_across(port).await {
             Ok(Some((m, from))) => {
-                log::info!("[escrow] identity material found on another device ({})", from.as_deref().unwrap_or("?"));
+                log::info!("[escrow] identity material found on another device ({})", crate::report_scrub::nth("device", from.as_deref().unwrap_or("?")));
                 Some((m, "another device"))
             }
             Ok(None) => None,

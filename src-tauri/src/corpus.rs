@@ -1217,7 +1217,7 @@ pub async fn corpus_import(
         }
         log::info!(
             "[corpus] {}: {} pieces embedded in {:.1} s{}",
-            name,
+            crate::report_scrub::nth("document", &name),
             vectors.len(),
             embed_started.elapsed().as_secs_f64(),
             if failed.is_some() { " (stopped on an error)" } else { "" }
@@ -1536,7 +1536,7 @@ async fn reread_paths(
         }
         log::info!(
             "[corpus] {}: {} pieces embedded in {:.1} s{}",
-            name,
+            crate::report_scrub::nth("document", &name),
             vectors.len(),
             embed_started.elapsed().as_secs_f64(),
             if failed.is_some() { " (stopped on an error)" } else { "" }
@@ -2097,7 +2097,7 @@ pub(crate) fn restore_folders(app: &AppHandle, key: &[u8; 32], folders: &[Folder
             .filter(|p| p.is_dir())
             .or_else(|| Some(PathBuf::from(&f.path)).filter(|p| p.is_dir()));
         let Some(dir) = here else {
-            log::info!("[corpus] a synced folder from the backup is not on this machine - left out: {}", f.anchor.as_ref().map(|a| format!("{} › {}", a.base, a.rel)).unwrap_or_else(|| f.path.clone()));
+            log::info!("[corpus] a synced folder from the backup is not on this machine - left out: {}", crate::report_scrub::nth("folder", &f.path));
             continue;
         };
         let dir_s = dir.to_string_lossy().to_string();

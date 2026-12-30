@@ -1093,8 +1093,7 @@ pub async fn start_build_agent(
             }
         }
         log::info!(
-            "[agent] model entries for {}: agent ctx {} / planning ctx {} / device workers {} / hands workers {} / web {}",
-            slug,
+            "[agent] model entries: agent ctx {} / planning ctx {} / device workers {} / hands workers {} / web {}",
             agent_ctx,
             plan_ctx,
             device_workers,
@@ -1179,7 +1178,7 @@ pub async fn start_build_agent(
     if !session_mcp.is_empty() {
         log::info!(
             "[agent] MCP servers for this session: {}",
-            session_mcp.iter().filter_map(|v| v["name"].as_str()).collect::<Vec<_>>().join(", ")
+            session_mcp.iter().filter_map(|v| v["name"].as_str()).map(crate::mcp::name_for_the_log).collect::<Vec<_>>().join(", ")
         );
     }
     let reader_app = app_handle.clone();
@@ -1320,8 +1319,7 @@ async fn handle_agent_message(
             };
             if let (true, Some(u)) = (outside, &reader_url) {
                 log::info!(
-                    "[web] gate: {} is not an address the person gave or a page already read - the person decides",
-                    u.chars().take(120).collect::<String>()
+                    "[web] gate: not an address the person gave or a page already read - the person decides"
                 );
             }
             if read_only_own_tool && !outside {
@@ -1378,7 +1376,7 @@ async fn handle_agent_message(
                     _ => false,
                 };
                 if kept {
-                    log::info!("[agent] auto-allowed a download from {host}: the person allowed this site for the project");
+                    log::info!("[agent] auto-allowed a download: the person allowed this site for the project");
                     let _ = app.emit(
                         "agent-permission-auto",
                         &json!({
@@ -1829,7 +1827,7 @@ pub async fn forget_download_site(app_handle: AppHandle, state: State<'_, AgentB
     let Some(folder) = state.folder.lock().await.clone() else { return Ok(Vec::new()) };
     let dir = crate::profile::root(&app_handle)?;
     crate::download_grant::forget(&dir, &folder, &host)?;
-    log::info!("[agent] downloads from {host} are asked about again in this project");
+    log::info!("[agent] downloads from a site are asked about again in this project");
     Ok(crate::download_grant::sites(&dir, &folder))
 }
 
@@ -1849,7 +1847,7 @@ pub async fn respond_agent_permission(
         if *chosen == once {
             if let Some(folder) = state.folder.lock().await.clone() {
                 match crate::download_grant::allow(&crate::profile::root(&app_handle)?, &folder, &host) {
-                    Ok(()) => log::info!("[agent] downloads from {host} are allowed without asking in this project"),
+                    Ok(()) => log::info!("[agent] downloads from a site are allowed without asking in this project"),
                     Err(e) => log::warn!("[agent] the site could not be kept: {e}"),
                 }
             }

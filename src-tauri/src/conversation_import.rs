@@ -2160,7 +2160,7 @@ pub async fn import_archive_adopt(
         "[import] adopted {} conversation(s) from {} into {}",
         written,
         archive.source,
-        ai_name
+        crate::report_scrub::nth("AI", &ai_name)
     );
     // The page that started this may be long gone - the done event lets
     // whoever is mounted now refresh and kick the episodic summaries.

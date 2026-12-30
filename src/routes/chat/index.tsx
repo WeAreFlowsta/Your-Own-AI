@@ -784,9 +784,9 @@ export default component$(() => {
           dynamicModelOptions.value.find((o) => o.id === target.aiId) ??
           selectedAi.value;
         selectedAi.value = ai;
-        uiLog(`resume ${who} "${(target.title ?? "").slice(0, 40)}" -> ${ai.label} (matched by ${
+        uiLog(`resume ${who}: its AI is matched by ${
           ai.aiConfig?.agentPubKey === target.agentKey ? "agent key" : ai.id === target.aiId ? "AI id" : "current AI"
-        })`);
+        }`);
         // AWAITED: resetChat is a lazy closure. Unawaited, its first call
         // after launch loads its chunk while the transcript read (tens of
         // ms) completes - the reset then lands AFTER the messages and wipes
@@ -977,7 +977,7 @@ export default component$(() => {
             }
           }
           if (!note) break;
-          if (!waited) uiLog(`resume ${who}: waiting - ${note.what} ${note.then}`);
+          if (!waited) uiLog(`resume ${who}: waiting - ${note.partial ? "part of it is here" : "nothing of it is here yet"}`);
           waited = true;
           arrivalNote.value = note;
           resumeState.value = "arriving";
@@ -2343,12 +2343,12 @@ export default component$(() => {
       // Mid-turn: the small model is still at it - stop it, wait for the
       // turn to close, then the same question on the new model.
       if (chatState.isLoading) {
-        uiLog(`[project] ${ai.label} now on ${model}; stopping the turn to ask again`);
+        uiLog(`[project] the AI is now on ${model}; stopping the turn to ask again`);
         await cancelTurn$();
         for (let i = 0; i < 60 && chatState.isLoading; i++) await new Promise((r) => setTimeout(r, 250));
         if (chatState.isLoading) return;
       } else {
-        uiLog(`[project] ${ai.label} now on ${model}; asking again`);
+        uiLog(`[project] the AI is now on ${model}; asking again`);
       }
       await resendAgentLast$();
       return;
@@ -2368,7 +2368,7 @@ export default component$(() => {
         return;
       }
       selectedAi.value = { ...ai, aiConfig: { ...ai.aiConfig, model: "auto:online-offline" } };
-      uiLog(`[live] ${ai.label} now Auto - Online and Offline; asking again`);
+      uiLog(`[live] the AI is now Auto - Online and Offline; asking again`);
     }
     if (target === "web-on") {
       // The switch itself, then the same question again with the web.
