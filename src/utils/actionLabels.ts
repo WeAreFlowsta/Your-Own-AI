@@ -530,3 +530,10 @@ export function refusedForRoom(text: string | undefined): boolean {
   return !!text && /exceeds the available context size/i.test(text);
 }
 
+/** The turn ended because a reply ran out of room every time it was tried:
+ *  what a person reads in place of the helper's "truncated by max_tokens".
+ *  Null for any other error. */
+export function outOfRoomWords(text: string | undefined): string | null {
+  if (!text || !/truncated by max_tokens|max_tokens_truncation/i.test(text)) return null;
+  return "The reply was too long for this model's context, so the turn stopped. The steps already finished are kept. Ask for a smaller part, or give the model more context in its Performance settings on the Offline Models page.";
+}

@@ -19,6 +19,11 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   for. The notes are now made from your request, the work so far and the
   latest results, and your earlier requests stay in the session word for
   word. This comes with a new Projects helper, fetched with the update.
+- **A long file no longer sends the work in circles.** When a reply ran
+  into the end of a 16k or 32k context, the turn stopped with "truncated
+  by max_tokens", or the model was told its request was malformed and
+  wrote the same long file again. The session now makes room, says what
+  happened, and has the file written in parts.
 - **A file that was only partly read says so.** When a long result is cut
   to fit, the AI is told it has to read that file again, not that the
   rest is missing.
