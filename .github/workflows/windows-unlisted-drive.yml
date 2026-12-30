@@ -1,0 +1,110 @@
+name: Windows, an install on a drive the system does not list
+
+# A drive can have a letter and open files as usual while Windows' mount
+# manager does not list it. Tauri could not find the app's own file there, so
+# the app never updated itself (src-tauri/vendor/README.md). This runs a real
+# update on such a drive, from an earlier version to the released one: the
+# published 0.9.7 must fail to start its updater (it proves the drive is of
+# that kind), and the same version built from this tree must update itself.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-unlisted-drive]
+  pull_request:
+    paths:
+      - 'src-tauri/vendor/**'
+      - '.github/workflows/windows-unlisted-drive.yml'
+      - '.github/scripts/unlisted-drive.ps1'
+
+permissions:
+  contents: read
+
+env:
+  FROM: 0.9.7
+
+jobs:
+  published:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the drive
+        shell: pwsh
+        run: .github/scripts/unlisted-drive.ps1 make
+      - name: Install the published version there
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$env:FROM" -R $env:GITHUB_REPOSITORY -p '*-Windows-Setup.exe' -O setup.exe
+          Start-Process .\setup.exe -ArgumentList '/S', '/D=X:\Apps\Your Own AI' -Wait
+          Get-ChildItem 'X:\Apps\Your Own AI' | Select-Object Name, Length
+      - name: Its updater does not start
+        shell: pwsh
+        run: |
+          .github/scripts/unlisted-drive.ps1 run -exe 'X:\Apps\Your Own AI\your-own-ai.exe' -until 'the updater did not start'
+
+  this-tree:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build it as the earlier version
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The programs beside the app come from the published install below.
+          mkdir -p src-tauri/bin src-tauri/binaries
+          for n in bin/yourowai-llama-server binaries/yourowai-holochain binaries/yourowai-lair-keystore binaries/yourowai-holochain-07 binaries/yourowai-lair-keystore-07; do
+            touch "src-tauri/${n}-x86_64-pc-windows-msvc.exe"
+          done
+          now=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          sed -i "0,/^version = \"$now\"/s//version = \"$FROM\"/" src-tauri/Cargo.toml
+          sed -i "/^name = \"app\"$/{n;s/.*/version = \"$FROM\"/}" src-tauri/Cargo.lock
+          npm ci
+          npx tauri build --bundles nsis --config "{\"version\":\"$FROM\"}"
+          ls src-tauri/target/release/bundle/nsis
+      - name: Make the drive
+        shell: pwsh
+        run: .github/scripts/unlisted-drive.ps1 make
+      - name: Install the published version there, with this tree's app
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v$env:FROM" -R $env:GITHUB_REPOSITORY -p '*-Windows-Setup.exe' -O setup.exe
+          $built = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe).FullName
+          Start-Process $built -ArgumentList '/S', "/D=$env:RUNNER_TEMP\built" -Wait
+          Start-Process .\setup.exe -ArgumentList '/S', '/D=X:\Apps\Your Own AI' -Wait
+          Copy-Item "$env:RUNNER_TEMP\built\your-own-ai.exe" 'X:\Apps\Your Own AI\your-own-ai.exe' -Force
+          Get-ChildItem 'X:\Apps\Your Own AI' | Select-Object Name, Length
+      - name: It downloads the released version
+        shell: pwsh
+        run: |
+          .github/scripts/unlisted-drive.ps1 run -exe 'X:\Apps\Your Own AI\your-own-ai.exe' -until 'ready: installs at' -never 'the updater did not start' -minutes 15
+      - name: Closed, it installs it and opens again
+        shell: pwsh
+        run: |
+          $app = Get-Process your-own-ai
+          $app.CloseMainWindow()
+          $new = $null
+          foreach ($i in 1..60) {
+            Start-Sleep 5
+            $lines = Get-ChildItem "$env:APPDATA\com.solar.yourowai", "$env:LOCALAPPDATA\com.solar.yourowai" -Recurse -Filter 'Your Own AI*.log' -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName }
+            $new = $lines | Where-Object { $_ -match 'Your Own AI \S+ starting' -and $_ -notmatch "Your Own AI $([regex]::Escape($env:FROM)) starting" } | Select-Object -First 1
+            if ($new) { break }
+          }
+          $lines | Where-Object { $_ -match '\[update\]|\[exit\]|starting' }
+          if (-not $new) { $lines | Select-Object -Last 40; throw 'the new version did not open' }
+          $file = (Get-Item 'X:\Apps\Your Own AI\your-own-ai.exe').VersionInfo.ProductVersion
+          "OPENED: $new; the file on the drive is $file"
+          if ($file -eq $env:FROM) { throw 'the file on the drive is still the old version' }

@@ -150,3 +150,7 @@ block2 = "0.6"
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"
 
+# tauri-utils with one change: the app finds its own file on a Windows drive
+# the system does not list (vendor/README.md has the why).
+[patch.crates-io]
+tauri-utils = { path = "vendor/tauri-utils" }
