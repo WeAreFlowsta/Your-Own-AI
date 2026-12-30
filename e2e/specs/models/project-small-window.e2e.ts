@@ -124,10 +124,12 @@ describe("a project session that fills a small window", () => {
 
   it("sums up from what was asked and what was read", async function () {
     if (!ready) this.skip();
-    this.timeout(3_600_000);
+    this.timeout(7_200_000);
     await ask(REQUEST);
     // A summary made from nothing ends the wait: the rest of the turn adds nothing.
-    const ended = () => browser.waitUntil(async () => requests().some((r) => !given(r).asked) || (await lastReply())?.state === "done", { timeout: 1_500_000, interval: 2_000, timeoutMsg: "the turn never ended" });
+    // An hour a turn: at 32k, on a computer that holds the model partly in memory, one summary took six minutes, and
+    // a small model reads files again after it (12-31: the turn was still working when 25 minutes ran out).
+    const ended = () => browser.waitUntil(async () => requests().some((r) => !given(r).asked) || (await lastReply())?.state === "done", { timeout: 3_600_000, interval: 2_000, timeoutMsg: "the turn never ended" });
     await ended();
     // A small model can say "on to the next file" and end its turn there: ask it to go on, as a person would,
     // until the window has filled once and every value is in an answer.
