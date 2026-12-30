@@ -60,7 +60,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Build it as the earlier version
+      - name: Take the earlier version's number
         shell: bash
         run: |
           set -euo pipefail
@@ -72,9 +72,16 @@ jobs:
           now=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
           sed -i "0,/^version = \"$now\"/s//version = \"$FROM\"/" src-tauri/Cargo.toml
           sed -i "/^name = \"app\"$/{n;s/.*/version = \"$FROM\"/}" src-tauri/Cargo.lock
+          echo "{\"version\":\"$FROM\"}" > earlier-version.json
+      # Not in bash: Git's own perl comes first there and cannot build OpenSSL.
+      - name: Build it
+        shell: pwsh
+        run: |
           npm ci
-          npx tauri build --bundles nsis --config "{\"version\":\"$FROM\"}"
-          ls src-tauri/target/release/bundle/nsis
+          if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
+          npx tauri build --bundles nsis --config earlier-version.json
+          if ($LASTEXITCODE -ne 0) { throw 'the build failed' }
+          Get-ChildItem src-tauri/target/release/bundle/nsis
       - name: Make the drive
         shell: pwsh
         run: .github/scripts/unlisted-drive.ps1 make
