@@ -23,7 +23,7 @@ const SESSIONS = resolve(import.meta.dirname ?? ".", "../../profile/.your-own-ai
 const FILES = ["orders", "stock", "people", "prices", "routes", "bills", "carts", "sites", "teams", "tasks"].slice(0, WINDOW > 20_000 ? 10 : 5);
 const REQUEST = `Read these files one at a time, in this order: ${FILES.map((f) => `${f}.py`).join(", ")}. Change nothing. Then tell me the value of LIMIT in each.`;
 
-const GO_ON = "Please go on with the next file, until all of them are read.";
+const GO_ON = "Please go on until all of them are read, then give me every value.";
 
 type Item = Record<string, unknown>;
 // `tools` is left out of the file when none were sent.
@@ -48,7 +48,8 @@ const words = (i: Item) => JSON.stringify(i.content ?? "");
 function given(r: Request) {
   const items = r.chat_history.slice(0, -1);
   return {
-    asked: items.some((i) => words(i).includes("Change nothing. Then tell me the value of LIMIT")),
+    // In the person's words, or, once summed up before, in the last summary.
+    asked: items.some((i) => words(i).includes("Change nothing. Then tell me the value of LIMIT") || (words(i).includes("being continued from a previous conversation") && words(i).includes("LIMIT"))),
     read: items.filter((i) => (i.role ?? i.type) === "tool_result").reduce((n, i) => n + words(i).length, 0),
   };
 }
@@ -107,14 +108,17 @@ describe("a project session that fills a small window", () => {
 
   it("sums up from what was asked and what was read", async function () {
     if (!ready) this.skip();
-    this.timeout(1_800_000);
+    this.timeout(3_600_000);
     await ask(REQUEST);
     // A summary made from nothing ends the wait: the rest of the turn adds nothing.
     const ended = () => browser.waitUntil(async () => requests().some((r) => !given(r).asked) || (await lastReply())?.state === "done", { timeout: 1_500_000, interval: 2_000, timeoutMsg: "the turn never ended" });
     await ended();
-    // A small model can say "on to the next file" and end its turn there: ask it to go on, as a person would.
-    for (let n = 0; n < 3 && requests().length === 0; n++) {
-      console.log("e2e: small window | the turn ended before the window was full: asking it to go on");
+    // A small model can say "on to the next file" and end its turn there: ask it to go on, as a person would,
+    // until the window has filled once and every value is in an answer.
+    const values = FILES.map((_, n) => String((n + 2) * 137));
+    const answered = async () => { const t = ((await lastReply())?.text ?? "").slice(-1500); return values.filter((v) => t.includes(v)).length; };
+    for (let n = 0; n < 4 && (requests().length === 0 || (await answered()) < values.length) && !requests().some((r) => !given(r).asked || r.error); n++) {
+      console.log(`e2e: small window | asking it to go on; ${requests().length} summaries so far, the reply ends: ${JSON.stringify(((await lastReply())?.text ?? "").slice(-300))}`);
       await ask(GO_ON);
       await browser.waitUntil(async () => (await lastReply())?.state !== "done", { timeout: 60_000, interval: 250, timeoutMsg: "the next turn never started" });
       await ended();
@@ -122,15 +126,16 @@ describe("a project session that fills a small window", () => {
     await shot("project-small-window");
     const all = requests();
     const reply = await lastReply();
-    console.log(`e2e: small window | ${model} at ${WINDOW}: ${all.length} summaries; the reply: ${JSON.stringify(reply).slice(0, 700)}`);
-    const values = FILES.map((_, n) => String((n + 2) * 137));
-    console.log(`e2e: small window | ${values.filter((v) => (reply?.text ?? "").slice(-1500).includes(v)).length} of ${values.length} values in the answer`);
+    console.log(`e2e: small window | ${model} at ${WINDOW}: ${all.length} summaries; the reply: ${JSON.stringify((reply?.text ?? "").slice(-700))}`);
+    console.log(`e2e: small window | ${await answered()} of ${values.length} values in the answer`);
     all.forEach((r, n) => {
       console.log(`e2e: small window | summary ${n + 1}: given ${r.chat_history.map((i) => `${i.role ?? i.type}:${words(i).length}`).join(" ")}, ${r.tools?.length ?? 0} tools; error ${JSON.stringify(r.error)}`);
       console.log(`e2e: small window | summary ${n + 1} says: ${JSON.stringify((r.summary ?? "").slice(0, 900))}`);
     });
     // The point of the run: a window that never filled proves nothing.
     expect(all.length).toBeGreaterThan(0);
+    // A slow computer reading a full window is working, not stuck.
+    expect(reply?.text ?? "").not.toContain("Stopped: nothing came from the model");
     for (const r of all) {
       expect(given(r).asked).toBe(true);
       expect(given(r).read).toBeGreaterThan(2_000);
