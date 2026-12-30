@@ -945,16 +945,16 @@ pub async fn start_build_agent(
                         .unwrap_or(false);
                     let text = if pinned {
                         format!(
-                            "This model's context is pinned at {}k in its Fine-tune settings, and a project session's own instructions and tools take about 14k of it - it can run out of room mid-task. Set the context back to Auto in Fine-tune (Offline Models), or pick a bigger size.",
+                            "This model's context is set to {}k, which is tight for project work. In Offline Models > Performance, choose Auto or a bigger size.",
                             ctx / 1024
                         )
                     } else {
                         format!(
-                            "This model gets a {}k-token window on your computer, and a project session's own instructions and tools take about 14k of it - it can run out of room mid-task. A model with a bigger window gives it more to work with.",
+                            "This model has room for a {}k context on this computer, which is tight for project work. A smaller model may have room for more.",
                             ctx / 1024
                         )
                     };
-                    log::warn!("[agent] session on a {ctx}-token window - tight{}", if pinned { " (pinned in Fine-tune)" } else { "" });
+                    log::warn!("[agent] session on a {ctx}-token window - tight{}", if pinned { " (set in Performance)" } else { "" });
                     let _ = app_handle.emit("agent-hint", json!({ "kind": "context-room", "sticky": true, "text": text }));
                 }
             } else if let Some(s) = &serving {
@@ -1406,10 +1406,11 @@ async fn handle_agent_message(
                 }
                 asks.insert(req_id, (host.clone(), opt.clone()));
             }
+            // Never the title: it is the command or the file, and the log goes
+            // into the diagnostic report.
             log::info!(
-                "[agent] permission asked: tool {:?}, title {:?}, kind {:?}",
+                "[agent] permission asked: tool {:?}, kind {:?}",
                 tool_name,
-                msg.pointer("/params/toolCall/title").and_then(Value::as_str).unwrap_or(""),
                 msg.pointer("/params/toolCall/kind").and_then(Value::as_str).unwrap_or("")
             );
             // The card and the tray row name the address when the gate asked.
@@ -1443,6 +1444,9 @@ async fn handle_agent_message(
         }
         // Notifications: session updates and agent housekeeping.
         (Some(_), None) => {
+            if let Some(line) = compaction_log_line(&msg) {
+                log::info!("[agent] {line}");
+            }
             let _ = app.emit("agent-update", &msg);
         }
         // Responses to our own requests.
@@ -2044,8 +2048,66 @@ mod harness_key_tests {
     }
 }
 
+/// The log's line when the session condenses its working notes, in figures
+/// only: a report about lost or invented work is read against it. None for
+/// every other update.
+fn compaction_log_line(msg: &Value) -> Option<String> {
+    let update = msg.pointer("/params/update")?;
+    let figure = |key: &str| update.get(key).and_then(Value::as_u64).map_or_else(|| "?".to_string(), |n| n.to_string());
+    match update.get("sessionUpdate").and_then(Value::as_str)? {
+        "auto_compact_started" => Some(format!(
+            "condensing the session: {} of {} tokens in use ({}%)",
+            figure("tokens_used"),
+            figure("context_window"),
+            figure("percentage")
+        )),
+        "auto_compact_completed" => Some(format!(
+            "session condensed: {} tokens down to {}, in {} ms",
+            figure("tokens_before"),
+            figure("tokens_after"),
+            figure("elapsed_ms")
+        )),
+        "auto_compact_failed" => {
+            // The helper's words can quote the engine's answer: only which
+            // kind of failure it was is written.
+            let e = update.get("error").and_then(Value::as_str).unwrap_or("").to_lowercase();
+            let why = if e.contains("degenerate") {
+                "the summary was too short to use"
+            } else if e.contains("empty response") {
+                "the model gave no summary"
+            } else if e.contains("context") || e.contains("too long") {
+                "the summary request did not fit the window"
+            } else {
+                "another error"
+            };
+            Some(format!("the session could not be condensed: {why}"))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod context_tests {
+    #[test]
+    fn condensing_is_logged_in_figures_and_never_in_words() {
+        use serde_json::json;
+        let update = |u: serde_json::Value| json!({ "method": "_x.ai/session/update", "params": { "sessionId": "s", "update": u } });
+        let line = |u| super::compaction_log_line(&update(u));
+        assert_eq!(
+            line(json!({ "sessionUpdate": "auto_compact_started", "tokens_used": 14100, "context_window": 16384, "percentage": 86, "reason": "x" })).as_deref(),
+            Some("condensing the session: 14100 of 16384 tokens in use (86%)")
+        );
+        assert_eq!(
+            line(json!({ "sessionUpdate": "auto_compact_completed", "tokens_before": 14100, "tokens_after": 9800, "elapsed_ms": 21000, "summary_preview": "my secret plan" })).as_deref(),
+            Some("session condensed: 14100 tokens down to 9800, in 21000 ms")
+        );
+        assert_eq!(
+            line(json!({ "sessionUpdate": "auto_compact_failed", "error": "compact failed: API error: my secret plan" })).as_deref(),
+            Some("the session could not be condensed: another error")
+        );
+        assert_eq!(line(json!({ "sessionUpdate": "agent_message_chunk", "content": { "text": "hello" } })), None);
+    }
+
     #[test]
     fn the_answer_given_for_the_person_allows_once_and_never_everything() {
         let ask = |options: Value| json!({ "params": { "options": options } });

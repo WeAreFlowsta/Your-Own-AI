@@ -1304,7 +1304,7 @@ export function useChat(props: UseChatProps) {
             } catch { /* no tuning store */ }
             abortWith(
               tuned
-                ? `${selectedAi.label}'s model didn't fit in this computer's graphics memory. It has Fine-tune settings of its own: if it loaded before they were set, open Fine-tune on that model on the Offline Models page, set the rows back to Auto and try again. If it did not load on Auto either, the model is too large for this computer.`
+                ? `${selectedAi.label}'s model didn't fit in this computer's graphics memory. It has Performance settings of its own: if it loaded before they were set, open Performance on that model on the Offline Models page, set the rows back to Auto and try again. If it did not load on Auto either, the model is too large for this computer.`
                 : JSON.stringify({
                     code: "hardware_limit",
                     title: `${selectedAi.label}'s model is too large for this computer`,
@@ -1918,7 +1918,7 @@ export function useChat(props: UseChatProps) {
           if (roomCtx > 0 && estTokens > roomCtx) {
             // A fine-tune pin held the window below this turn: say so on the
             // bubble rather than let the engine trim the prompt silently.
-            const note = `This model is pinned at ${roomCtx.toLocaleString()} tokens in Fine-tune and this turn needs about ${estTokens.toLocaleString()} - the reply may miss parts. Set the context back to Auto on the Offline Models page for full answers.`;
+            const note = `This model is set to ${roomCtx.toLocaleString()} tokens in its Performance settings and this turn needs about ${estTokens.toLocaleString()} - the reply may miss parts. Set the context back to Auto on the Offline Models page for full answers.`;
             state.messages = state.messages.map((m) => (m.id === assistantId ? { ...m, statusText: note } : m));
           }
         }
@@ -2786,7 +2786,7 @@ export function useChat(props: UseChatProps) {
               tunedHere = !!(t && (t.context != null || t.moe_cpu_layers != null));
             } catch { /* no tuning store */ }
             state.error = tunedHere
-              ? `This model couldn't be loaded. It has Fine-tune settings of its own: if it loaded before they were set, open Fine-tune on it on the Offline Models page, set the rows back to Auto and try again. If it did not load on Auto either, the diagnostic report in Settings › Help & diagnostics says why.`
+              ? `This model couldn't be loaded. It has Performance settings of its own: if it loaded before they were set, open Performance on it on the Offline Models page, set the rows back to Auto and try again. If it did not load on Auto either, the diagnostic report in Settings › Help & diagnostics says why.`
               : `This model couldn't be loaded. Pick it again from the model menu to retry; if it fails again, the diagnostic report in Settings › Help & diagnostics says why.`;
             state.messages = state.messages.filter(
               (m) => m.id !== assistantId

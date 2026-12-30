@@ -1,5 +1,5 @@
-// The Offline Models page and Fine-tune on a downloaded model.
-// Fine-tune measures for real (the engine loads the model a few times) and
+// The Offline Models page and Performance on a downloaded model.
+// Performance measures for real (the engine loads the model a few times) and
 // writes only to the scratch profile (model-tuning.json, tune-profiles.json
 // in app data); the models folder is read, never written.
 // YOAI_E2E_TUNE_MODEL picks the model (default: the smallest chat model).
@@ -187,14 +187,14 @@ describe("offline models", () => {
     expect(kept.context).toBe(picked);
 
     // The row says so at once, and again on a fresh page.
-    await browser.waitUntil(async () => (await rowDetail(model)).includes("fine-tuned"), {
+    await browser.waitUntil(async () => (await rowDetail(model)).includes("your settings"), {
       timeout: 30_000,
-      timeoutMsg: "the row did not say fine-tuned after Save",
+      timeoutMsg: 'the row did not say "your settings" after Save',
     });
     await openModelsPage();
-    await browser.waitUntil(async () => (await rowDetail(model)).includes("fine-tuned"), {
+    await browser.waitUntil(async () => (await rowDetail(model)).includes("your settings"), {
       timeout: 30_000,
-      timeoutMsg: `the row never said fine-tuned (was: ${before})`,
+      timeoutMsg: `the row never said "your settings" (was: ${before})`,
     });
     await scrollTo(row(model));
     await shot("47-row-fine-tuned");
@@ -212,13 +212,13 @@ describe("offline models", () => {
     await shot("49-tune-automatic");
     await saveAndClose();
     console.log(`e2e: kept after going back to automatic: ${JSON.stringify(await invoke("tuning_get", { model }))}`);
-    await browser.waitUntil(async () => !(await rowDetail(model)).includes("fine-tuned"), {
+    await browser.waitUntil(async () => !(await rowDetail(model)).includes("your settings"), {
       timeout: 30_000,
-      timeoutMsg: "the row still said fine-tuned after going back to automatic",
+      timeoutMsg: 'the row still said "your settings" after going back to automatic',
     });
     const kept = await invoke<Record<string, unknown>>("tuning_get", { model });
     expect(Object.keys(kept).filter((k) => kept[k] != null && kept[k] !== false)).toEqual([]);
     await openModelsPage();
-    expect(await rowDetail(model)).not.toContain("fine-tuned");
+    expect(await rowDetail(model)).not.toContain("your settings");
   });
 });

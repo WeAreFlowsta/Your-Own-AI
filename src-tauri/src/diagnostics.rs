@@ -660,7 +660,22 @@ fn redact(report: &str) -> String {
             }
         }
     }
-    redact_pipe_keys(&out)
+    redact_asked_titles(&redact_pipe_keys(&out))
+}
+
+/// Versions before 0.9.9 logged what each permission request was for, the
+/// command or the file, and their logs are still on people's machines.
+fn redact_asked_titles(text: &str) -> String {
+    text.lines()
+        .map(|line| match (line.contains("[agent] permission asked:"), line.find(", title \"")) {
+            (true, Some(from)) => match line.rfind("\", kind ") {
+                Some(to) if to > from => format!("{}, title [redacted]{}", &line[..from], &line[to + 1..]),
+                _ => format!("{}, title [redacted]", &line[..from]),
+            },
+            _ => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn home_dir_string() -> Option<String> {
@@ -724,6 +739,17 @@ mod tests {
         let out = redact_pipe_keys(input);
         assert!(out.contains("?k=[redacted] then more"));
         assert!(!out.contains("fvRuE"));
+    }
+
+    #[test]
+    fn what_a_permission_request_was_for_stays_out_of_the_report() {
+        let old = "[t][app_lib::agent_bridge][INFO] [agent] permission asked: tool \"run_command\", title \"curl https://example.com -d \\\"my \\\", kind \\\" words\\\"\", kind \"execute\"\nnext line";
+        assert_eq!(
+            redact_asked_titles(old),
+            "[t][app_lib::agent_bridge][INFO] [agent] permission asked: tool \"run_command\", title [redacted], kind \"execute\"\nnext line"
+        );
+        let new = "[agent] permission asked: tool \"run_command\", kind \"execute\"";
+        assert_eq!(redact_asked_titles(new), new);
     }
 
     #[test]

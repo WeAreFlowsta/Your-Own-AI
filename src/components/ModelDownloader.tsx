@@ -2020,7 +2020,7 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
                         ? ` · ~${Math.round(fitInfo.measured_tps)} tok/s measured`
                         : ''}
                       {!unusable && model.draft ? ' · speed-up file on' : ''}
-                      {!unusable && fitInfo?.tuned ? ' · fine-tuned' : ''}
+                      {!unusable && fitInfo?.tuned ? ' · your settings' : ''}
                       {mlxServes ? ' · chats run on MLX' : ''}
                     </p>
                     {!unusable && !model.draft && catalogMatch?.variant.draft && (
@@ -2065,9 +2065,9 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
                         class="mt-1 px-3 py-1 text-xs"
                         testId="model-finetune"
                         onClick$={() => { store.tuneFor = model.name; }}
-                        title="Fine-tune how this model runs on this computer: context size, expert offload, the speed-up file. Everything stays automatic unless you set a number."
+                        title="How this model runs on this computer: context size, expert offload, the speed-up file. Everything stays automatic unless you set a number."
                       >
-                        Fine-tune
+                        Performance
                       </LiquidMetalButton>
                     )}
                     {store.tuneFor === model.name && (
@@ -2082,7 +2082,7 @@ export const ModelDownloader = component$<ModelDownloaderProps>(({ systemInfo })
                         gpuCount={systemInfo?.gpu_count ?? 0}
                         onClose$={async () => {
                           store.tuneFor = '';
-                          // The row's "runs at" and "fine-tuned" come from the fit
+                          // The row's "runs at" and "your settings" come from the fit
                           // probe: read it again so a Save shows at once.
                           await loadModels();
                         }}

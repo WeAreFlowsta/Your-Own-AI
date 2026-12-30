@@ -3902,7 +3902,7 @@ pub(crate) async fn start_engine(
             .filter(|&c| c > 0)
             .unwrap_or(u64::MAX);
         let pinned = pin.clamp(4096, cap.max(4096));
-        log::info!("[LLM] context {pinned} - your fine-tune setting (sizing said {ctx_size})");
+        log::info!("[LLM] context {pinned} - your Performance setting (sizing said {ctx_size})");
         pinned
     } else {
         ctx_size
@@ -3952,7 +3952,7 @@ pub(crate) async fn start_engine(
     // Machine fine-tune: a chosen worker-thread count; the engine's own
     // default otherwise (settings.json engineThreads).
     if let Some(t) = crate::tuning::engine_threads(&app_handle) {
-        log::info!("[LLM] worker threads: {t} - your fine-tune setting");
+        log::info!("[LLM] worker threads: {t} - your Performance setting");
         args.push("--threads".to_string());
         args.push(t.to_string());
     }
@@ -4065,7 +4065,7 @@ pub(crate) async fn start_engine(
     // tok/s stamp like everything else; the model runs without it.
     if let Some(ref filename) = loading_name {
         if crate::tuning::get(&app_handle, filename).draft_off.unwrap_or(false) {
-            log::info!("[LLM] speed-up draft left out - your fine-tune setting");
+            log::info!("[LLM] speed-up draft left out - your Performance setting");
         } else if let Some(d) = model_draft_for(&models_dir, filename) {
             log::info!("[LLM] speculative decoding: {} ({})", d.draft, d.draft_type);
             args.push("--spec-type".to_string());
@@ -4117,12 +4117,12 @@ pub(crate) async fn start_engine(
                     // count (an out-of-range N is a hard abort upstream).
                     let n_layers = meta.expert_bytes_per_layer.len();
                     if tn == 0 {
-                        log::info!("[LLM] MoE offload: all experts on the card - your fine-tune setting");
+                        log::info!("[LLM] MoE offload: all experts on the card - your Performance setting");
                     } else {
                         let n = (tn as usize).min(n_layers.max(1));
                         let (_, kv_gb, _) = crate::fit::model_need_scaled(meta, *size_bytes, ctx_size, kv_scale);
                         log::info!(
-                            "[LLM] MoE offload: experts of {n} of {n_layers} layers on CPU (--n-cpu-moe {n}) - your fine-tune setting"
+                            "[LLM] MoE offload: experts of {n} of {n_layers} layers on CPU (--n-cpu-moe {n}) - your Performance setting"
                         );
                         args.push("--n-cpu-moe".to_string());
                         args.push(n.to_string());

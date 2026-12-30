@@ -691,7 +691,7 @@ export default component$(() => {
                   hardware goes to the server when its model is clearly stronger for the task (with Prefer fastest,
                   also when it is about as strong and faster). To
                   send chat or project work there every time, or never, choose under Settings › Routing › Your server.
-                  Its window and threads are set on that computer; Fine-tune here does not reach it. If it stops
+                  Its window and threads are set on that computer; Performance settings here do not reach it. If it stops
                   answering, work carries on here.
                 </p>
                 {external.value.healthy &&
@@ -763,10 +763,10 @@ export default component$(() => {
 
       {/* Machine fine-tune: this computer's overrides. Empty = automatic. */}
       <div class="mt-6 pt-5 border-t border-[var(--border-subtle)]">
-        <h3 class="font-semibold text-[var(--text-primary)] mb-1">Fine-tune this computer</h3>
+        <h3 class="font-semibold text-[var(--text-primary)] mb-1">Performance on this computer</h3>
         <p class="text-sm text-[var(--text-secondary)] mb-3">
           How models run on this computer, for people who like to turn the dials. Empty fields mean the
-          automatics decide (the value in the box). Each model also has its own Fine-tune on the Offline
+          automatics decide (the value in the box). Each model also has its own Performance settings on the Offline
           Models page: context size, expert offload, its speed-up file.
         </p>
         <div class="grid gap-4 sm:grid-cols-2">

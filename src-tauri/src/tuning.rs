@@ -68,8 +68,8 @@ pub struct KvChoice {
 /// settings. The person's explicit setting always wins.
 pub fn kv_choice(app: &AppHandle, model: &str) -> KvChoice {
     match get(app, model).kv_cache {
-        Some(KvCache::Q8_0) => return KvChoice { q8: true, reason: "your fine-tune setting" },
-        Some(KvCache::F16) => return KvChoice { q8: false, reason: "your fine-tune setting" },
+        Some(KvCache::Q8_0) => return KvChoice { q8: true, reason: "your Performance setting" },
+        Some(KvCache::F16) => return KvChoice { q8: false, reason: "your Performance setting" },
         None => {}
     }
     let profile = profiles_load(app).remove(model);

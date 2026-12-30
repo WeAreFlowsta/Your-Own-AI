@@ -58,6 +58,8 @@ function reapSidecars() {
  */
 function activateWindow() {
   if (process.platform !== "linux" || !process.env.DISPLAY) return;
+  // A virtual display has no window manager: nothing to activate, nothing in front.
+  if (process.env.YOAI_E2E_VIRTUAL_DISPLAY === "1") return;
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     try {
@@ -83,6 +85,13 @@ let idleInhibitor: ChildProcess | null = null;
 
 function screenLocked(): boolean {
   if (process.platform !== "linux") return false;
+  // YOAI_E2E_VIRTUAL_DISPLAY=1: the app draws into a virtual display, whatever
+  // the session's lock state. The setting only says so; xvfb-run makes the
+  // display. Without it the windows open on the person's own screen.
+  if (process.env.YOAI_E2E_VIRTUAL_DISPLAY === "1") {
+    if (!/xvfb-run/.test(process.env.XAUTHORITY ?? "")) throw new SevereServiceError("YOAI_E2E_VIRTUAL_DISPLAY=1 without xvfb-run: start this under `xvfb-run -a`, or leave the setting out to run on the real screen.");
+    return false;
+  }
   try {
     const out = execFileSync("gdbus", ["call", "--session", "--dest", "org.gnome.ScreenSaver", "--object-path", "/org/gnome/ScreenSaver", "--method", "org.gnome.ScreenSaver.GetActive"], { encoding: "utf8", timeout: 5_000 });
     return out.includes("true");

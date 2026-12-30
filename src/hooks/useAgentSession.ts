@@ -742,7 +742,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
   });
 
   /** When the agent last sent anything for the running turn (a step, a
-   *  chunk of text or thought): the ceiling below measures silence from
+   *  chunk of text or thought), or the engine said how far it has read its
+   *  prompt: the ceiling below measures silence from
    *  here. */
   const lastRailEventAt = useSignal(0);
 
@@ -1077,7 +1078,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
     let idleTicks = 0;
     const timer = setInterval(async () => {
       // A model this computer runs that has sent nothing for four minutes
-      // - no step, no text, no thought, and no command of its own still
+      // - no step, no text, no thought, no reading of its prompt, and no command of its own still
       // running - is usually going in circles (10-19: a 4B model wrote one
       // file's contents for six minutes at 13 tokens a second). Stop the
       // turn once, say so on it, and offer the way up. Online models and
@@ -2143,6 +2144,18 @@ export function useAgentSession(props: UseAgentSessionProps) {
             },
           ],
         }));
+      } else if (kind === "auto_compact_failed") {
+        // The helper goes on with the session as it was: the step says it did
+        // not work rather than staying in progress.
+        state.liveStatus = "Thinking..";
+        mutateTurn((m) => ({
+          ...m,
+          agentLog: (m.agentLog ?? []).map((i) =>
+            i.type === "action" && i.action.kind === "compact" && i.action.status === "in_progress"
+              ? { ...i, action: { ...i.action, status: "failed" as const } }
+              : i,
+          ),
+        }));
       } else if (kind === "auto_compact_completed") {
         state.liveStatus = "Thinking..";
         mutateTurn((m) => ({
@@ -2347,6 +2360,9 @@ export function useAgentSession(props: UseAgentSessionProps) {
       if (state.status !== "working") return;
       const tokens = Number(e.payload?.tokens);
       const progress = Number(e.payload?.progress);
+      // Still reading is not silence: a full window can take a slow computer
+      // longer than the four minutes the ceiling waits.
+      lastRailEventAt.value = Date.now();
       if (!(tokens >= 1500) || !Number.isFinite(progress)) return;
       if (state.liveStatus === "Thinking.." || state.liveStatus.startsWith("Taking in ")) {
         // Not thinking: the model server is reading the agent's long opening

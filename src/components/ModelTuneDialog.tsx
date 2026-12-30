@@ -224,7 +224,7 @@ export default component$<ModelTuneDialogProps>((props) => {
             : 'Back to automatic. Applies when this model next loads.';
       // The outcome rides the activity tray so the dialog can close, as the
       // edit-AI dialog does on Save.
-      announceActivity({ id: `tune:${props.model}`, title: `${name} fine-tuned`, detail, state: 'done', ttlMs: 8000, home: '/setup' });
+      announceActivity({ id: `tune:${props.model}`, title: `${name}: performance settings saved`, detail, state: 'done', ttlMs: 8000, home: '/setup' });
       await props.onClose$();
       return;
     } catch (e) {
@@ -285,7 +285,7 @@ export default component$<ModelTuneDialogProps>((props) => {
     <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div data-testid="tune-dialog" class="w-full max-w-md max-h-[calc(100vh-2rem)] overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-header-footer)] p-6 shadow-2xl">
         <h3 class="text-base font-semibold text-[var(--text-primary)] break-all">{name}</h3>
-        <p class="mt-1 text-sm text-[var(--text-secondary)]">Fine-tune how it runs on this computer.</p>
+        <p class="mt-1 text-sm text-[var(--text-secondary)]">Set how it runs on this computer.</p>
 
         {/* What it runs at now, and where that came from. */}
         <div class="mt-4 flex items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2">
