@@ -56,6 +56,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -76,6 +77,8 @@ jobs:
       # Not in bash: Git's own perl comes first there and cannot build OpenSSL.
       - name: Build it
         shell: pwsh
+        env:
+          YOAI_SKIP_WINDOWS_SIGNING: '1'
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
