@@ -9,11 +9,11 @@ name: Windows, an install on a drive the system does not list
 
 on:
   workflow_dispatch:
-  push:
-    branches: [windows-unlisted-drive]
   pull_request:
     paths:
       - 'src-tauri/vendor/**'
+      - 'src-tauri/src/updater.rs'
+      - 'src-tauri/Cargo.lock'
       - '.github/workflows/windows-unlisted-drive.yml'
       - '.github/scripts/unlisted-drive.ps1'
 
