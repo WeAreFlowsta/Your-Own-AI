@@ -3,6 +3,51 @@
 All notable changes to Your Own AI are documented here. The release workflow
 extracts the entry matching the pushed tag into the GitHub release notes.
 
+## [0.9.9] - 2026-12-31
+
+### Highlights
+- **Projects keep to what you asked on a small context.** When a long
+  session fills a 16k or 32k context, its working notes now keep your
+  request in your own words. (Projects)
+- **Updates on every kind of Windows drive.** An install on a drive
+  Windows does not list correctly now updates itself. (Updates)
+
+### Projects
+- **A long session on a small context no longer loses the task.** At 16k
+  and 32k, "Condensing its working notes" left no room for the
+  conversation itself, so the model could go on with work nobody asked
+  for. The notes are now made from your request, the work so far and the
+  latest results, and your earlier requests stay in the session word for
+  word. This comes with a new Projects helper, fetched with the update.
+- **A file that was only partly read says so.** When a long result is cut
+  to fit, the AI is told it has to read that file again, not that the
+  rest is missing.
+- **A slow computer is given time.** A model still reading a full context
+  is no longer stopped as if it were stuck, and condensing that fails is
+  shown as failed.
+- **A shorter notice when a model's context is tight for project work**,
+  with where to change it.
+
+### Offline models
+- **"Fine-tune" is now "Performance".** The settings are the same: context
+  size, the share on the graphics card, and speed. In AI, fine-tuning
+  usually means training a model further, which this never did.
+
+### Updates
+- **Windows, an install that never updated itself:** some drives have a
+  letter and open files as usual, but Windows does not list them
+  correctly (often a second drive whose letter disappears after a
+  restart). The app could not find its own file there, so it never
+  updated. Earlier versions cannot fix this themselves: install this
+  version once from the download page, over the top of the old one, and
+  updates arrive by themselves from then on. The change for this in 0.9.7
+  had no effect.
+
+### Privacy
+- **The diagnostic report leaves out what permission requests were for.**
+  The command or file name in a request is no longer written to the log,
+  and the report blanks it in lines from earlier versions.
+
 ## [0.9.8] - 2026-12-30
 
 ### Highlights
