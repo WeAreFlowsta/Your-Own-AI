@@ -1,0 +1,118 @@
+// A project session in a 16k window, filled by reading files until the helper
+// sums up the work to go on. What it is given to sum up must hold what the
+// person asked and what was read: with neither, a model writes about work
+// nobody asked for (a customer's report, 2026-12-30: a made-up weekly report in
+// place of a backup). Read from the request the helper keeps on disk, so the
+// check does not hang on what the model answers. Needs the Build helper on this
+// machine (skipped otherwise) and a model graded for project work.
+//
+//   YOAI_E2E_LONG=1 YOAI_E2E_MODELS_DIR=~/.cache/yoai-models-4b YOAI_E2E_HELPER=<a helper> \
+//     node e2e/run.mjs models --spec <this file>
+import { homedir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { invoke, waitForChat, ask, lastReply, resetAiModels, shot } from "./_helpers";
+
+const RUN = Date.now().toString(36);
+const FOLDER = resolve(import.meta.dirname ?? ".", `../../profile/project-small-window-${RUN}`);
+const HELPER = process.env.YOAI_E2E_HELPER || resolve(homedir(), ".local/share/com.solar.yourowai/build/your-own-ai-build");
+const WINDOW = Number(process.env.YOAI_E2E_WINDOW ?? 16_384);
+const SESSIONS = join(process.env.YOUR_OWN_AI_BUILD_HOME || join(homedir(), ".your-own-ai-build"), "sessions", encodeURIComponent(FOLDER));
+const FILES = ["orders", "stock", "people", "prices", "routes"];
+const REQUEST = `Read these files one at a time, in this order: ${FILES.map((f) => `${f}.py`).join(", ")}. Change nothing. Then tell me the value of LIMIT in each.`;
+
+type Item = Record<string, unknown>;
+type Request = { chat_history: Item[]; tools: unknown[]; summary: string | null; error: string | null };
+
+/** Every summary request the helper kept for this folder, oldest first. */
+function requests(): Request[] {
+  if (!existsSync(SESSIONS)) return [];
+  const found: Request[] = [];
+  for (const session of readdirSync(SESSIONS)) {
+    const dir = join(SESSIONS, session, "compaction_requests");
+    if (!existsSync(dir)) continue;
+    for (const f of readdirSync(dir)) {
+      try { found.push(JSON.parse(readFileSync(join(dir, f), "utf8"))); } catch { /* still being written */ }
+    }
+  }
+  return found;
+}
+const words = (i: Item) => JSON.stringify(i.content ?? "");
+
+describe("a project session that fills a small window", () => {
+  let ready = false;
+  let model = "";
+
+  before(async function () {
+    this.timeout(900_000);
+    await waitForChat();
+    ready = !!process.env.YOAI_E2E_LONG && (await invoke<boolean>("path_is_file", { path: HELPER }).catch(() => false));
+    if (!ready) return;
+    mkdirSync(FOLDER, { recursive: true });
+    FILES.forEach((f, n) => {
+      const body = Array.from({ length: 110 }, (_, i) => `def ${f}_step_${i}(value):\n    """Step ${i} of ${f}."""\n    return value + ${i * (n + 3)}\n`);
+      body.splice(55, 0, `LIMIT = ${(n + 2) * 137}\n`);
+      writeFileSync(resolve(FOLDER, `${f}.py`), body.join("\n"));
+    });
+    await browser.execute((p: string) => {
+      localStorage.setItem("build-binary-path", p);
+      localStorage.setItem("agent-view-project", "detailed");
+    }, HELPER);
+    model = (await invoke<string | null>("get_current_model")) ?? "";
+    await invoke("tuning_set", { model, tuning: { context: WINDOW } });
+    await invoke("tuning_apply_now", { model });
+    await browser.execute(async (file: string) => {
+      const t = (window as any).__TAURI__;
+      const store = await t.store.load(await t.core.invoke("profile_store_path", { name: "ai-data.json" }));
+      const ais = ((await store.get("custom-ais")) || []) as { model?: string }[];
+      for (const x of ais) x.model = file;
+      await store.set("custom-ais", ais);
+      await store.save();
+    }, model);
+    await browser.url("tauri://localhost/chat/");
+    await waitForChat();
+    await browser.waitUntil(async () => browser.execute(() => typeof (window as any).__yoaiOpenFolder === "function"), { timeout: 30_000 });
+    await browser.execute((p: string) => (window as any).__yoaiOpenFolder(p), FOLDER);
+    await browser.waitUntil(async () => {
+      const s = await invoke<{ running: boolean; sessionId: string | null }>("build_agent_status");
+      return s.running && !!s.sessionId;
+    }, { timeout: 240_000, interval: 1_000, timeoutMsg: "the project session never came up" });
+  });
+
+  after(async () => {
+    if (!ready) return;
+    await browser.execute(() => {
+      localStorage.removeItem("build-binary-path");
+      localStorage.removeItem("agent-view-project");
+    }).catch(() => {});
+    await browser.execute(async () => { await (window as any).__yoaiCloseFolder?.(); }).catch(() => {});
+    await invoke("stop_build_agent").catch(() => {});
+    await invoke("tuning_set", { model, tuning: {} }).catch(() => {});
+    await resetAiModels();
+  });
+
+  it("sums up from what was asked and what was read", async function () {
+    if (!ready) this.skip();
+    this.timeout(1_800_000);
+    await ask(REQUEST);
+    await browser.waitUntil(async () => (await lastReply())?.state === "done", { timeout: 1_500_000, interval: 2_000, timeoutMsg: "the turn never ended" });
+    await shot("project-small-window");
+    const all = requests();
+    const reply = await lastReply();
+    console.log(`e2e: small window | ${model} at ${WINDOW}: ${all.length} summaries; the reply: ${JSON.stringify(reply).slice(0, 700)}`);
+    all.forEach((r, n) => {
+      console.log(`e2e: small window | summary ${n + 1}: given ${r.chat_history.map((i) => `${i.role ?? i.type}:${words(i).length}`).join(" ")}, ${r.tools.length} tools; error ${JSON.stringify(r.error)}`);
+      console.log(`e2e: small window | summary ${n + 1} says: ${JSON.stringify((r.summary ?? "").slice(0, 900))}`);
+    });
+    // The point of the run: a window that never filled proves nothing.
+    expect(all.length).toBeGreaterThan(0);
+    for (const r of all) {
+      // The last item is the instruction to sum up.
+      const given = r.chat_history.slice(0, -1);
+      expect(given.some((i) => words(i).includes("Change nothing. Then tell me the value of LIMIT"))).toBe(true);
+      const read = given.filter((i) => (i.role ?? i.type) === "tool_result").reduce((n, i) => n + words(i).length, 0);
+      expect(read).toBeGreaterThan(2_000);
+      expect(r.summary ?? "").toMatch(/LIMIT/);
+    }
+  });
+});

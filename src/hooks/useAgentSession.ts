@@ -2143,6 +2143,18 @@ export function useAgentSession(props: UseAgentSessionProps) {
             },
           ],
         }));
+      } else if (kind === "auto_compact_failed") {
+        // The helper goes on with the session as it was: the step says it did
+        // not work rather than staying in progress.
+        state.liveStatus = "Thinking..";
+        mutateTurn((m) => ({
+          ...m,
+          agentLog: (m.agentLog ?? []).map((i) =>
+            i.type === "action" && i.action.kind === "compact" && i.action.status === "in_progress"
+              ? { ...i, action: { ...i.action, status: "failed" as const } }
+              : i,
+          ),
+        }));
       } else if (kind === "auto_compact_completed") {
         state.liveStatus = "Thinking..";
         mutateTurn((m) => ({
