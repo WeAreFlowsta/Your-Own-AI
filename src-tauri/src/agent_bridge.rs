@@ -945,16 +945,16 @@ pub async fn start_build_agent(
                         .unwrap_or(false);
                     let text = if pinned {
                         format!(
-                            "This model's context is pinned at {}k in its Fine-tune settings, and a project session's own instructions and tools take about 14k of it - it can run out of room mid-task. Set the context back to Auto in Fine-tune (Offline Models), or pick a bigger size.",
+                            "This model's context is set to {}k, which is tight for project work. In Offline Models > Performance, choose Auto or a bigger size.",
                             ctx / 1024
                         )
                     } else {
                         format!(
-                            "This model gets a {}k-token window on your computer, and a project session's own instructions and tools take about 14k of it - it can run out of room mid-task. A model with a bigger window gives it more to work with.",
+                            "This model has room for a {}k context on this computer, which is tight for project work. A smaller model may have room for more.",
                             ctx / 1024
                         )
                     };
-                    log::warn!("[agent] session on a {ctx}-token window - tight{}", if pinned { " (pinned in Fine-tune)" } else { "" });
+                    log::warn!("[agent] session on a {ctx}-token window - tight{}", if pinned { " (set in Performance)" } else { "" });
                     let _ = app_handle.emit("agent-hint", json!({ "kind": "context-room", "sticky": true, "text": text }));
                 }
             } else if let Some(s) = &serving {

@@ -17,12 +17,17 @@ const RUN = Date.now().toString(36);
 const FOLDER = resolve(import.meta.dirname ?? ".", `../../profile/project-small-window-${RUN}`);
 const HELPER = process.env.YOAI_E2E_HELPER || resolve(homedir(), ".local/share/com.solar.yourowai/build/your-own-ai-build");
 const WINDOW = Number(process.env.YOAI_E2E_WINDOW ?? 16_384);
-const SESSIONS = join(process.env.YOUR_OWN_AI_BUILD_HOME || join(homedir(), ".your-own-ai-build"), "sessions", encodeURIComponent(FOLDER));
-const FILES = ["orders", "stock", "people", "prices", "routes"];
+// The app under test runs with the scratch profile as its home folder.
+const SESSIONS = resolve(import.meta.dirname ?? ".", "../../profile/.your-own-ai-build/sessions", encodeURIComponent(FOLDER));
+// Enough to fill the window: five files take a 16k one over its line.
+const FILES = ["orders", "stock", "people", "prices", "routes", "bills", "carts", "sites", "teams", "tasks"].slice(0, WINDOW > 20_000 ? 10 : 5);
 const REQUEST = `Read these files one at a time, in this order: ${FILES.map((f) => `${f}.py`).join(", ")}. Change nothing. Then tell me the value of LIMIT in each.`;
 
+const GO_ON = "Please go on with the next file, until all of them are read.";
+
 type Item = Record<string, unknown>;
-type Request = { chat_history: Item[]; tools: unknown[]; summary: string | null; error: string | null };
+// `tools` is left out of the file when none were sent.
+type Request = { chat_history: Item[]; tools?: unknown[]; summary: string | null; error: string | null };
 
 /** Every summary request the helper kept for this folder, oldest first. */
 function requests(): Request[] {
@@ -38,6 +43,15 @@ function requests(): Request[] {
   return found;
 }
 const words = (i: Item) => JSON.stringify(i.content ?? "");
+
+/** What a summary request was given, without the instruction that ends it. */
+function given(r: Request) {
+  const items = r.chat_history.slice(0, -1);
+  return {
+    asked: items.some((i) => words(i).includes("Change nothing. Then tell me the value of LIMIT")),
+    read: items.filter((i) => (i.role ?? i.type) === "tool_result").reduce((n, i) => n + words(i).length, 0),
+  };
+}
 
 describe("a project session that fills a small window", () => {
   let ready = false;
@@ -95,23 +109,31 @@ describe("a project session that fills a small window", () => {
     if (!ready) this.skip();
     this.timeout(1_800_000);
     await ask(REQUEST);
-    await browser.waitUntil(async () => (await lastReply())?.state === "done", { timeout: 1_500_000, interval: 2_000, timeoutMsg: "the turn never ended" });
+    // A summary made from nothing ends the wait: the rest of the turn adds nothing.
+    const ended = () => browser.waitUntil(async () => requests().some((r) => !given(r).asked) || (await lastReply())?.state === "done", { timeout: 1_500_000, interval: 2_000, timeoutMsg: "the turn never ended" });
+    await ended();
+    // A small model can say "on to the next file" and end its turn there: ask it to go on, as a person would.
+    for (let n = 0; n < 3 && requests().length === 0; n++) {
+      console.log("e2e: small window | the turn ended before the window was full: asking it to go on");
+      await ask(GO_ON);
+      await browser.waitUntil(async () => (await lastReply())?.state !== "done", { timeout: 60_000, interval: 250, timeoutMsg: "the next turn never started" });
+      await ended();
+    }
     await shot("project-small-window");
     const all = requests();
     const reply = await lastReply();
     console.log(`e2e: small window | ${model} at ${WINDOW}: ${all.length} summaries; the reply: ${JSON.stringify(reply).slice(0, 700)}`);
+    const values = FILES.map((_, n) => String((n + 2) * 137));
+    console.log(`e2e: small window | ${values.filter((v) => (reply?.text ?? "").slice(-1500).includes(v)).length} of ${values.length} values in the answer`);
     all.forEach((r, n) => {
-      console.log(`e2e: small window | summary ${n + 1}: given ${r.chat_history.map((i) => `${i.role ?? i.type}:${words(i).length}`).join(" ")}, ${r.tools.length} tools; error ${JSON.stringify(r.error)}`);
+      console.log(`e2e: small window | summary ${n + 1}: given ${r.chat_history.map((i) => `${i.role ?? i.type}:${words(i).length}`).join(" ")}, ${r.tools?.length ?? 0} tools; error ${JSON.stringify(r.error)}`);
       console.log(`e2e: small window | summary ${n + 1} says: ${JSON.stringify((r.summary ?? "").slice(0, 900))}`);
     });
     // The point of the run: a window that never filled proves nothing.
     expect(all.length).toBeGreaterThan(0);
     for (const r of all) {
-      // The last item is the instruction to sum up.
-      const given = r.chat_history.slice(0, -1);
-      expect(given.some((i) => words(i).includes("Change nothing. Then tell me the value of LIMIT"))).toBe(true);
-      const read = given.filter((i) => (i.role ?? i.type) === "tool_result").reduce((n, i) => n + words(i).length, 0);
-      expect(read).toBeGreaterThan(2_000);
+      expect(given(r).asked).toBe(true);
+      expect(given(r).read).toBeGreaterThan(2_000);
       expect(r.summary ?? "").toMatch(/LIMIT/);
     }
   });
