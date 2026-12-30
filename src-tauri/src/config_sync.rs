@@ -395,7 +395,7 @@ pub(crate) fn fold_and_carry(app: &tauri::AppHandle, list: &mut [serde_json::Val
         let Some(leader_id) = list.iter().find(|ai| !ai["foldedInto"].is_string() && founding_of(ai).as_deref() == Some(lead_founding)).and_then(|ai| ai["id"].as_str()) else { continue };
         new_folds += 1;
         match crate::corpus::share_grants(app, twin_id, leader_id) {
-            Ok(n) if n > 0 => log::info!("[config-sync] {} document(s) its twin could read, {} can read", n, twin["name"].as_str().unwrap_or("the AI")),
+            Ok(n) if n > 0 => log::info!("[config-sync] {} document(s) its twin could read, {} can read", n, crate::report_scrub::nth("AI", twin["name"].as_str().unwrap_or("the AI"))),
             Ok(_) => {}
             Err(e) => log::warn!("[config-sync] the twin's documents could not be shared: {e}"),
         }
@@ -418,7 +418,7 @@ pub(crate) fn fold_and_carry(app: &tauri::AppHandle, list: &mut [serde_json::Val
         }
     }
     let names: Vec<String> = list.iter().filter(|ai| ai["foldedInto"].is_string()).filter_map(|ai| ai["name"].as_str().map(String::from)).collect();
-    log::info!("[config-sync] {} mark(s) changed: {} AI(s) stand as one with their twin ({})", changed, names.len(), names.join(", "));
+    log::info!("[config-sync] {} mark(s) changed: {} AI(s) stand as one with their twin ({})", changed, names.len(), names.iter().map(|n| crate::report_scrub::nth("AI", n)).collect::<Vec<_>>().join(", "));
     changed
 }
 
@@ -1113,7 +1113,7 @@ pub(crate) async fn sync_from_siblings(app: &tauri::AppHandle, force: bool) -> R
             let theirs: Vec<crate::conversation_cache::DeletedConversation> = serde_json::from_value(manifest["deleted"].clone()).unwrap_or_default();
             let noted = crate::conversation_cache::fold_deleted(app, theirs);
             if noted > 0 {
-                log::info!("[config-sync] {} deleted conversation(s) noted from {}", noted, device.name.as_deref().unwrap_or("another device"));
+                log::info!("[config-sync] {} deleted conversation(s) noted from {}", noted, crate::report_scrub::nth("device", device.name.as_deref().unwrap_or("another device")));
             }
             // The sibling's memory while it is off: its facts and its rows.
             if let Some(hc) = app.try_state::<std::sync::Arc<crate::commands_holochain::HolochainState>>() {
@@ -1130,7 +1130,7 @@ pub(crate) async fn sync_from_siblings(app: &tauri::AppHandle, force: bool) -> R
                         .map(|raw| crate::memory_items::fold_changes(app, &key, &raw, Some(device.name.as_deref().unwrap_or("another device"))))
                         .unwrap_or(0);
                     if f + r + c > 0 {
-                        log::info!("[config-sync] memory from {}: {} fact(s), {} row(s), {} change(s) folded in", device.name.as_deref().unwrap_or("another device"), f, r, c);
+                        log::info!("[config-sync] memory from {}: {} fact(s), {} row(s), {} change(s) folded in", crate::report_scrub::nth("device", device.name.as_deref().unwrap_or("another device")), f, r, c);
                     }
                 }
             }
@@ -1183,11 +1183,11 @@ pub(crate) async fn sync_from_siblings(app: &tauri::AppHandle, force: bool) -> R
                             let name = device.name.clone().unwrap_or_else(|| "another device".to_string());
                             match crate::corpus::fold_sibling_records(app, &key, &records, &name) {
                                 Ok(n) if n > 0 => {
-                                    log::info!("[config-sync] {} document card(s) listed from {}", n, name);
+                                    log::info!("[config-sync] {} document card(s) listed from {}", n, crate::report_scrub::nth("device", &name));
                                     let _ = app.emit("knowledge-documents-changed", serde_json::json!({ "device": name, "listed": n }));
                                 }
                                 Ok(_) => {}
-                                Err(e) => log::warn!("[config-sync] document cards from {}: {}", name, e),
+                                Err(e) => log::warn!("[config-sync] document cards from {}: {}", crate::report_scrub::nth("device", &name), e),
                             }
                         }
                     }

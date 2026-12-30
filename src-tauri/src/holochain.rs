@@ -243,7 +243,7 @@ impl HolochainManager {
         // A key only the 0.7 store holds: it is never replaced by a copy.
         crate::conductor::note_key_store(crate::conductor::KEYS_07_ONLY_FILE);
         self.lineage_index.lock().await.insert(key_hex.clone(), ai_id.to_string());
-        log::info!("Agent provisioned on the 0.7 line for AI: {} (key: {})", ai_id, key_hex);
+        log::info!("Agent provisioned on the 0.7 line for AI: {} (key: {}..)", ai_id, &key_hex[..key_hex.len().min(12)]);
         Ok(key_hex)
     }
 
@@ -317,7 +317,7 @@ impl HolochainManager {
                 // Check if this agent was created with the same lair tag
                 // by looking at the installed_app_id suffix
                 if _agent.installed_app_id.ends_with(ai_id) {
-                    log::info!("Agent already provisioned for AI: {} (key: {})", ai_id, key_hex);
+                    log::info!("Agent already provisioned for AI: {} (key: {}..)", ai_id, &key_hex[..key_hex.len().min(12)]);
                     return Ok(key_hex.clone());
                 }
             }
@@ -443,7 +443,7 @@ impl HolochainManager {
             }
         };
         let agent_pub_key = holochain_types::prelude::AgentPubKey::from_raw_32(key.to_vec());
-        log::info!("Agent key for AI {}: {}", ai_id, hex::encode(key));
+        log::info!("Agent key for AI {}: {}..", ai_id, &hex::encode(key)[..12]);
 
         // 2. Install the transcript hApp with this agent key.
         let app_id = dna::install_transcript_app(
@@ -488,7 +488,7 @@ impl HolochainManager {
                 },
             );
         }
-        log::info!("Agent provisioned for AI: {} (key: {})", ai_id, key_hex);
+        log::info!("Agent provisioned for AI: {} (key: {}..)", ai_id, &key_hex[..key_hex.len().min(12)]);
         Ok(key_hex)
     }
 
@@ -1072,10 +1072,10 @@ impl HolochainManager {
                             },
                         );
                         reconnected += 1;
-                        log::info!("Reconnected agent (key: {})", key_hex);
+                        log::info!("Reconnected agent (key: {}..)", &key_hex[..key_hex.len().min(12)]);
                     }
                     Err(e) => {
-                        log::info!("Agent {} not connected on the first try, it is tried again: {}", key_hex, e);
+                        log::info!("Agent {} not connected on the first try, it is tried again: {}", &key_hex[..key_hex.len().min(12)], e);
                         failed.push((
                             app.installed_app_id.clone(),
                             key_hex.clone(),

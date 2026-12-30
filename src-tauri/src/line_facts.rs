@@ -604,7 +604,7 @@ pub fn take_round(root: &Path, seen: Vec<KnownSibling>) -> Result<(), String> {
         }
         for s in &facts.siblings {
             if !before.iter().any(|(id, line)| *id == s.id && *line == s.line) {
-                log::info!("[line] {} ({}): {:?}", s.name.as_deref().unwrap_or("another device"), &s.id[..s.id.len().min(8)], s.line);
+                log::info!("[line] {} ({}): {:?}", crate::report_scrub::nth("device", s.name.as_deref().unwrap_or("another device")), &s.id[..s.id.len().min(8)], s.line);
             }
         }
         Ok(())

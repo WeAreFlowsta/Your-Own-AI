@@ -1648,8 +1648,9 @@ export default component$(() => {
                   </span>{" "}
                   - bundles the app's own logs, your system details, and{" "}
                   {crashRecordsName.value} into one readable text file. It never
-                  includes your conversations, memories, or keys - open it in
-                  any text editor and see exactly what you're sharing. Nothing
+                  includes your conversations, memories, or keys, or the names
+                  of your AIs, projects or documents - open it in any text
+                  editor and see exactly what you're sharing. Nothing
                   is sent anywhere; you choose who gets the file.
                 </p>
                 <div class="flex flex-wrap items-center gap-3">

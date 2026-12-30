@@ -2240,7 +2240,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
             : errorOf(update);
         const finished = status === "completed" || status === "failed";
         if (status === "failed") queueMicrotask(midTurnStruggle);
-        uiLog(`[rail] ${kind} ${human.name ?? update.name ?? "?"} ${status ?? "-"} ${toolCallId}${taskId ? ` task ${taskId}` : ""}${helperOf ? ` in helper ${helperOf}` : ""}`);
+        uiLog(`[rail] ${kind} ${String(human.name ?? update.name ?? "?").replace(/^.*__/, "")} ${status ?? "-"} ${toolCallId}${taskId ? ` task ${taskId}` : ""}${helperOf ? ` in helper ${helperOf}` : ""}`);
         if (!status || status === "in_progress" || status === "pending") {
           state.liveStatus = `${human.label}..`;
         } else {
@@ -2272,7 +2272,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
             const upgrade = human.specificity >= (prev.specificity ?? 0);
             const wasOver = prev.status === "completed" || prev.status === "failed";
             const nowOpen = status === "in_progress" || status === "pending";
-            if (wasOver && nowOpen) uiLog(`[rail] REOPENED ${toolCallId} "${prev.label}" by ${kind} ${status}`);
+            if (wasOver && nowOpen) uiLog(`[rail] REOPENED ${toolCallId} by ${kind} ${status}`);
             // A helper the harness has already announced keeps running after
             // its start call returns (a backgrounded helper's call answers
             // "started"); its row ends on the harness's finished event.
@@ -2887,7 +2887,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       mutateTurn((m) => {
         for (const i of m.agentLog ?? []) {
           if (i.type === "action" && (i.action.status === "in_progress" || i.action.status === "pending")) {
-            uiLog(`[rail] turn end: open ${i.action.toolCallId} "${i.action.label}" task=${i.action.taskId ?? "-"} helper=${i.action.helperId ?? "-"}`);
+            uiLog(`[rail] turn end: open ${i.action.toolCallId} task=${i.action.taskId ?? "-"} helper=${i.action.helperId ?? "-"}`);
           } else if (i.type === "thought" && i.endedAt == null) {
             uiLog(`[rail] turn end: open thought ${i.id}`);
           }

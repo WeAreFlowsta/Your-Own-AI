@@ -95,15 +95,57 @@ async fn build_report(app: &AppHandle) -> String {
         "System crash records (last 7 days)",
         &crash_records(),
     );
-    section(&mut r, "The last run that did not close cleanly", &bad_run_section(&app));
+    section(&mut r, BAD_RUN_TITLE.trim_start_matches("== "), &bad_run_section(&app));
     section(&mut r, "App log files", &log_list_section(&app));
     section(
         &mut r,
-        &format!("App log tail (last {LOG_TAIL_LINES} lines)"),
+        &format!("{} (last {LOG_TAIL_LINES} lines)", LOG_TAIL_TITLE.trim_start_matches("== ")),
         &log_tail_section(&app),
     );
 
+    let scrub = scrub_for(app);
+    let mut in_log = false;
     redact(&r)
+        .lines()
+        .map(|line| {
+            if line.starts_with("== ") {
+                in_log = line.starts_with(LOG_TAIL_TITLE) || line.starts_with(BAD_RUN_TITLE);
+            }
+            if in_log { scrub.log_line(line) } else { scrub.line(line) }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+const LOG_TAIL_TITLE: &str = "== App log tail";
+const BAD_RUN_TITLE: &str = "== The last run that did not close cleanly";
+
+/// The filter the truth matrix uses, with the app's own folders named by
+/// what they are: which folder a line is about is what support asks first.
+fn scrub_for(app: &AppHandle) -> crate::report_scrub::Scrub {
+    use crate::report_scrub::{Scrub, Tail};
+    let models = crate::llm::get_models_dir(app).ok();
+    // A download that was stopped goes by the name of the file it will be.
+    let names: Vec<String> = models
+        .as_ref()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .map(|rd| rd.flatten().filter_map(|e| e.file_name().to_str().map(|n| n.trim_end_matches(".part").to_string())).collect())
+        .unwrap_or_default();
+    let paths = app.path();
+    let mut folders = Vec::new();
+    let mut add = |dir: Option<PathBuf>, label: &'static str, tail: Tail| {
+        if let Some(d) = dir {
+            folders.push((d, label, tail));
+        }
+    };
+    add(std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())), "install folder", Tail::Whole);
+    add(paths.resource_dir().ok(), "install folder", Tail::Whole);
+    add(models, "models folder", Tail::First);
+    add(paths.app_log_dir().ok(), "log folder", Tail::First);
+    add(paths.app_data_dir().ok(), "app data", Tail::First);
+    add(paths.app_local_data_dir().ok(), "app data", Tail::First);
+    add(paths.app_cache_dir().ok(), "app cache", Tail::First);
+    Scrub::for_this_computer(&names).with_folders(folders)
 }
 
 fn section(out: &mut String, title: &str, body: &str) {
@@ -278,9 +320,10 @@ fn log_tail_section(app: &AppHandle) -> String {
     };
     match std::fs::read_to_string(newest) {
         Ok(content) => {
-            let lines: Vec<&str> = content.lines().collect();
+            let (lines, left_out) = without_older_runs(&content);
             let start = lines.len().saturating_sub(LOG_TAIL_LINES);
-            lines[start..].join("\n")
+            let said = if left_out > 0 && start == 0 { format!("({left_out} lines of an older version left out: they can hold names)\n") } else { String::new() };
+            format!("{said}{}", lines[start..].join("\n"))
         }
         Err(e) => format!("collector failed: {e}"),
     }
@@ -290,6 +333,36 @@ fn log_tail_section(app: &AppHandle) -> String {
 pub(crate) const RUN_SAYS_WHEN_IT_CLOSES: &str = "[run] this version logs a last line when a run closes cleanly";
 /// The last line of a run that closed cleanly (`stop_everything`).
 pub(crate) const RUN_CLOSED: &str = "[exit] closed cleanly";
+/// Logged once at each start by a version whose log holds no names (of AIs,
+/// projects, documents, conversations). A run without it is not sent.
+pub(crate) const RUN_KEEPS_NAMES_OUT: &str = "[run] this version keeps names out of its log";
+
+/// A run begins at a "Your Own AI <version> starting (" line.
+fn is_run_start(line: &str) -> bool {
+    line.contains("Your Own AI ") && line.contains(" starting (")
+}
+
+/// Pure: the lines of the live log written by a version that keeps names out
+/// of it, and how many others there are. What stands before the first start
+/// is this run's when nothing starts later, else of a run not known.
+fn without_older_runs(log: &str) -> (Vec<&str>, usize) {
+    let lines: Vec<&str> = log.lines().collect();
+    let starts: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| is_run_start(l)).map(|(i, _)| i).collect();
+    if starts.is_empty() {
+        return (lines, 0);
+    }
+    let kept: Vec<&str> = starts
+        .iter()
+        .enumerate()
+        .map(|(n, &from)| &lines[from..starts.get(n + 1).copied().unwrap_or(lines.len())])
+        .filter(|run| run.iter().any(|l| l.contains(RUN_KEEPS_NAMES_OUT)))
+        .flatten()
+        .copied()
+        .collect();
+    let left_out = lines.len() - kept.len();
+    (kept, left_out)
+}
+
 /// How much of a run that ended badly the report carries.
 const BAD_RUN_TAIL_LINES: usize = 150;
 
@@ -304,7 +377,7 @@ const BAD_RUN_TAIL_LINES: usize = 150;
 /// What stands before the first start in `next` belongs to this file's newest
 /// run (a long run was reported as one that ended badly, 2026-12-30).
 pub(crate) fn last_bad_run(log: &str, newest_is_running: bool, next: Option<&str>) -> Option<String> {
-    let is_start = |l: &str| l.contains("Your Own AI ") && l.contains(" starting (");
+    let is_start = is_run_start;
     let went_on: Vec<&str> = next.map(|n| n.lines().take_while(|l| !is_start(l)).collect()).unwrap_or_default();
     // It went on and `next` has no later start: that run is the one writing
     // the report, or it goes on in a file after `next`.
@@ -317,6 +390,9 @@ pub(crate) fn last_bad_run(log: &str, newest_is_running: bool, next: Option<&str
         runs.pop();
     }
     let bad = runs.into_iter().rev().find(|run| run.iter().any(|l| l.contains(RUN_SAYS_WHEN_IT_CLOSES)) && !run.iter().any(|l| l.contains(RUN_CLOSED)))?;
+    if !bad.iter().any(|l| l.contains(RUN_KEEPS_NAMES_OUT)) {
+        return Some(format!("started: {}\n(its {} lines are left out: that version's log can hold names)", bad[0], bad.len()));
+    }
     let tail = &bad[bad.len().saturating_sub(BAD_RUN_TAIL_LINES)..];
     Some(format!("started: {}\n(its last {} of {} lines)\n{}", bad[0], tail.len(), bad.len(), tail.join("\n")))
 }
@@ -837,12 +913,25 @@ mod bad_run_tests {
         let mut l = vec![format!("[t][app_lib][INFO] Your Own AI {version} starting (linux x86_64)")];
         if says {
             l.push(format!("[t][app_lib][INFO] {RUN_SAYS_WHEN_IT_CLOSES}"));
+            l.push(format!("[t][app_lib][INFO] {RUN_KEEPS_NAMES_OUT}"));
         }
         l.extend(body.iter().map(|b| format!("[t][app_lib][INFO] {b}")));
         if closed {
             l.push(format!("[t][app_lib][INFO] {RUN_CLOSED}"));
         }
         l.join("\n")
+    }
+
+    #[test]
+    fn lines_of_a_version_whose_log_held_names_are_not_sent() {
+        let old = "[t] Your Own AI 0.9.8 starting (linux x86_64)\n[t] [run] this version logs a last line when a run closes cleanly\n[t] a title";
+        let log = format!("[t] of a run before\n{old}\n{}", run("0.9.9", true, &["this run"], false));
+        let (lines, left_out) = without_older_runs(&log);
+        assert_eq!((lines.len(), left_out), (4, 4), "{lines:?}");
+        assert!(!lines.join(" ").contains("title"));
+        assert_eq!(without_older_runs("[t] a run\n[t] that went on in this file").0.len(), 2);
+        let bad = last_bad_run(&log, true, None).expect("the older run never closed");
+        assert!(bad.contains("0.9.8") && bad.contains("left out") && !bad.contains("title"), "{bad}");
     }
 
     #[test]

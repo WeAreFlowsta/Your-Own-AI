@@ -671,7 +671,7 @@ pub fn run() {
             // A yourownai:// link opened while the app runs arrives here as
             // the second instance's argument (Linux / Windows).
             if let Some(url) = args.iter().find(|a| a.starts_with("yourownai://")) {
-                log::info!("[deep-link] {url}");
+                log::info!("[deep-link] a link was opened");
                 let _ = app.emit("deep-link", url.clone());
             }
         }))
@@ -1165,7 +1165,7 @@ pub fn run() {
                 let handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
                     for url in event.urls() {
-                        log::info!("[deep-link] {url}");
+                        log::info!("[deep-link] a link was opened");
                         let _ = handle.emit("deep-link", url.to_string());
                     }
                 });
@@ -1191,6 +1191,7 @@ pub fn run() {
             // A run that closes says so as its last line; the diagnostic
             // report shows the end of the last run that did not.
             log::info!("{}", diagnostics::RUN_SAYS_WHEN_IT_CLOSES);
+            log::info!("{}", diagnostics::RUN_KEEPS_NAMES_OUT);
             log::info!("[flowsta] online-model proxy: {}", flowsta::proxy_url());
 
             // Instance lock FIRST - before anything spawns. Exits here if

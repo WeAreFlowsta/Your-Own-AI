@@ -1119,8 +1119,7 @@ pub async fn set_external_engine(app: AppHandle, url: String, key: Option<String
     std::fs::write(&path, external_config(&base, key.as_deref(), tps, &models, ctx, false))
         .map_err(|e| format!("could not save: {}", e))?;
     log::info!(
-        "[Engine] external engine connected: {} ({} models{}{})",
-        base,
+        "[Engine] external engine connected ({} models{}{})",
         models.len(),
         tps.map(|t| format!(", ~{:.0} tok/s", t)).unwrap_or_default(),
         ctx.map(|c| format!(", {}k window", c / 1024)).unwrap_or_default()

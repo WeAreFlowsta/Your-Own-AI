@@ -304,6 +304,13 @@ pub(crate) struct SkippedTool {
 
 /// ACP `session/new` entries for the named servers (unknown names are
 /// skipped, never an error - an AI may reference a server that was removed).
+/// A tool in the log: ours and the well-known ones by name, one the person
+/// added and named as a number.
+pub(crate) fn name_for_the_log(name: &str) -> String {
+    const KNOWN: &[&str] = &["project-memory", "page-reader", "playwright", "blender", "obsidian", "logseq"];
+    if KNOWN.contains(&name) { name.to_string() } else { crate::report_scrub::nth("tool", name) }
+}
+
 pub(crate) fn acp_entries(app: &AppHandle, names: &[String]) -> Vec<Value> {
     acp_entries_checked(app, names).0
 }
@@ -326,7 +333,7 @@ pub(crate) fn acp_entries_checked(app: &AppHandle, names: &[String]) -> (Vec<Val
                 Some(e)
             }
             Err(reason) => {
-                log::warn!("[mcp] {} left out of the session: {reason}", s.name);
+                log::warn!("[mcp] {} left out of the session: {reason}", name_for_the_log(&s.name));
                 skipped.push(SkippedTool { name: s.name.clone(), reason });
                 None
             }
@@ -1245,7 +1252,7 @@ pub async fn mcp_fetch_icon(app: AppHandle, name: String) -> Result<String, Stri
         }
         let path = dir.join(format!("{}.{ext}", icon_file_name(&name)));
         std::fs::write(&path, &bytes).map_err(|e| format!("cannot keep the icon: {e}"))?;
-        log::info!("[mcp] icon for '{name}' from {cand} ({} bytes)", bytes.len());
+        log::info!("[mcp] icon kept for {} ({} bytes)", name_for_the_log(&name), bytes.len());
         return data_url(&path).ok_or("cannot read the icon back".to_string());
     }
     Err(format!("no icon found at {origin}"))

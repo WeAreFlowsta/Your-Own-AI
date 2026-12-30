@@ -162,7 +162,7 @@ pub fn save_rules_as_agents_md(folder: String, lines: Vec<String>) -> Result<ser
     if added > 0 {
         std::fs::write(&path, next).map_err(|e| format!("could not write {}: {e}", path.display()))?;
     }
-    log::info!("[memory] AGENTS.md in {folder}: {added} line(s) added");
+    log::info!("[memory] AGENTS.md in {}: {added} line(s) added", crate::report_scrub::nth("project", &folder));
     Ok(serde_json::json!({ "added": added, "path": path.to_string_lossy() }))
 }
 

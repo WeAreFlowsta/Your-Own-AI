@@ -1008,7 +1008,7 @@ async fn check_linked(
                 if let Some(twin) = present_twin(app, key, &row)? {
                     let conn = open(app)?;
                     merge_into(&conn, key, &row.doc_id, &twin, &known_places)?;
-                    log::info!("[corpus] '{}' was already in the library under a newer record - merged, one document", row.meta.filename);
+                    log::info!("[corpus] {} was already in the library under a newer record - merged, one document", crate::report_scrub::nth("document", &row.meta.filename));
                     report.relinked += 1;
                     continue;
                 }

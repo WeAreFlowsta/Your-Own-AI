@@ -50,6 +50,14 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **The report leaves out whose computer it is.** Crash records from the
   system could carry your account's name and the computer's name. A long
   run is also no longer reported as one that ended badly.
+- **The reports you send us carry no names.** The app's log could hold a
+  conversation's title, the name of an AI, a project folder, a document
+  or another of your devices, and the diagnostic report ends with that
+  log. The log now writes "AI 2" or "project 1" instead. The report also
+  blanks folders outside the app, web and network addresses, and models
+  you named yourself, and leaves out log lines from earlier versions.
+- **The truth matrix and grading reports** also leave out your computer's
+  name, and folders with spaces in their name are blanked whole.
 
 ## [0.9.8] - 2026-12-30
 

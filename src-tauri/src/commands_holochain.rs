@@ -1052,12 +1052,12 @@ pub async fn project_memory_read(
             let (app2, folder2) = (app.clone(), folder.to_string());
             tauri::async_runtime::spawn(async move {
                 match project_memory_read_records(&app2, &folder2).await {
-                    Ok(_) => log::info!("[project-memory] background refresh for {} done", folder2),
-                    Err(e) => log::warn!("[project-memory] background refresh for {} failed: {e}", folder2),
+                    Ok(_) => log::info!("[project-memory] background refresh for {} done", crate::report_scrub::nth("project", &folder2)),
+                    Err(e) => log::warn!("[project-memory] background refresh for {} failed: {e}", crate::report_scrub::nth("project", &folder2)),
                 }
             });
         }
-        log::info!("[project-memory] read {} from the disk copy", folder);
+        log::info!("[project-memory] read {} from the disk copy", crate::report_scrub::nth("project", folder));
         return Ok(disk);
     }
     project_memory_read_records(app, folder).await
@@ -1120,7 +1120,7 @@ pub(crate) async fn project_memory_read_records_info(
             }
             log::info!(
                 "[project-memory] read {} via index ({} conv, {} ms)",
-                folder, indexed.len(), started.elapsed().as_millis()
+                crate::report_scrub::nth("project", folder), indexed.len(), started.elapsed().as_millis()
             );
             return Ok(info);
         }
@@ -1154,7 +1154,7 @@ pub(crate) async fn project_memory_read_records_info(
     }
     log::info!(
         "[project-memory] read {} via full walk ({} conv found, {} ms)",
-        folder, found.len(), started.elapsed().as_millis()
+        crate::report_scrub::nth("project", folder), found.len(), started.elapsed().as_millis()
     );
     let mut idx = project_memory_index_load(app);
     idx.insert(folder.to_string(), found);
@@ -1449,7 +1449,7 @@ pub async fn project_memory_save(
 ) -> Result<(), String> {
     let started = std::time::Instant::now();
     let r = project_memory_write(&app, &writer_key, &writer_label, &folder, &content).await;
-    log::info!("[project-memory] saved {} in {} ms{}", folder, started.elapsed().as_millis(), r.as_ref().err().map(|e| format!(" - failed: {e}")).unwrap_or_default());
+    log::info!("[project-memory] saved {} in {} ms{}", crate::report_scrub::nth("project", &folder), started.elapsed().as_millis(), r.as_ref().err().map(|e| format!(" - failed: {e}")).unwrap_or_default());
     r
 }
 
@@ -1464,7 +1464,7 @@ pub async fn project_memory_note(
 ) -> Result<(), String> {
     let started = std::time::Instant::now();
     let r = project_memory_append_note(&app, &writer_key, &writer_label, "you", &folder, &note).await;
-    log::info!("[project-memory] note saved for {} in {} ms{}", folder, started.elapsed().as_millis(), r.as_ref().err().map(|e| format!(" - failed: {e}")).unwrap_or_default());
+    log::info!("[project-memory] note saved for {} in {} ms{}", crate::report_scrub::nth("project", &folder), started.elapsed().as_millis(), r.as_ref().err().map(|e| format!(" - failed: {e}")).unwrap_or_default());
     r
 }
 
@@ -1654,9 +1654,9 @@ pub async fn get_conversations(
                 // agent: that is its absence, said once elsewhere, not a
                 // failed read per AI.
                 if e.contains("Agent not found") && !crate::conductor::supervisor().has(flowsta_hc_lines::Line::V06) {
-                    log::debug!("conversation list: lineage agent {} is on a line that is not running", key);
+                    log::debug!("conversation list: lineage agent {} is on a line that is not running", &key[..key.len().min(12)]);
                 } else {
-                    log::warn!("conversation list read failed for lineage agent {}: {}", key, e);
+                    log::warn!("conversation list read failed for lineage agent {}: {}", &key[..key.len().min(12)], e);
                 }
                 if !e.contains("Agent not found") || crate::conductor::old_line_coming() {
                     unanswered.push(key.clone());
@@ -1669,7 +1669,7 @@ pub async fn get_conversations(
             // for the rest of this agent's list.
             log::warn!(
                 "conversation list for lineage agent {} stopped after {} of {}: {}",
-                key,
+                &key[..key.len().min(12)],
                 read.records.len(),
                 read.total,
                 read.stopped_by.as_deref().unwrap_or("unknown")
@@ -2374,9 +2374,10 @@ pub async fn get_conversation_transcript(
                 // NEVER drop entries silently - a parse failure here
                 // reads as "the answer vanished" in the app.
                 log::warn!(
-                    "Transcript entry failed to parse (dropped): {} - first 120 bytes: {}",
-                    err,
-                    String::from_utf8_lossy(&plain_bytes[..plain_bytes.len().min(120)])
+                    "Transcript entry failed to parse (dropped): {:?} at column {} of {} bytes",
+                    err.classify(),
+                    err.column(),
+                    plain_bytes.len()
                 );
                 skipped += 1;
                 continue;
@@ -2534,7 +2535,8 @@ async fn my_turns_07(app: &tauri::AppHandle, hc_state: &State<'_, Arc<HolochainS
 /// console never leaves the machine.
 #[tauri::command]
 pub fn ui_log(level: String, line: String) {
-    let line: String = line.chars().take(600).collect();
+    // One line stays one line: a report reads the log line by line.
+    let line: String = line.chars().take(600).map(|c| if c.is_control() { ' ' } else { c }).collect();
     match level.as_str() {
         "warn" => log::warn!("[ui] {line}"),
         "error" => log::error!("[ui] {line}"),

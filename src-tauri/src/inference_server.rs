@@ -1619,7 +1619,7 @@ async fn chat_completions(
     // a session digest there.
     let memory_task = memory_task_of(header_str(&headers, "x-your-own-ai-task").as_deref());
     if memory_task.is_some() && !ai.model.starts_with("auto:") {
-        log::info!("[inference] memory work for {} stays on this computer (its model is {})", ai.name, ai.model);
+        log::info!("[inference] memory work for {} stays on this computer (its model is {})", crate::report_scrub::nth("AI", &ai.name), ai.model);
     }
     let auto_mode = routing_mode(&ai.model, memory_task.is_some());
     // Set inside the routing below: this call is a subagent's, answered on this
@@ -1709,7 +1709,7 @@ async fn chat_completions(
         // named in the log so a long compaction is identifiable in a report.
         let summary_routing = model.trim().ends_with(":summary");
         if summary_routing {
-            log::info!("[inference] agent compaction call for {} (session_summary role)", ai.name);
+            log::info!("[inference] agent compaction call for {} (session_summary role)", crate::report_scrub::nth("AI", &ai.name));
         }
         let agent_routing = plan_routing
             || device_only
@@ -1791,7 +1791,7 @@ async fn chat_completions(
             }
             log::info!(
                 "[inference] device worker for {} takes {}: loaded grade {grade}, ready {ready}, short {short}, {in_flight} of {cap} in flight",
-                ai.name, device_worker_where
+                crate::report_scrub::nth("AI", &ai.name), device_worker_where
             );
         }
         if hands_only {
@@ -1845,13 +1845,13 @@ async fn chat_completions(
             }
             log::info!(
                 "[inference] hands-on helper for {} takes {}: short {short}, {in_flight} of {cap} in flight",
-                ai.name, device_worker_where
+                crate::report_scrub::nth("AI", &ai.name), device_worker_where
             );
         }
         let route_mode = if device_worker_model.is_some() {
             "offline"
         } else if mode == "online-offline" && carries_attachment && !attachments_may_go_online {
-            log::info!("[inference] attachment without online consent - routing {} offline", ai.name);
+            log::info!("[inference] attachment without online consent - routing {} offline", crate::report_scrub::nth("AI", &ai.name));
             "offline"
         } else {
             mode
@@ -1880,7 +1880,7 @@ async fn chat_completions(
         };
         match routed_result {
             Ok(r) => {
-                log::info!("[inference] router ({}): {mode} task={task} diff={difficulty} eag={eagerness} -> {} ({})", ai.name, r.model, r.reason);
+                log::info!("[inference] router ({}): {mode} task={task} diff={difficulty} eag={eagerness} -> {} ({})", crate::report_scrub::nth("AI", &ai.name), r.model, r.reason);
                 // The rail's pearl needs to know WHAT it is waiting on: a
                 // silent minute is "thinking" on a local model and "no reply
                 // yet from gpt-5.6-sol" on an online one - the honest words
@@ -2012,8 +2012,8 @@ async fn chat_completions(
         match crate::llm::find_vision_model(app.clone(), Some(query.clone()), None).await {
             Ok(Some(pick)) if pick.model != ai.model => {
                 log::info!(
-                    "[inference] picture in an Auto call for '{}': {} -> {} ({})",
-                    ai.name,
+                    "[inference] picture in an Auto call for {}: {} -> {} ({})",
+                    crate::report_scrub::nth("AI", &ai.name),
                     ai.model,
                     pick.model,
                     pick.reason
@@ -2029,7 +2029,7 @@ async fn chat_completions(
                 ai.model = pick.model;
             }
             Ok(_) => {}
-            Err(e) => log::warn!("[inference] vision pick failed for '{}': {e}", ai.name),
+            Err(e) => log::warn!("[inference] vision pick failed for {}: {e}", crate::report_scrub::nth("AI", &ai.name)),
         }
     }
     // Online models ("online:<id>") route to the Flowsta proxy with the
@@ -2091,8 +2091,8 @@ async fn chat_completions(
                 *state.first().current_model.lock().await = None;
             }
             log::info!(
-                "[inference] switching model for AI '{}': {:?} -> {} (engine_flip: {engine_flip})",
-                ai.name,
+                "[inference] switching model for AI {}: {:?} -> {} (engine_flip: {engine_flip})",
+                crate::report_scrub::nth("AI", &ai.name),
                 current,
                 ai.model
             );
@@ -2226,7 +2226,7 @@ async fn chat_completions(
             if let Some(msgs) = body.get_mut("messages").and_then(Value::as_array_mut) {
                 let given = read_document_parts(&app, msgs, !has_eyes).await;
                 if given > 0 {
-                    log::info!("[inference] {given} picture(s) given to '{}' as text by the document reader", ai.name);
+                    log::info!("[inference] {given} picture(s) given to {} as text by the document reader", crate::report_scrub::nth("AI", &ai.name));
                 }
             }
         }
@@ -2242,14 +2242,14 @@ async fn chat_completions(
                 0
             };
             if captioned > 0 {
-                log::info!("[inference] {captioned} picture(s) described for '{}' by the vision sidecar", ai.name);
+                log::info!("[inference] {captioned} picture(s) described for {} by the vision sidecar", crate::report_scrub::nth("AI", &ai.name));
             }
             if let Some(msgs) = body.get_mut("messages").and_then(Value::as_array_mut) {
                 let replaced = strip_image_parts(msgs);
                 if replaced > 0 {
                     log::info!(
-                        "[inference] {replaced} image part(s) replaced for '{}' - {} has no projector",
-                        ai.name,
+                        "[inference] {replaced} image part(s) replaced for {} - {} has no projector",
+                        crate::report_scrub::nth("AI", &ai.name),
                         ai.model
                     );
                     if agent_mode {
@@ -2408,7 +2408,7 @@ async fn chat_completions(
             let Some(next) = crate::router::agent_stand_in(&app, &tried, &code, plan).await else {
                 return as_it_came(bytes);
             };
-            log::info!("[inference] {} did not answer {}'s project step ({code}): {} takes it", ai.model, ai.name, next.model);
+            log::info!("[inference] {} did not answer {}'s project step ({code}): {} takes it", ai.model, crate::report_scrub::nth("AI", &ai.name), next.model);
             {
                 use tauri::Emitter as _;
                 let _ = app.emit(
@@ -2433,7 +2433,7 @@ async fn chat_completions(
             crate::engine::mark_external_failed();
             return err(StatusCode::BAD_GATEWAY, &words, "external_engine_not_private");
         }
-        log::info!("[inference] {} served by your server for {}{}", body["model"], ai.name, if agent_mode { " (project work)" } else { "" });
+        log::info!("[inference] a model served by your server for {}{}", crate::report_scrub::nth("AI", &ai.name), if agent_mode { " (project work)" } else { "" });
         let key = crate::engine::external_engine_key(&app);
         external_key_sent = key.is_some();
         crate::engine::with_external_key(client.post(format!("{base}/v1/chat/completions")), key.as_deref()).json(&body).send().await
@@ -2452,7 +2452,7 @@ async fn chat_completions(
                 if crate::llm::loaded_is(&state, &ai.model).await {
                     break;
                 }
-                log::info!("[inference] the engine was moved to another model before {}'s turn: {} is loaded again", ai.name, ai.model);
+                log::info!("[inference] the engine was moved to another model before {}'s turn: {} is loaded again", crate::report_scrub::nth("AI", &ai.name), ai.model);
                 local_permit = None;
                 if agent_mode {
                     crate::llm::SEAT_FLAGS[crate::llm::FIRST].force_gguf_next_load.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -4093,7 +4093,7 @@ async fn mcp_post(
                     let for_project = if scope == "project" { project_id.clone() } else { None };
                     return match crate::memory_keeping::keep_by_tool(&app, &agent_key, text, for_project.as_deref(), scope == "ai").await {
                         Ok(line) => {
-                            log::info!("[mcp] {} kept an item ({})", agent_label, scope);
+                            log::info!("[mcp] {} kept an item ({})", crate::report_scrub::nth("AI", &agent_label), scope);
                             mcp_tool_text(&id, line, false)
                         }
                         Err(e) => mcp_tool_text(&id, format!("Could not remember that: {e}"), true),
@@ -4101,7 +4101,7 @@ async fn mcp_post(
                 }
                 return match crate::memory_rows::remember_tool(&app, &agent_key, scope, kind, text, project_id.as_deref()).await {
                     Ok(line) => {
-                        log::info!("[mcp] {} remembered a {} ({})", agent_label, kind, scope);
+                        log::info!("[mcp] {} remembered a {} ({})", crate::report_scrub::nth("AI", &agent_label), kind, scope);
                         mcp_tool_text(&id, line, false)
                     }
                     Err(e) => mcp_tool_text(&id, format!("Could not remember that: {e}"), true),
@@ -4152,9 +4152,9 @@ async fn mcp_post(
                         let started = std::time::Instant::now();
                         let project = crate::project_identity::project_identity(std::path::Path::new(&folder2));
                         match crate::memory_keeping::keep_by_tool(&app2, &key, &note, Some(&project), false).await {
-                            Ok(line) => log::info!(
-                                "[mcp] {} kept a note for {} ({} ms, background): {line}",
-                                label, folder2, started.elapsed().as_millis()
+                            Ok(_) => log::info!(
+                                "[mcp] {} kept a note for {} ({} ms, background)",
+                                crate::report_scrub::nth("AI", &label), crate::report_scrub::nth("project", &folder2), started.elapsed().as_millis()
                             ),
                             Err(e) => log::warn!(
                                 "[mcp] remember_for_project failed after {} ms: {e}",
@@ -4162,7 +4162,7 @@ async fn mcp_post(
                             ),
                         }
                     });
-                    log::info!("[mcp] {} queued a note for {}", agent_label, folder);
+                    log::info!("[mcp] {} queued a note for {}", crate::report_scrub::nth("AI", &agent_label), crate::report_scrub::nth("project", &folder));
                     mcp_tool_text(
                         &id,
                         "Remembered for this project (saving in the background).".to_string(),
@@ -4234,7 +4234,7 @@ async fn responses_web_search(
     // the web is this switch. Search runs through the Flowsta proxy on the
     // person's plan, so a plan without online models is refused there.
     if !crate::router::model_may_search(&ai.model) {
-        log::info!("[inference] web search refused for {} - set to Offline Only, and a search is answered by an online model", ai.name);
+        log::info!("[inference] web search refused for {} - set to Offline Only, and a search is answered by an online model", crate::report_scrub::nth("AI", &ai.name));
         use tauri::Emitter as _;
         // Not a rail line: the turn gets the "live information" offer above
         // the composer, with the online door.
@@ -4249,7 +4249,7 @@ async fn responses_web_search(
         );
     }
     if !ai.web_access {
-        log::info!("[inference] web search refused for {} - web access is off for this AI", ai.name);
+        log::info!("[inference] web search refused for {} - web access is off for this AI", crate::report_scrub::nth("AI", &ai.name));
         // Tell the rail, so the person sees WHY and how to turn it on -
         // the agent's own wording of the refusal is not guaranteed.
         use tauri::Emitter as _;
@@ -4354,7 +4354,7 @@ pub(crate) async fn web_search_once(app: &AppHandle, who: &str, query: &str) -> 
     };
     let search_model = crate::router::search_model_now(app).await;
     let search_model = search_model.trim_start_matches("online:");
-    log::info!("[inference] web search for {} via {} ({} chars)", who, search_model, query.len());
+    log::info!("[inference] web search for {} via {} ({} chars)", if who == "chat" { who.to_string() } else { crate::report_scrub::nth("AI", who) }, search_model, query.len());
     let upstream = crate::flowsta::with_test_failure(reqwest::Client::new().post(format!("{}/v1/chat/completions", crate::flowsta::proxy_url())))
         .bearer_auth(token)
         .json(&json!({
@@ -4455,7 +4455,7 @@ async fn mcp_web_post(
     let id = req["id"].clone();
     let agent_key = header_str(&headers, "x-agent-key").unwrap_or_default();
     let agent_label = header_str(&headers, "x-agent-label").unwrap_or_else(|| "your AI".into());
-    log::info!("[web] mcp {} from {}", req["method"].as_str().unwrap_or("?"), agent_label);
+    log::info!("[web] mcp {} from {}", req["method"].as_str().unwrap_or("?"), crate::report_scrub::nth("AI", &agent_label));
     // The session's gate id (web_gate): the pages this read links to join its allow-set.
     let gate = header_str(&headers, "x-yoai-gate");
     match req["method"].as_str() {
@@ -4517,7 +4517,7 @@ async fn mcp_web_post(
                 return mcp_tool_text(&id, "No address was given.".into(), true);
             }
             let question = a["question"].as_str();
-            log::info!("[web] {} reads {}", agent_label, url.chars().take(120).collect::<String>());
+            log::info!("[web] {} reads a page", crate::report_scrub::nth("AI", &agent_label));
             match crate::web_fetch::read_web_page(&app, url, question, gate.as_deref()).await {
                 Ok(text) => mcp_tool_text(&id, text, false),
                 Err(e) => {

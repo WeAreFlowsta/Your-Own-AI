@@ -2251,7 +2251,7 @@ pub fn leg_page_errors(app: &AppHandle) -> Vec<String> {
 /// text. What stays is the kind (`error` or `unhandled`, and an error class
 /// such as `TypeError` when the message names one) and where in our own
 /// code it happened (`q-XXXX.js:line:column`).
-fn page_error_line(line: &str) -> Option<String> {
+pub(crate) fn page_error_line(line: &str) -> Option<String> {
     let at = line.find("[ui] [page] ")?;
     let msg = &line[at + "[ui] [page] ".len()..];
     // "[2026-10-21][10:33:34][...]" -> "2026-10-21 10:33:34"
