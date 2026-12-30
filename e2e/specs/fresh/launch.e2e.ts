@@ -70,13 +70,14 @@ describe("a download in flight on the wizard", () => {
     await browser.url("tauri://localhost/welcome/");
     const title = await $('[data-testid="welcome-title"]');
     await title.waitForDisplayed({ timeout: 60_000 });
-    await browser.execute(async () => {
+    // Again and again, as a download does: the page may not be listening yet for the first one.
+    const progress = () => browser.execute(async () => {
       const t = (window as any).__TAURI__;
       await t.event.emit("model-download-progress", { filename: "e2e-fake-model.gguf", downloaded: 1_100_000_000, total: 2_600_000_000, percent: 42 });
     });
     const pill = await $('[data-testid="welcome-progress"]');
     await pill.waitForDisplayed({ timeout: 10_000 });
-    await browser.waitUntil(async () => (await pill.getText()).includes("42%"), { timeout: 10_000, timeoutMsg: "the wizard pill never showed the progress" });
+    await browser.waitUntil(async () => { await progress(); return (await pill.getText()).includes("42%"); }, { timeout: 20_000, timeoutMsg: "the wizard pill never showed the progress" });
     // The app's own startup loader ("Setting up AI agents...") can sit over
     // the wizard for ~10 s after this reload: the three AIs the earlier
     // tests created have no agent keys yet, and the loading gate holds
