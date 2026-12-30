@@ -46,6 +46,8 @@ jobs:
           .github/scripts/unlisted-drive.ps1 run -exe 'X:\Apps\Your Own AI\your-own-ai.exe' -until 'the updater did not start'
 
   this-tree:
+    # Says something only when the drive is of the failing kind.
+    needs: published
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
