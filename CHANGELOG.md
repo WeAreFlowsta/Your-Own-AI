@@ -35,7 +35,7 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **"Projects helper: Installing..." no longer stays on screen** while an update waits. The helper for the new version had been fetched; the row was never told.
 - **The same for the NVIDIA engine** fetched ahead of an update: its row ends with "Ready for the update".
 - **Updates install on Fedora Silverblue and other image-based systems** (Kinoite, Bazzite and the like). The system there is read-only, so "Restart to update" asked for the password and failed every time. The button now reads "Install update": the new version is put in place with the system's own tool, Your Own AI stays open, and it says "Restart your computer to finish". To get this version on such a system, install it once by hand: `rpm-ostree install --uninstall=your-own-ai ./Your.Own.AI-<version>-Linux.rpm`, then restart the computer.
-- **On Windows, an install on a second drive that never offers an update:** version 0.9.6 and earlier could not start their updater there, so they cannot fix themselves. Install this version once from the download page, over the top of the old one; updates arrive by themselves from then on.
+- **On Windows, some installs on a second drive still cannot update themselves.** Install new versions from the download page, over the top of the old one. A fix is planned for the next release.
 - **Nothing is left running after Your Own AI closes.** A memory search in the same moment as closing could start a helper just after the app had stopped the others, and it stayed running with no app.
 
 ### Getting started
@@ -246,10 +246,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   the rest are listed.
 
 ### Updates
-- **The updater starts on every Windows install.** On an install whose
-  folder Windows could not resolve (seen on a second drive), no update
-  was ever checked. If the updater still cannot start, the app says that
-  a newer version is out and where to get it.
+- **On Windows, some installs on a second drive still cannot update
+  themselves.** Install new versions from the download page, over the top
+  of the old one. A fix is planned for the next release.
 
 ### Security
 - **Spreadsheet reader updated** (RUSTSEC-2026-0628: a crafted
