@@ -24,6 +24,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   by max_tokens", or the model was told its request was malformed and
   wrote the same long file again. The session now makes room, says what
   happened, and has the file written in parts.
+- **A permission switch made while a project opens now counts.** Choosing
+  Ask, Auto or Everything before the project was ready changed the button
+  but not the session, which kept the earlier choice.
 - **A file that was only partly read says so.** When a long result is cut
   to fit, the AI is told it has to read that file again, not that the
   rest is missing.

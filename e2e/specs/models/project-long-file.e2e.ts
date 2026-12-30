@@ -80,6 +80,7 @@ describe("a file longer than a small window has room for", () => {
     await waitForChat();
     await browser.waitUntil(async () => browser.execute(() => typeof (window as any).__yoaiOpenFolder === "function"), { timeout: 30_000 });
     await browser.execute((p: string) => (window as any).__yoaiOpenFolder(p), FOLDER);
+    // While the project is still opening, on purpose: a switch made then has to hold.
     await invoke("set_agent_permission_mode", { mode: "all" }).catch(() => {});
     await browser.waitUntil(async () => {
       const s = await invoke<{ running: boolean; sessionId: string | null }>("build_agent_status");

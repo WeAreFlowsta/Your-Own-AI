@@ -162,6 +162,11 @@ pub struct AgentBridgeState {
     ready_held: Mutex<Option<String>>,
     /// The agent has reported its tool servers up, for the current session.
     tools_up: std::sync::atomic::AtomicBool,
+    /// The permission mode the person has chosen for this session ("ask",
+    /// "auto" or "all"). It can change while the session is still opening:
+    /// the helper has nothing to apply it to then, so it is read from here
+    /// once the session exists.
+    permission_mode: Mutex<String>,
 }
 
 impl AgentBridgeState {
@@ -206,6 +211,7 @@ impl AgentBridgeState {
             generation: AtomicU64::new(0),
             ready_held: Mutex::new(None),
             tools_up: std::sync::atomic::AtomicBool::new(false),
+            permission_mode: Mutex::new("ask".to_string()),
         }
     }
 }
@@ -706,6 +712,40 @@ mod tool_result_cap_tests {
         assert!(!super::session_start_is_overdue(true, false, false));
     }
 
+    /// A switch made while the project is opening is kept for the session,
+    /// both ways: "all" is not lost, and going back to "ask" is not either.
+    #[test]
+    fn a_permission_switch_while_opening_is_kept() {
+        tauri::async_runtime::block_on(async {
+            let bridge = super::AgentBridgeState::new();
+            for mode in ["all", "ask", "auto"] {
+                // No session and no process yet: kept, and not an error.
+                assert_eq!(super::switch_permission_mode(&bridge, mode).await, Ok(()));
+                assert_eq!(bridge.permission_mode.lock().await.as_str(), mode);
+            }
+            // With a session it goes to the helper, which is not running here.
+            *bridge.session_id.lock().await = Some("a-session".to_string());
+            assert!(super::switch_permission_mode(&bridge, "ask").await.is_err());
+            assert_eq!(bridge.permission_mode.lock().await.as_str(), "ask");
+        });
+    }
+
+    #[test]
+    fn the_permission_message_is_the_one_the_helper_reads() {
+        let said = |mode: &str| {
+            let m = super::permission_mode_message(mode);
+            assert_eq!(m["method"], "_x.ai/yolo_mode_changed");
+            assert!(m.get("id").is_none());
+            let p = &m["params"];
+            (p["yolo_mode"].as_bool().unwrap(), p["auto_mode"].as_bool().unwrap(), p["permission_mode"].as_str().unwrap().to_string())
+        };
+        assert_eq!(said("all"), (true, false, "always-approve".to_string()));
+        assert_eq!(said("auto"), (false, true, "auto".to_string()));
+        assert_eq!(said("ask"), (false, false, "ask".to_string()));
+        // Anything not known asks.
+        assert_eq!(said("something"), (false, false, "ask".to_string()));
+    }
+
     #[test]
     fn the_helper_is_told_where_its_folder_is() {
         use std::ffi::OsString;
@@ -766,6 +806,27 @@ async fn write_line(state: &AgentBridgeState, value: &Value) -> Result<(), Strin
 }
 
 
+/// The helper's notification that sets the open session's permission mode.
+/// The method and field names are its wire protocol and must match byte for
+/// byte. The underscore is ACP's extension prefix: without it the method is
+/// silently not found (a notification's error goes nowhere). Unscoped on
+/// purpose: a clientIdentifier is matched against an identity taken from the
+/// environment, not our registered one, so a scoped notification matches no
+/// session. This process runs exactly one session, so all of them is ours.
+fn permission_mode_message(mode: &str) -> Value {
+    let auto = mode == "auto";
+    let approve_all = mode == "all";
+    json!({
+        "jsonrpc": "2.0",
+        "method": "_x.ai/yolo_mode_changed",
+        "params": {
+            "yolo_mode": approve_all,
+            "auto_mode": auto,
+            "permission_mode": if auto { "auto" } else if approve_all { "always-approve" } else { "ask" }
+        }
+    })
+}
+
 /// A newer session start bumped the generation while this one waited: it
 /// stands down and leaves the session to the newer start. Not an error -
 /// the front end already shows the newer start's session.
@@ -818,6 +879,8 @@ pub async fn start_build_agent(
     // generation FIRST makes the old process's reader stand down - its
     // termination event must not touch the new session's state.
     let my_gen = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    // From here on a switch the person makes replaces this one.
+    *state.permission_mode.lock().await = permission_mode.unwrap_or_else(|| "ask".to_string());
     // A new session: nothing is held for it yet and its tools are not up.
     *state.ready_held.lock().await = None;
     state.tools_up.store(false, Ordering::SeqCst);
@@ -1110,9 +1173,7 @@ pub async fn start_build_agent(
             agent_ctx
         );
     }
-    let mode = permission_mode.as_deref().unwrap_or("ask").to_string();
-    let auto_mode = mode == "auto";
-    let approve_all = mode == "all";
+    let mode = state.permission_mode.lock().await.clone();
     log::info!(
         "[agent] permissions for this session: {}",
         match mode.as_str() {
@@ -1165,11 +1226,9 @@ pub async fn start_build_agent(
         agent_key.clone().unwrap_or_default(),
         ai_label.clone().unwrap_or_default(),
     );
-    let session_auto_mode = auto_mode;
     // The page reader joins the session only with the web allowed: the AI's
     // switch, or the person's once-only consent carried in web_access.
     let session_web = web_access.unwrap_or(true);
-    let session_approve_all = approve_all;
     let (session_mcp, skipped_tools) = crate::mcp::acp_entries_checked(&app_handle, &mcp_names.unwrap_or_default());
     for t in &skipped_tools {
         let text = format!("{} is not available in this session - {}. Open Add-ons > Tools to fix it.", t.name, t.reason);
@@ -1196,7 +1255,7 @@ pub async fn start_build_agent(
                     let Ok(msg) = serde_json::from_str::<Value>(&text) else {
                         continue;
                     };
-                    handle_agent_message(&reader_app, &workspace, &session_model, &memory_identity, &session_mcp, session_auto_mode, session_approve_all, session_web, msg).await;
+                    handle_agent_message(&reader_app, &workspace, &session_model, &memory_identity, &session_mcp, session_web, msg).await;
                 }
                 CommandEvent::Stderr(line) => {
                     if !stale {
@@ -1274,8 +1333,6 @@ async fn handle_agent_message(
     session_model: &Option<String>,
     memory_identity: &(String, String),
     extra_mcp: &[Value],
-    session_auto_mode: bool,
-    session_approve_all: bool,
     session_web: bool,
     msg: Value,
 ) {
@@ -1501,6 +1558,7 @@ async fn handle_agent_message(
                 arr.extend(extra_mcp.iter().cloned());
             }
             log::info!("[agent] initialized in {}ms - creating session", startup_ms(app));
+            let auto_mode = state.permission_mode.lock().await.as_str() == "auto";
             let request = json!({
                 "jsonrpc": "2.0",
                 "id": SESSION_NEW_ID,
@@ -1511,12 +1569,12 @@ async fn handle_agent_message(
                     // autoMode = this session's permission mode. The harness
                     // reads it on session/new; false is explicit so a config
                     // default can never turn Auto on behind the user's back.
-                    // "Approve everything" arrives right after session/new
-                    // as the harness's always-approve notification (below).
+                    // The mode is sent again right after session/new (below),
+                    // which is also how "approve everything" arrives.
                     // A page read is bounded on our side (fetch 20 s, helper
                     // 120 s); the harness's default per-call timeout is 100
                     // minutes, so give this server its own.
-                    "_meta": { "clientIdentifier": CLIENT_IDENTIFIER, "autoMode": session_auto_mode, "mcpConfig": { "page-reader": { "toolTimeoutMs": 180000 } } }
+                    "_meta": { "clientIdentifier": CLIENT_IDENTIFIER, "autoMode": auto_mode, "mcpConfig": { "page-reader": { "toolTimeoutMs": 180000 } } }
                 }
             });
             let _ = write_line(&state, &request).await;
@@ -1545,29 +1603,14 @@ async fn handle_agent_message(
             match session_id {
                 Some(sid) => {
                     log::info!("[agent] session created in {}ms", startup_ms(app));
-                    *state.session_id.lock().await = Some(sid.clone());
-                    if session_approve_all {
-                        // The harness's always-approve, by its wire name -
-                        // with ACP's extension prefix: the underscore is
-                        // stripped by the protocol layer before dispatch,
-                        // and WITHOUT it the method is silently
-                        // method_not_found (a notification's error goes
-                        // nowhere - this no-oped for a whole afternoon).
-                        // Unscoped on purpose: the harness matches a
-                        // clientIdentifier against GROK_CLIENT_NAME-derived
-                        // identity (not our registered one), so a scoped
-                        // notification matches ZERO sessions and silently
-                        // no-ops. This process runs exactly one session -
-                        // "all sessions" is exactly ours.
-                        let _ = write_line(
-                            &state,
-                            &json!({
-                                "jsonrpc": "2.0",
-                                "method": "_x.ai/yolo_mode_changed",
-                                "params": { "yolo_mode": true }
-                            }),
-                        )
-                        .await;
+                    {
+                        // The mode as it is now, not as it was when the
+                        // project was opened: a switch made while it opened
+                        // reached no session. The lock is held over both
+                        // writes so a switch made now comes after this one.
+                        let mode = state.permission_mode.lock().await;
+                        *state.session_id.lock().await = Some(sid.clone());
+                        let _ = write_line(&state, &permission_mode_message(&mode)).await;
                     }
                     if let Some(model) = session_model {
                         // Select the conversation's AI; agent-ready follows
@@ -1877,28 +1920,17 @@ pub async fn set_agent_permission_mode(
     mode: String,
 ) -> Result<(), String> {
     log::info!("[agent] permissions switched to {}", mode);
-    let (auto, approve_all) = match mode.as_str() {
-        "auto" => (true, false),
-        "all" => (false, true),
-        _ => (false, false),
-    };
-    // The method and field names are the harness's wire protocol for its
-    // always-approve mode - they must match byte-for-byte. Unscoped on
-    // purpose - see the session-create send: a clientIdentifier here
-    // matches against env-derived identity and silently no-ops.
-    write_line(
-        &state,
-        &json!({
-            "jsonrpc": "2.0",
-            "method": "_x.ai/yolo_mode_changed",
-            "params": {
-                "yolo_mode": approve_all,
-                "auto_mode": auto,
-                "permission_mode": if auto { "auto" } else if approve_all { "always-approve" } else { "ask" }
-            }
-        }),
-    )
-    .await
+    switch_permission_mode(&state, &mode).await
+}
+
+async fn switch_permission_mode(state: &AgentBridgeState, mode: &str) -> Result<(), String> {
+    let mut chosen = state.permission_mode.lock().await;
+    *chosen = mode.to_string();
+    if state.session_id.lock().await.is_none() {
+        // Still opening: applied when the session is created.
+        return Ok(());
+    }
+    write_line(state, &permission_mode_message(mode)).await
 }
 
 #[tauri::command]
