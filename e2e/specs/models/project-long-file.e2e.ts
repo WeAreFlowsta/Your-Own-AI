@@ -102,8 +102,10 @@ describe("a file longer than a small window has room for", () => {
 
   it("is written in parts, and no reply ends the turn for its length", async function () {
     if (!ready) this.skip();
-    this.timeout(3_600_000);
-    const done = () => browser.waitUntil(async () => (await lastReply())?.state === "done", { timeout: 1_500_000, interval: 2_000, timeoutMsg: "the turn never ended" });
+    this.timeout(7_200_000);
+    // The most items the file ever held: a part that is there must not be lost to a later one.
+    let most = 0;
+    const done = () => browser.waitUntil(async () => { most = Math.max(most, written()); return (await lastReply())?.state === "done"; }, { timeout: 3_600_000, interval: 2_000, timeoutMsg: "the turn never ended" });
     const failed = async () => /max_tokens/i.test(`${(await lastReply())?.text ?? ""}`);
     await ask(REQUEST);
     await done();
@@ -120,12 +122,13 @@ describe("a file longer than a small window has room for", () => {
     const text = kept();
     const cut = times(text, /too long for the room left, and none of it was kept/g);
     const broken = times(text, /arguments above contain invalid JSON/g);
-    console.log(`e2e: long file | ${model} at ${WINDOW}: ${written()} of ${COUNT} items right; told it was cut ${cut} times, called broken JSON ${broken} times, ended for its length: ${ended}`);
+    console.log(`e2e: long file | ${model} at ${WINDOW}: ${written()} of ${COUNT} items right, at most ${most}; told it was cut ${cut} times, called broken JSON ${broken} times, ended for its length: ${ended}`);
     console.log(`e2e: long file | the reply: ${JSON.stringify(((await lastReply())?.text ?? "").slice(-700))}`);
     expect(ended).toBe(false);
     expect(broken).toBe(0);
     // The point of the run: a list that fitted in one reply proves nothing.
     expect(cut).toBeGreaterThan(0);
+    expect(written()).toBeGreaterThanOrEqual(most * 0.9);
     // The model's own slips are not what is tested here: nearly all of it has to be there.
     expect(written()).toBeGreaterThan(COUNT * 0.9);
   });
