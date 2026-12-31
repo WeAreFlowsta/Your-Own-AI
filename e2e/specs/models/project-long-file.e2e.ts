@@ -1,7 +1,7 @@
 // A project session in a small window asked for a file longer than the room a
 // reply has left. The engine cuts the reply at the end of the window, often in
 // the middle of the file. The helper has to make room and get the file written in
-// parts: before 0.5.1 it ended the turn with "Response truncated by max_tokens",
+// parts: before 0.5.2 it ended the turn with "Response truncated by max_tokens",
 // or told the model its JSON was broken, which wrote the same long file again
 // (a customer's report, 2026-12-30). Read from what the helper keeps on disk and
 // from the file itself. Needs the Build helper on this machine (skipped otherwise)

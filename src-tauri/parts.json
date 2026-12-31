@@ -1,8 +1,8 @@
 [
   { "name": "nvidia-engine", "target": "x86_64-pc-windows-msvc", "version": "b13735", "size": 846284119, "sha256": "9f53c32d6c8d10cbef5d77d9bbf524d5c43d264af285b44daa45f90439c5c131" },
   { "name": "nvidia-engine", "target": "x86_64-unknown-linux-gnu", "version": "b13735", "size": 959485060, "sha256": "01b914651b14783858feaa5d0cbe44b73e42d4b5b2f5146c33274e234feb068c" },
-  { "name": "projects-helper", "target": "linux-x86_64", "version": "0.5.1", "size": 74889517, "sha256": "e7dee5978afe9708c46affdd9803b81221c076dc59f5fc5202e47e3b96ed7ed1" },
-  { "name": "projects-helper", "target": "macos-arm64", "version": "0.5.1", "size": 66834015, "sha256": "a5372b326f22646e1aa91d7894b4f22d66aef90c43b42ede68298ec026d0cd1a" },
-  { "name": "projects-helper", "target": "macos-x86_64", "version": "0.5.1", "size": 71969389, "sha256": "caedab98123efb36d14388dc253cb165980b8494fcd9d52807874e20075d9c21" },
-  { "name": "projects-helper", "target": "windows-x86_64", "version": "0.5.1", "size": 58860885, "sha256": "ba317beb199d20062a448f2faf52652fa4f3fbce163cacfa423d8d6765001348" }
+  { "name": "projects-helper", "target": "linux-x86_64", "version": "0.5.2", "size": 74938970, "sha256": "18df3fda9cb798c17ffa0cdcb7aed0dc50ce094913cb2a633b9767e27f71b5ea" },
+  { "name": "projects-helper", "target": "macos-arm64", "version": "0.5.2", "size": 66806165, "sha256": "93e10fc70474ba4999b7c3feb4f88de9edb4d1243799722249e4e8bef1032ef4" },
+  { "name": "projects-helper", "target": "macos-x86_64", "version": "0.5.2", "size": 71975221, "sha256": "38d91ad60f01e5675b032101710b1a2adaf63ef22cea272b7f877eb213c7e206" },
+  { "name": "projects-helper", "target": "windows-x86_64", "version": "0.5.2", "size": 58884001, "sha256": "4f9202bc26ae2cf1bc28f20253dce34ad267bbaa4f258bf25ee6d85555fbaeb9" }
 ]
