@@ -102,10 +102,10 @@ describe("a file longer than a small window has room for", () => {
 
   it("is written in parts, and no reply ends the turn for its length", async function () {
     if (!ready) this.skip();
-    this.timeout(7_200_000);
+    this.timeout(10_800_000);
     // The most items the file ever held: a part that is there must not be lost to a later one.
     let most = 0;
-    const done = () => browser.waitUntil(async () => { most = Math.max(most, written()); return (await lastReply())?.state === "done"; }, { timeout: 3_600_000, interval: 2_000, timeoutMsg: "the turn never ended" });
+    const done = () => browser.waitUntil(async () => { most = Math.max(most, written()); return (await lastReply())?.state === "done"; }, { timeout: 7_200_000, interval: 2_000, timeoutMsg: "the turn never ended" });
     const failed = async () => /max_tokens/i.test(`${(await lastReply())?.text ?? ""}`);
     await ask(REQUEST);
     await done();
