@@ -19,7 +19,7 @@ import { hearInstruction, setOpenProject } from "../utils/ruleOffers";
 import { skillNameFromPath } from "../utils/skills";
 import { maskText } from "../utils/secretMask";
 import { invoke } from "@tauri-apps/api/core";
-import { describeAction, subjectOfLabel, errorOf, tooLargeToRead, noRoomWords, refusedForRoom, type NoRoom, type ProjectDoor } from "../utils/actionLabels";
+import { describeAction, subjectOfLabel, errorOf, tooLargeToRead, noRoomWords, outOfRoomWords, refusedForRoom, type NoRoom, type ProjectDoor } from "../utils/actionLabels";
 import { projectDoor } from "../utils/projectDoor";
 import { MCP_PRESETS } from "../utils/mcp";
 import { summaryOf } from "../utils/agentSummary";
@@ -3085,7 +3085,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
           props.chatState.error = JSON.stringify(online);
           finishTurn("The online model couldn't continue - details below.");
         } else {
-          finishTurn(err.message ? String(err.message) : "The agent hit an error.");
+          finishTurn(outOfRoomWords(raw) ?? (err.message ? String(err.message) : "The agent hit an error."));
         }
       } else if (stop === "refusal") {
         // The model itself declined. On an AI that routes automatically and

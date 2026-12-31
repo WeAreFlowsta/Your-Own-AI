@@ -55,6 +55,9 @@ jobs:
       - name: Build the app with its test driver
         run: npm run e2e:build
       - name: First launch, driven (fresh profile)
+        # No window manager here: without this each step looks a minute for a window to bring to the front.
+        env:
+          YOAI_E2E_VIRTUAL_DISPLAY: "1"
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24" npm run e2e
       - name: Screenshots and logs
         if: always()

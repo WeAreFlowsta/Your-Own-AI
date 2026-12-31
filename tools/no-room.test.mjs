@@ -2,7 +2,7 @@
 // window cannot hold it (src/utils/actionLabels.ts).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { noRoomWords, doorWords, offerOnceDownloading, refusedForRoom, modelLabel } from "../src/utils/actionLabels.ts";
+import { noRoomWords, doorWords, offerOnceDownloading, outOfRoomWords, refusedForRoom, modelLabel } from "../src/utils/actionLabels.ts";
 
 test("the reason names the model and its room, and is not an error line", () => {
   const { reason } = noRoomWords({ window: 8192, model: "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf", bigger: null }, false);
@@ -52,4 +52,13 @@ test("pressing Download turns the line into 'is downloading' and takes the butto
   const after = offerOnceDownloading({ text: offer, plan: false, get });
   assert.equal(after.get, undefined);
   assert.match(after.text, /^Ornith 1\.5 9B is downloading and can run this project\. Ask again when it is ready\. Online models can too\./);
+});
+
+test("a reply that never fits is said in plain words, other errors are left as they are", () => {
+  const words = outOfRoomWords("Response truncated by max_tokens");
+  assert.match(words, /too long for this model's context/);
+  assert.match(words, /Performance settings/);
+  assert.doesNotMatch(words, /max_tokens|truncated/);
+  assert.equal(outOfRoomWords("API error (status 500): overloaded"), null);
+  assert.equal(outOfRoomWords(undefined), null);
 });
