@@ -25,9 +25,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   wrote the same long file again. The session now keeps the whole lines
   that were written, makes room, and goes on after them.
 - **After condensing, the work goes on from what is on disk.** The AI is
-  told how far each file it wrote goes, so finished work is not started
-  again, and it reads your files again before using them, so nothing is
-  filled in from memory.
+  told how far each file it wrote goes, so it does not start finished
+  work again, and to read your files again before using what they say,
+  rather than fill it in from memory.
 - **Less condensing.** A session that had just been condensed could count
   itself as nearly full and condense again.
 - **A longer file is not started again.** Writing only the first lines of
