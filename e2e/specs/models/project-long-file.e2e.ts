@@ -120,14 +120,16 @@ describe("a file longer than a small window has room for", () => {
     }
     await shot("project-long-file");
     const text = kept();
-    const cut = times(text, /too long for the room left, and none of it was kept/g);
+    // Dropped and asked for again, or (since 0.5.2) its whole lines kept.
+    const dropped = times(text, /too long for the room left, and none of it was kept/g);
+    const partKept = times(text, /too long for the room left\. Only its whole lines were sent on/g);
     const broken = times(text, /arguments above contain invalid JSON/g);
-    console.log(`e2e: long file | ${model} at ${WINDOW}: ${written()} of ${COUNT} items right, at most ${most}; told it was cut ${cut} times, called broken JSON ${broken} times, ended for its length: ${ended}`);
+    console.log(`e2e: long file | ${model} at ${WINDOW}: ${written()} of ${COUNT} items right, at most ${most}; cut and dropped ${dropped} times, cut and its whole lines kept ${partKept} times (counted in every copy), called broken JSON ${broken} times, ended for its length: ${ended}`);
     console.log(`e2e: long file | the reply: ${JSON.stringify(((await lastReply())?.text ?? "").slice(-700))}`);
     expect(ended).toBe(false);
     expect(broken).toBe(0);
     // The point of the run: a list that fitted in one reply proves nothing.
-    expect(cut).toBeGreaterThan(0);
+    expect(dropped + partKept).toBeGreaterThan(0);
     expect(written()).toBeGreaterThanOrEqual(most * 0.9);
     // The model's own slips are not what is tested here: nearly all of it has to be there.
     expect(written()).toBeGreaterThan(COUNT * 0.9);
