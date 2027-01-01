@@ -9,6 +9,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub const ONCE: &str = "Your graphics card stopped answering, and the AI engine stopped with it. Ask again: the engine starts fresh.";
+/// What a load ends with when the card goes away during it, the first time.
+pub const DURING_LOAD: &str = "MODEL_CARD_LOST";
 pub const AGAIN: &str = "Your graphics card stopped answering again. Restarting the computer usually puts that right, above all after an update of its driver.";
 
 /// Losses this far apart are two separate events.
@@ -20,6 +22,16 @@ const JUST_NOW: Duration = Duration::from_secs(20);
 pub enum Lost {
     Once,
     Again,
+}
+
+impl Lost {
+    /// What the person reads when the reply is not simply asked again.
+    pub fn words(self) -> &'static str {
+        match self {
+            Lost::Once => ONCE,
+            Lost::Again => AGAIN,
+        }
+    }
 }
 
 /// Engines that lost the card, each once.
@@ -48,6 +60,20 @@ fn judge(seen: &[(u32, Instant)], now: Instant) -> Option<Lost> {
     }
     let near = seen.iter().filter(|(_, t)| now.duration_since(*t) <= TOGETHER).count();
     Some(if near > 1 { Lost::Again } else { Lost::Once })
+}
+
+/// For the app's own test: the losses so far were long ago.
+pub fn forget() {
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.clear();
+    }
+}
+
+/// Did this engine lose the card, and is it the second in a short time?
+pub fn by(pid: u32) -> Option<Lost> {
+    let seen = SEEN.lock().ok()?;
+    seen.last().filter(|(p, _)| *p == pid)?;
+    judge(&seen, Instant::now())
 }
 
 /// Why a reply of the engine just failed, when this is why. The engine's own

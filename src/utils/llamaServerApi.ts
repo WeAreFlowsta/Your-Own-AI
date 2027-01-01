@@ -145,7 +145,15 @@ export class LlamaServerAPI {
     // Wait for LOCAL server health before sending (online models live on the
     // proxy, external models on the user's own server — neither has a local
     // server to wait for).
-    if (!isRemote) {
+    //
+    // A reply someone is waiting for, by a model we can name, does not wait
+    // here: the core waits for a load on its way, and loads the model itself
+    // when its engine is gone (it lost the graphics card, or crashed). This
+    // wait ended after 30 seconds with "couldn't be loaded", with nobody
+    // starting the engine (2027-01-01).
+    if (!isRemote && model?.endsWith('.gguf') && !background) {
+      if (!(await this.isReady())) yield { type: 'status', content: 'Model loading, please wait...' };
+    } else if (!isRemote) {
       for await (const status of this.waitForServerReady(30, 1000)) {
         yield { type: 'status', content: status };
       }
