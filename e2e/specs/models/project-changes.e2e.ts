@@ -95,7 +95,8 @@ describe("what changed in a project, and who did it", () => {
     writeFileSync(at("fruit.txt"), "only figs\n");
     rmSync(at("copied.txt"));
     await click("page-back");
-    await waitForChat();
+    // Not waitForChat: it closes the open project.
+    await browser.waitUntil(async () => (await browser.execute(() => location.pathname)) === "/chat/", { timeout: 20_000, timeoutMsg: "Back did not lead to the chat" });
     await click("project-pill-name");
     await click("open-project-changes");
     await row("fruit.txt", "since");
@@ -106,7 +107,7 @@ describe("what changed in a project, and who did it", () => {
   it("says of one file what was asked and how it was done, and leads back to the conversation", async function () {
     if (!ready) this.skip();
     this.timeout(180_000);
-    await (await $('[data-path="fruit.txt"] a')).click();
+    await (await $('[data-path="fruit.txt"] button')).click();
     await (await $('[data-testid="file-change-facts"]')).waitForDisplayed({ timeout: 20_000 });
     const facts = await says("file-change-facts");
     console.log(`e2e: one file | ${JSON.stringify(facts)}`);

@@ -1,14 +1,15 @@
 /** The files of a project that its AIs changed, the one changed last first. */
 import { component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
-import { Link } from "@builder.io/qwik-city";
+import { useNavigate } from "@builder.io/qwik-city";
 import { LuChevronRight } from "@qwikest/icons/lucide";
-import { changesSeen, filePage, findFiles, readChanges, readRestOfChanges, stateWord, whenDone, type FileHistory } from "../../utils/projectHistory";
+import { changesSeen, chooseFile, FILE_PAGE, findFiles, readChanges, readRestOfChanges, stateWord, whenDone, type FileHistory } from "../../utils/projectHistory";
 
 const TONE: Record<string, string> = { since: "text-amber-700 dark:text-amber-400", gone: "text-amber-700 dark:text-amber-400", deleted: "text-red-600 dark:text-red-400" };
 /** More rows than this are shown when asked for. */
 const AT_ONCE = 200;
 
 export const ChangesList = component$<{ folder: string }>(({ folder }) => {
+  const nav = useNavigate();
   const files = useSignal<FileHistory[] | null>(null);
   const reading = useSignal(false);
   const trouble = useSignal("");
@@ -62,12 +63,19 @@ export const ChangesList = component$<{ folder: string }>(({ folder }) => {
               const word = stateWord(f.state);
               return (
                 <li key={f.path} class="border-t border-[var(--border-subtle)]" data-testid="changes-file" data-path={f.path} data-state={f.state}>
-                  <Link href={filePage(f.path)} class="flex items-center gap-3.5 py-3 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                  <button
+                    type="button"
+                    class="flex w-full items-center gap-3.5 py-3 text-left text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    onClick$={async () => {
+                      chooseFile(f.path);
+                      await nav(FILE_PAGE);
+                    }}
+                  >
                     <span class="min-w-0 flex-1 break-all font-mono text-[13px] text-[var(--text-primary)]">{f.path}</span>
                     <span class={`shrink-0 ${word ? (TONE[f.state] ?? "") : ""}`}>{word || last.aiName}</span>
                     <span class="w-24 shrink-0 text-right">{whenDone(last.at, true)}</span>
                     <LuChevronRight class="h-4 w-4 shrink-0" />
-                  </Link>
+                  </button>
                 </li>
               );
             })}

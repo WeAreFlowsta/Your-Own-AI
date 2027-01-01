@@ -63,8 +63,11 @@ export async function readRestOfChanges(folder: string): Promise<number> {
 
 export const readTurn = (c: FileChanged) => invoke<TurnShown | null>("project_change", { conversation: c.conversation, reply: c.reply });
 
-/** The page of one file. */
-export const filePage = (path: string) => `/project-changes/file/?path=${encodeURIComponent(path)}`;
+/** The page of one file, and which one it is about. The pages are built
+ *  ahead, so an address has no place for it. */
+export const FILE_PAGE = "/project-changes/file/";
+export const chooseFile = (path: string) => sessionStorage.setItem("changes-file", path);
+export const chosenFile = () => sessionStorage.getItem("changes-file") ?? "";
 
 const dayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
