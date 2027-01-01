@@ -6,6 +6,13 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 ## [0.9.9] - 2026-12-31
 
 ### Highlights
+- **Project settings.** Each project has one page for its instructions, the
+  check your AI runs after changing files, and what it may do. Everything is
+  filled in already; change only what you want. (Projects)
+- **Project instructions you can read and edit.** AGENTS.md is shown one
+  instruction at a time, and your AI can draft the first version. (Projects)
+- **Review changes.** One button has the work on a finished reply checked
+  against your instructions. (Projects)
 - **Projects keep to what you asked on a small context.** When a long
   session fills a 16k or 32k context, its working notes now keep your
   request in your own words. (Projects)
@@ -13,6 +20,39 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   Windows does not list correctly now updates itself. (Updates)
 
 ### Projects
+- **Project settings**, in the menu on the project's name. The command that
+  checks the work is found in the folder, and your own takes its place.
+  "Always ask me before" has switches for publishing code, deleting files and
+  installing software, and holds even when everything else is allowed. These
+  choices follow you to your other devices, sealed with your own key.
+- **Project instructions.** The project's AGENTS.md, one instruction at a
+  time, each with Edit and Delete, or as plain text. Only what you change is
+  written. Nothing is written over an edit made somewhere else, and a file
+  that changed since you last saw it shows what is different. A save counts
+  from your next message, also in an open session. With no instructions yet,
+  "Draft it for me" writes a first version from what is in the folder, and
+  nothing is saved until you say so.
+- **Review changes**, on a finished reply that changed files. A model reads
+  the changes without being able to change anything, goes through your
+  project instructions one by one, and lists what was not followed and any
+  mistakes, with "Fix these". Work done entirely on your own hardware is
+  reviewed there too, unless you choose an online model for it.
+- **What you allowed for good can be seen and taken back.** Project settings
+  lists each one with "Ask again". "Don't allow" now always means this once.
+- **A suggested model for project work** that fits your computer.
+- **Settings has a Projects section**, in place of Agent: your recent
+  projects, also those from your other devices.
+- **"Undo this turn's changes" works again.** In recent versions pressing it
+  changed nothing. Files that turn made are removed and files it changed are
+  put back; a file you edited since is left alone.
+- **A project recovers when the graphics card stops answering.** The model is
+  started again once by itself. If it happens again, the app says what
+  happened and what usually helps.
+- **Condensing takes less time and says how far it is.** A small model could
+  write the same notes again and again until it ran out of room, which took
+  minutes. It is stopped after the first complete one.
+- **The Permissions button shows the open project's own setting** after you
+  have been on another page.
 - **A long session on a small context no longer loses the task.** At 16k
   and 32k, "Condensing its working notes" left no room for the
   conversation itself, so the model could go on with work nobody asked
@@ -44,6 +84,14 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   shown as failed.
 - **A shorter notice when a model's context is tight for project work**,
   with where to change it.
+
+### Routing
+- **Questions about what has changed lately are noticed.** "Have people
+  stopped using this word as much recently?" has no news word in it, so it
+  stayed on your own hardware, which cannot know. Many more questions of this
+  kind now go to a model that searches, and fewer ordinary ones do.
+- **More ways of saying "I cannot know that" are understood**, so the
+  question is asked online when your AI may do that.
 
 ### Offline models
 - **"Fine-tune" is now "Performance".** The settings are the same: context
