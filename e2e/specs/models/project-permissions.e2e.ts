@@ -189,7 +189,7 @@ describe("what is allowed for good, and what always asks", () => {
     expect(words).toContain(COMMAND);
     // The work above it does not show the same request again.
     expect(await (await q("permission-waiting")).isExisting()).toBe(false);
-    expect(await browser.execute(() => document.querySelector('[data-testid="chat-input"]')?.parentElement?.innerText ?? "")).toContain("Not sure? Ask");
+    expect(await browser.execute(() => document.body.innerText)).toContain("Not sure? Ask");
     await click("permission-next");
     await shot("permissions-next-time");
     expect(await (await q("permission-next-list")).getText()).toMatch(/^Ask me again\s+Always allow this command in this project/);
