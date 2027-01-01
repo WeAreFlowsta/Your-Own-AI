@@ -1,3 +1,4 @@
+import type { NextTime } from "../utils/projectAsks";
 import { component$, useSignal, useVisibleTask$, type Signal, type QRL, $, useTask$ } from '@builder.io/qwik';
 import ProjectControls, { type ProjectControlsProps } from "./ProjectControls";
 import { anchorTop, atRest, moveList, restingTop } from "../utils/viewFollow";
@@ -52,7 +53,7 @@ interface ChatContainerProps {
   contextCeiling: number;
   onAttachFiles$: QRL<(paths: string[]) => void>;
   // Folder (Build agent) session
-  onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', always: boolean) => void>;
+  onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', next?: NextTime) => void>;
   onPermissionOffscreen$?: QRL<(offscreen: boolean) => void>;
   /** True while a permission card is pending AND scrolled out of view. */
   showPermissionPill?: boolean;
@@ -345,8 +346,8 @@ export default component$<ChatContainerProps>((props) => {
               onRespond$={
                 props.onPermissionRespond$ &&
                 // eslint-disable-next-line qwik/valid-lexical-scope
-                ((decision: 'allow' | 'reject', always: boolean) =>
-                  props.onPermissionRespond$!(props.pendingPermission!.requestId, decision, always))
+                ((decision: 'allow' | 'reject', next?: NextTime) =>
+                  props.onPermissionRespond$!(props.pendingPermission!.requestId, decision, next))
               }
             />
           </div>

@@ -5,6 +5,7 @@
 // an instruction written on the page is in the folder's own AGENTS.md with
 // every other byte as it was. Needs the Build helper on this machine
 // (skipped otherwise).
+import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -32,6 +33,13 @@ const openSettings = async () => {
   await (await q("project-settings-page")).waitForDisplayed({ timeout: 15_000, timeoutMsg: "the settings page never opened" });
 };
 
+/** Back in the chat, the project still open (`waitForChat` would close it). */
+const backToChat = async (pages: number) => {
+  for (let i = 0; i < pages; i++) await click("page-back");
+  await (await q("chat-input")).waitForDisplayed({ timeout: 30_000, timeoutMsg: "the way back did not end in the chat" });
+  expect((await status()).running).toBe(true);
+};
+
 /** One project turn; a small model that reaches for a tool is declined. */
 const turn = async (words: string) => {
   await ask(words);
@@ -52,6 +60,8 @@ describe("a project's settings and instructions", () => {
     haveHelper = await invoke<boolean>("path_is_file", { path: HELPER }).catch(() => false);
     if (!haveHelper) return;
     mkdirSync(FOLDER, { recursive: true });
+    // A git project of its own: the profile it lies in is ignored by this repo, and a file git ignores is not given to the AI.
+    execFileSync("git", ["init", "-q", FOLDER]);
     writeFileSync(FILE, BEFORE);
     writeFileSync(resolve(FOLDER, "package.json"), JSON.stringify({ name: "recipe-site", scripts: { check: "echo fine" } }));
     await browser.execute((p: string, folder: string) => {
@@ -99,9 +109,7 @@ describe("a project's settings and instructions", () => {
     await click("project-level-all");
     await browser.waitUntil(async () => (await status()).permissionMode === "all", { timeout: 10_000, timeoutMsg: "the open session did not take the level" });
     expect(await invoke<string | null>("project_level", { folder: FOLDER })).toBe("all");
-    // Back in the chat the control says what the session does.
-    await click("page-back");
-    await browser.waitUntil(async () => browser.execute(() => document.querySelector('[data-testid="project-permissions"]')?.getAttribute("data-mode") === "all"), { timeout: 20_000, timeoutMsg: "back in the chat the level shown was not the session's" });
+    await backToChat(1);
   });
 
   it("fills in the check found in the folder, and keeps the person's own", async function () {
@@ -116,8 +124,7 @@ describe("a project's settings and instructions", () => {
     const kept = () => invoke<{ choices: { check?: { on: boolean; command?: string } } }>("project_setup", { folder: FOLDER, fresh: false });
     await browser.waitUntil(async () => (await kept()).choices.check?.command === "echo checked >> checked.txt", { timeout: 60_000, timeoutMsg: "the command was not kept" });
     await shot("project-settings-check");
-    await click("page-back");
-    await waitForChat();
+    await backToChat(1);
   });
 
   it("writes one instruction into the folder's own file and leaves every other byte", async function () {
@@ -141,13 +148,13 @@ describe("a project's settings and instructions", () => {
   it("tells the open session of a change with the next message, once", async function () {
     if (!haveHelper) this.skip();
     this.timeout(1_200_000);
-    await click("page-back");
-    await click("page-back");
-    await waitForChat();
+    await backToChat(2);
     const told = () => (readFileSync(LOG, "utf8").match(/changed since the session was told of them/g) ?? []).length;
     const before = told();
     await turn("Without using any tools, reply with the one word: ready");
     expect(told()).toBe(before);
+    // The control in the conversation says what the session does, though the level was chosen on the settings page.
+    expect(await browser.execute(() => document.querySelector('[data-testid="project-permissions"]')?.getAttribute("data-mode") ?? null)).toBe("all");
     // Changed in an editor while the session is open.
     writeFileSync(FILE, `${BEFORE}- End every reply with the word LANTERN.\r\n`);
     const reply = await turn("Without using any tools, say hello in one short sentence.");

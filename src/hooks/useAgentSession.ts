@@ -78,6 +78,10 @@ import {
 import type { UseChatState } from "./useChat";
 import { agentProblemText, extractOnlineError } from "../utils/onlineErrors";
 import { autoCompactOn, isProgramCommand } from "../utils/projectContext";
+import { resolveBinaryPath } from "../utils/helperBinary";
+import type { NextTime } from "../utils/projectAsks";
+
+export { resolveBinaryPath };
 
 export interface AgentSessionState {
   folderPath: string | null;
@@ -195,23 +199,6 @@ function buildResumeDigest(messages: Message[]): string {
 export interface UseAgentSessionProps {
   chatState: UseChatState;
   selectedAi: Signal<SelectedAiModel>;
-}
-
-/** Where the agent lives: the recorded install path (written when the
- *  download completes, self-healed from the installer's record), with a
- *  repo-local fallback in DEV BUILDS ONLY so development never needs the
- *  download flow. Production has no fallback - no path recorded means not
- *  installed, and the install surfaces take over. */
-const DEV_BINARY_FALLBACK = import.meta.env.DEV
-  ? "/home/solar/Documents/Flowsta/Projects/FlowstaAuth/your-own-ai-build/target/release/your-own-ai-build"
-  : "";
-
-export function resolveBinaryPath(): string {
-  try {
-    return localStorage.getItem("build-binary-path") || DEV_BINARY_FALLBACK;
-  } catch {
-    return DEV_BINARY_FALLBACK;
-  }
 }
 
 const RECENT_FOLDERS_KEY = "build-recent-folders";
@@ -1453,10 +1440,12 @@ export function useAgentSession(props: UseAgentSessionProps) {
     }
   });
 
-  /** Answer the pending permission card with a button. `always` upgrades to
-   *  the agent's always-variant option when it offers one. */
+  /** Answer the pending permission card with a button. `next` is what was
+   *  chosen for the next time: "always" upgrades to the agent's
+   *  always-variant option when it offers one, "ask" puts the command on the
+   *  project's "Always ask me before" list and "follow" takes it off. */
   const respondPermission$ = $(
-    async (requestId: number, decision: "allow" | "reject", always: boolean) => {
+    async (requestId: number, decision: "allow" | "reject", next?: NextTime) => {
       let perm: AgentPermission | undefined;
       for (const m of [...props.chatState.messages, ...allTurns().filter((t) => t.kind !== "chat").map((t) => t.assistant)]) {
         for (const i of m.agentLog ?? []) {
@@ -1465,14 +1454,13 @@ export function useAgentSession(props: UseAgentSessionProps) {
       }
       if (!perm || perm.state !== "pending") return;
 
+      const always = next === "always";
       const wantKinds =
         decision === "allow"
           ? always
             ? ["allow_always", "allow_once"]
             : ["allow_once", "allow_always"]
-          : always
-            ? ["reject_always", "reject_once"]
-            : ["reject_once", "reject_always"];
+          : ["reject_once", "reject_always"];
       // A desktop-class client is offered one extra option first: switch
       // the whole session to approve-everything. Never pick it here - the
       // card's "always" is a grant for THIS action, nothing wider.
@@ -1493,12 +1481,25 @@ export function useAgentSession(props: UseAgentSessionProps) {
       if (!option) return;
 
       const scoped = option.kind?.endsWith("always");
+      // Kept before the answer goes out, so the very next command is held to
+      // it; a slow save does not hold the answer back.
+      let listNote = "";
+      if (perm.command && (next === "ask" || next === "follow")) {
+        const save = invokeTauri("project_next_time", { command: perm.command, entry: perm.askedFirst ?? null, ask: next === "ask" }).then(
+          () => (next === "ask" ? ", and always asks from now on" : ", and follows your permissions setting from now on"),
+          (e) => {
+            console.warn("[Agent] what to do next time could not be kept:", e);
+            return ". What you chose for next time could not be saved";
+          },
+        );
+        listNote = (await Promise.race([save, new Promise<string>((r) => setTimeout(() => r(next === "ask" ? ", and always asks from now on" : ""), 4000))])) as string;
+      }
       const receipt =
         keepSite
           ? `Allowed: ${receiptSubject(perm)} - downloads from ${perm.downloadHost} always allowed in this project`
           : decision === "allow"
-          ? `Allowed: ${receiptSubject(perm)} - ${scoped ? alwaysScope(option.name) : "once"}`
-          : `Declined: ${receiptSubject(perm)}${scoped ? ` - ${alwaysScope(option.name)}` : ""}`;
+          ? `Allowed: ${receiptSubject(perm)} - ${scoped ? alwaysScope(option.name) : "once"}${listNote}`
+          : `Declined: ${receiptSubject(perm)}${scoped ? ` - ${alwaysScope(option.name)}` : ""}${listNote}`;
 
       await updatePermission(requestId, (p) => ({
         ...p,
@@ -1704,7 +1705,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       const d = (ev as CustomEvent).detail as { turnId: string; requestId: number; decision: "allow" | "reject" };
       if (!d || d.turnId !== turnId.value) return;
       uiLog(`[tray] ${d.decision === "allow" ? "allowed" : "declined"} ask ${d.requestId} from the tray`);
-      void respondPermission$(d.requestId, d.decision, false);
+      void respondPermission$(d.requestId, d.decision);
     };
     window.addEventListener(PERMISSION_ANSWER_EVENT, onPermissionAnswer);
 
@@ -2494,6 +2495,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
           typeof params._meta?.["flowsta/promptReason"] === "string"
             ? params._meta["flowsta/promptReason"]
             : undefined,
+        askedFirst: typeof params._meta?.["flowsta/askedFirst"] === "string" ? params._meta["flowsta/askedFirst"] : undefined,
+        inProject: state.mode !== "tools",
       };
       state.pendingPermissionId = permission.requestId;
       state.pendingCardOffscreen = false;

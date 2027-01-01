@@ -1,3 +1,4 @@
+import type { NextTime } from "../utils/projectAsks";
 import { useNavigate } from "@builder.io/qwik-city";
 import OnlineModelsDoor from "./OnlineModelsDoor";
 import { choosePageProject, instructionCount } from "../utils/projectInstructions";
@@ -97,7 +98,7 @@ interface AgentWorkingBoxProps {
    *  turn that used none). */
   onRetryWithTool$?: QRL<() => void>;
   onPermissionRespond$?: QRL<
-    (requestId: number, decision: "allow" | "reject", always: boolean) => void
+    (requestId: number, decision: "allow" | "reject", next?: NextTime) => void
   >;
   onPermissionOffscreen$?: QRL<(offscreen: boolean) => void>;
   /** The request whose card is shown above the message box: here it is a
@@ -839,8 +840,8 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                   onRespond$={
                     onPermissionRespond$ &&
                     // eslint-disable-next-line qwik/valid-lexical-scope
-                    ((decision: "allow" | "reject", always: boolean) =>
-                      onPermissionRespond$(el.permission.requestId, decision, always))
+                    ((decision: "allow" | "reject", next?: NextTime) =>
+                      onPermissionRespond$(el.permission.requestId, decision, next))
                   }
                   onOffscreenChange$={onPermissionOffscreen$}
                 />

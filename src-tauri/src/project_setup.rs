@@ -208,7 +208,28 @@ pub async fn set_project_choice(app: tauri::AppHandle, project: String, choice: 
             hand_over_check(&app, &folder).await;
         }
     }
+    if choice == "ask" {
+        use tauri::Manager;
+        let state = app.state::<crate::agent_bridge::AgentBridgeState>();
+        let open = state.open_folder().await;
+        if let Some(folder) = open.filter(|f| crate::project_identity::identity_without_writing(Path::new(f)) == project) {
+            hand_over_asks(&app, &state.helper_binary().await, &folder).await?;
+        }
+    }
     Ok(())
+}
+
+/// One choice as this device last read it.
+pub(crate) fn chosen(app: &tauri::AppHandle, project: &str, choice: &str) -> Option<Value> {
+    // Before the key can be read nothing was chosen that could be known.
+    let key = crate::conversation_cache::data_key(app).ok()?;
+    choices_of(&crate::memory_rows::read_cache(app, &key, SCOPE)).remove(project)?.remove(choice)
+}
+
+/// Tell the helper what to always ask about in this folder.
+pub(crate) async fn hand_over_asks(app: &tauri::AppHandle, binary: &str, folder: &str) -> Result<(), String> {
+    let id = crate::project_identity::identity_without_writing(Path::new(folder));
+    crate::project_asks::hand_over(app, binary, folder, chosen(app, &id, "ask")).await
 }
 
 /// Tell the helper's check what this project's is.
@@ -216,9 +237,7 @@ pub(crate) async fn hand_over_check(app: &tauri::AppHandle, folder: &str) {
     let (app, folder) = (app.clone(), folder.to_string());
     let done = tokio::task::spawn_blocking(move || {
         let id = crate::project_identity::identity_without_writing(Path::new(&folder));
-        // Before the key can be read nothing was chosen that could be known.
-        let chosen = crate::conversation_cache::data_key(&app).ok().and_then(|key| choices_of(&crate::memory_rows::read_cache(&app, &key, SCOPE)).remove(&id)).and_then(|mut c| c.remove("check"));
-        crate::checks::hand_over(&app, &folder, chosen)
+        crate::checks::hand_over(&app, &folder, chosen(&app, &id, "check"))
     })
     .await;
     if let Ok(Err(e)) = done {

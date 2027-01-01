@@ -3,6 +3,7 @@
  *  permission level stays on this computer (`agentPermissions.ts`). The
  *  keeping is in `src-tauri/src/project_setup.rs`. */
 import { invoke } from "@tauri-apps/api/core";
+import type { AskChoice } from "./projectAsks.ts";
 
 /** "Check the work". No command: the one found in the folder. */
 export interface CheckChoice {
@@ -14,7 +15,7 @@ export interface ProjectSetup {
   id: string;
   name: string;
   git: boolean;
-  choices: { check?: CheckChoice };
+  choices: { check?: CheckChoice; ask?: AskChoice };
   level: string | null;
   /** The check the app finds in the folder by itself. */
   check_found: string | null;

@@ -1,0 +1,170 @@
+// What a person allowed for good in a project, and what they always want to
+// be asked about, in the real app with the real projects helper:
+// - a permission given by a version before 0.9.9 still holds;
+// - it is listed in Project settings, and "Ask again" makes the open session
+//   ask again;
+// - a command on "Always ask me before" asks even with Everything on, the
+//   card says so, and "Follow my permissions setting" takes it off again;
+// - "Always ask me" on a card puts the command on the list.
+// Needs the Build helper on this machine (skipped otherwise) and a model.
+//
+//   YOAI_E2E_LONG=1 YOAI_E2E_MODELS_DIR=~/.cache/yoai-models-4b node e2e/run.mjs models --spec <this file>
+import { execFileSync } from "node:child_process";
+import { homedir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { askToRun, invoke, lastReply, resetAiModels, shot, waitForChat } from "./_helpers";
+
+const FOLDER = resolve(import.meta.dirname ?? ".", `../../profile/project-permissions-${Date.now().toString(36)}`);
+const HELPER = process.env.YOAI_E2E_HELPER || resolve(homedir(), ".local/share/com.solar.yourowai/build/your-own-ai-build");
+const COMMAND = "npm --version";
+
+const q = (id: string) => $(`[data-testid="${id}"]`);
+const click = async (id: string) => {
+  await (await q(id)).waitForClickable({ timeout: 15_000, timeoutMsg: `${id} never became clickable` });
+  await (await q(id)).click();
+};
+const cards = () => browser.execute(() => document.querySelectorAll("[data-agent-permission-card]").length);
+const cardText = () => browser.execute(() => (document.querySelector("[data-agent-permission-card]") as HTMLElement | null)?.innerText ?? "");
+const finished = (why: string) => browser.waitUntil(async () => (await lastReply())?.state === "done", { timeout: 420_000, interval: 1_000, timeoutMsg: why });
+const ran = (command: string) =>
+  browser.execute((c: string) => document.body.innerText.includes(`Allowed: ${c}`) || [...document.querySelectorAll("[title], code, pre, span")].some((e) => (e as HTMLElement).innerText?.includes(c) || e.getAttribute("title")?.includes(c)), command);
+interface Allowed { supported: boolean; allowed: { kind: string; value: string }[]; refused: { kind: string; value: string }[] }
+const allowed = () => invoke<Allowed>("project_allowed", { binary: HELPER, folder: FOLDER });
+const choices = async () => (await invoke<{ choices: { ask?: Record<string, unknown> } }>("project_setup", { folder: FOLDER, fresh: false })).choices.ask ?? {};
+const level = (mode: string) => invoke("set_agent_permission_mode", { mode });
+
+/** From the chat to the settings of the open project, and back. */
+const openSettings = async () => {
+  await click("project-permissions");
+  await click("project-permissions-more");
+  await (await q("project-settings-page")).waitForDisplayed({ timeout: 15_000, timeoutMsg: "the settings page never opened" });
+};
+const back = async () => {
+  await click("page-back");
+  await (await q("chat-input")).waitForDisplayed({ timeout: 30_000 });
+};
+const pick = async (id: string) => {
+  await click("permission-next");
+  await click(id);
+};
+
+describe("what is allowed for good, and what always asks", () => {
+  let haveHelper = false;
+
+  before(async function () {
+    this.timeout(600_000);
+    await waitForChat();
+    haveHelper = !!process.env.YOAI_E2E_LONG && (await invoke<boolean>("path_is_file", { path: HELPER }).catch(() => false));
+    if (!haveHelper) return;
+    mkdirSync(FOLDER, { recursive: true });
+    execFileSync("git", ["init", "-q", FOLDER]);
+    writeFileSync(resolve(FOLDER, "README.md"), "# A made-up project\n");
+    // The helper's own file, as 0.9.8 left it: nothing in it of what came after.
+    const store = resolve(import.meta.dirname ?? ".", "../../profile/.your-own-ai-build/sessions", encodeURIComponent(FOLDER));
+    mkdirSync(store, { recursive: true });
+    writeFileSync(resolve(store, "permission_your-own-ai.toml"), `edit_policy = "ask"\nallow_bash_execute = false\nallowed_bash_commands = ["${COMMAND}"]\ndisallowed_bash_commands = ["node --version"]\nallowed_bash_globs = []\nallowed_web_fetch_domains = []\nallowed_mcp_tools = []\nallowed_mcp_servers = []\ndisallowed_mcp_tools = []\ndisallowed_web_fetch_domains = []\nvalidated_mcp_server_grants_version = 1\n`);
+    await browser.execute((p: string) => {
+      localStorage.setItem("build-binary-path", p);
+      localStorage.setItem("agent-view-project", "detailed");
+    }, HELPER);
+    const loaded = await invoke<string | null>("get_current_model");
+    await browser.execute(async (file: string | null) => {
+      const t = (window as any).__TAURI__;
+      const store = await t.store.load(await t.core.invoke("profile_store_path", { name: "ai-data.json" }));
+      const ais = ((await store.get("custom-ais")) || []) as { model?: string | null }[];
+      for (const x of ais) x.model = file;
+      await store.set("custom-ais", ais);
+      await store.save();
+    }, loaded);
+    await browser.url("tauri://localhost/chat/");
+    await waitForChat();
+    await browser.waitUntil(async () => browser.execute(() => typeof (window as any).__yoaiOpenFolder === "function"), { timeout: 30_000 });
+    await browser.execute((p: string) => (window as any).__yoaiOpenFolder(p), FOLDER);
+    await browser.waitUntil(async () => {
+      const s = await invoke<{ running: boolean; sessionId: string | null }>("build_agent_status");
+      return s.running && !!s.sessionId;
+    }, { timeout: 240_000, interval: 1_000, timeoutMsg: "the project session never came up" });
+  });
+
+  after(async () => {
+    if (!haveHelper) return;
+    await browser.execute(() => {
+      localStorage.removeItem("build-binary-path");
+      localStorage.removeItem("agent-view-project");
+    }).catch(() => {});
+    await browser.execute(async () => { await (window as any).__yoaiCloseFolder?.(); }).catch(() => {});
+    await invoke("stop_build_agent").catch(() => {});
+    await resetAiModels();
+  });
+
+  it("still allows what an earlier version allowed", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(1_300_000);
+    expect(await allowed()).toEqual({ supported: true, allowed: [{ kind: "command", value: COMMAND }], refused: [{ kind: "command", value: "node --version" }] });
+    let asked = false;
+    const attempt = await askToRun(COMMAND, async () => {
+      if ((await cards()) > 0) asked = true;
+      return asked || (await ran(COMMAND));
+    });
+    expect(asked).toBe(false);
+    expect(attempt).toBeGreaterThan(0);
+    await finished("the first turn never finished");
+  });
+
+  it("lists it, and asks again in the open session once it is taken back", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(1_300_000);
+    await openSettings();
+    await browser.waitUntil(async () => (await (await q("project-allowed-one")).getText().catch(() => "")).includes(COMMAND), { timeout: 15_000, timeoutMsg: "the permission was not listed" });
+    await shot("permissions-listed");
+    await click("project-ask-again");
+    await browser.waitUntil(async () => !(await (await q("project-allowed")).isExisting()), { timeout: 15_000, timeoutMsg: "it stayed listed" });
+    expect((await allowed()).allowed).toEqual([]);
+    // What a card refused for good before 0.9.9 is there too, and goes the same way.
+    expect(await (await q("project-refused-one")).getText()).toContain("node --version");
+    await click("project-ask-again");
+    await browser.waitUntil(async () => !(await (await q("project-refused")).isExisting()), { timeout: 15_000, timeoutMsg: "the refusal stayed listed" });
+    expect((await allowed()).refused).toEqual([]);
+    await back();
+    expect(await askToRun(COMMAND, async () => (await cards()) > 0)).toBeGreaterThan(0);
+    expect(await cards()).toBe(1);
+    // "Always ask me" on the card puts it on the project's list.
+    await pick("permission-next-ask");
+    await shot("permissions-next-time");
+    await click("permission-allow");
+    await finished("the turn never finished after Allow");
+    expect(await choices()).toEqual({ commands: ["npm"] });
+    expect((await allowed()).allowed).toEqual([]);
+  });
+
+  it("asks about a listed command with Everything on, until it is taken off", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(1_900_000);
+    await level("all");
+    await openSettings();
+    await click("project-ask-publish");
+    await browser.waitUntil(async () => (await choices()).publish === true, { timeout: 30_000, timeoutMsg: "the switch was not kept" });
+    await shot("permissions-everything");
+    await back();
+    // There is no remote: it would do nothing even if it ran.
+    const push = "git push --dry-run";
+    expect(await askToRun(push, async () => (await cards()) > 0)).toBeGreaterThan(0);
+    const text = await cardText();
+    await shot("permissions-publish-card");
+    expect(text).toContain("Wants to publish code");
+    expect(text).not.toContain("Auto stopped here");
+    expect(await (await q("permission-next")).getAttribute("data-now")).toBe("ask");
+    await pick("permission-next-follow");
+    await click("permission-allow");
+    await finished("the turn never finished after the publish card");
+    expect(await choices()).toEqual({ commands: ["npm"] });
+    // Off the list: with Everything on it runs.
+    let asked = false;
+    await askToRun(`${push} origin main`, async () => {
+      if ((await cards()) > 0) asked = true;
+      return asked;
+    });
+    expect(asked).toBe(false);
+  });
+});

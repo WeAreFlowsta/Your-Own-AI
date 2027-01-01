@@ -451,6 +451,10 @@ export interface AgentPermission {
   /** Why an ask reached the user while Auto was on (from the harness's
    *  prompt trigger on the request) - shown on the card. */
   promptReason?: string;
+  /** The entry of the project's "Always ask me before" list that made it ask. */
+  askedFirst?: string;
+  /** Asked in a project, which has such a list (an AI's tools in chat have none). */
+  inProject?: boolean;
 }
 
 /** Compact per-turn ledger of EVERY permission decision the harness made -

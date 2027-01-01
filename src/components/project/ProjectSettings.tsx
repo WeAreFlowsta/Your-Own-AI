@@ -5,9 +5,11 @@ import { useNavigate } from "@builder.io/qwik-city";
 import { invoke } from "@tauri-apps/api/core";
 import LiquidMetalButton from "../LiquidMetalButton";
 import { CheckRow } from "./CheckRow";
+import { PermissionsRow } from "./PermissionsRow";
 import { SettingRow } from "./SettingRow";
 import { permissionModeForFolder, setPermissionModeForFolder, type AgentPermissionMode } from "../../utils/agentPermissions";
-import { PERMISSION_HINTS, PERMISSION_NAMES } from "../../utils/projectContext";
+import { resolveBinaryPath } from "../../utils/helperBinary";
+import { askAgain, readAllowed, type Allowed, type AskChoice, type Kept } from "../../utils/projectAsks";
 import { choosePageProject, instructionsLine, readInstructions } from "../../utils/projectInstructions";
 import { checkShown, readProjectSetup, saveProjectChoice, type CheckChoice, type ProjectSetup } from "../../utils/projectSetup";
 
@@ -15,6 +17,7 @@ interface State {
   instructions: string;
   level: AgentPermissionMode | null;
   setup: ProjectSetup | null;
+  allowed: Allowed | null;
   /** A choice was made here: a slower read from the records does not replace it. */
   chose: boolean;
   trouble: string;
@@ -22,7 +25,7 @@ interface State {
 
 export const ProjectSettings = component$<{ folder: string; openFolder: string | null }>((props) => {
   const nav = useNavigate();
-  const s = useStore<State>({ instructions: "", level: null, setup: null, chose: false, trouble: "" });
+  const s = useStore<State>({ instructions: "", level: null, setup: null, allowed: null, chose: false, trouble: "" });
 
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(async ({ track }) => {
@@ -38,22 +41,34 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
     s.instructions = instructions;
     s.level = level;
     s.setup = setup;
+    void readAllowed(resolveBinaryPath(), folder).then((allowed) => { if (props.folder === folder) s.allowed = allowed; }, (e) => console.warn("[Projects] what is allowed here could not be read:", e));
     // What another device saved since.
     const fresh = await readProjectSetup(folder, true).catch(() => null);
     if (fresh && props.folder === folder && !s.chose) s.setup = fresh;
   });
 
-  const chooseCheck = $(async (check: CheckChoice) => {
+  const choose = $(async (what: "check" | "ask", value: CheckChoice | AskChoice) => {
     const was = s.setup;
     if (!was) return;
     s.chose = true;
     s.trouble = "";
-    s.setup = { ...was, choices: { ...was.choices, check } };
+    s.setup = { ...was, choices: { ...was.choices, [what]: value } };
     try {
-      await saveProjectChoice(was.id, "check", check);
+      await saveProjectChoice(was.id, what, Object.keys(value).length ? value : null);
+      // Always asking about something takes back what was allowed of it before.
+      if (what === "ask") s.allowed = await readAllowed(resolveBinaryPath(), props.folder);
     } catch (e) {
       s.setup = was;
       s.trouble = `It could not be saved just now. ${String(e)}`;
+    }
+  });
+
+  const again = $(async (kept: Kept) => {
+    s.trouble = "";
+    try {
+      s.allowed = await askAgain(resolveBinaryPath(), props.folder, kept);
+    } catch (e) {
+      s.trouble = `It could not be changed just now. ${String(e)}`;
     }
   });
 
@@ -88,28 +103,17 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
         </LiquidMetalButton>
       </SettingRow>
 
-      {s.setup && checkShown(s.setup).applies && <CheckRow setup={s.setup} onChoose$={chooseCheck} />}
+      {s.setup && checkShown(s.setup).applies && <CheckRow setup={s.setup} onChoose$={$((c: CheckChoice) => choose("check", c))} />}
 
-      <SettingRow title="Permissions" says={s.level ? PERMISSION_HINTS[s.level] : "\u00a0"} testId="project-row-permissions">
-        <div class="mt-3 flex overflow-hidden rounded-full border border-[var(--border-subtle)]" role="group" aria-label="Permissions">
-          {(["ask", "auto", "all"] as const).map((level, i) => (
-            <button
-              key={level}
-              type="button"
-              data-testid={`project-level-${level}`}
-              aria-pressed={s.level === level}
-              onClick$={() => setLevel(level)}
-              class={`flex-1 py-2 text-sm ${i > 0 ? "border-l border-[var(--border-subtle)]" : ""} ${
-                s.level === level
-                  ? "bg-[var(--bg-dropdown-hover)] font-medium text-[var(--text-primary)]"
-                  : "cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              {PERMISSION_NAMES[level]}
-            </button>
-          ))}
-        </div>
-      </SettingRow>
+      <PermissionsRow
+        level={s.level}
+        ask={s.setup?.choices.ask}
+        allowed={s.setup ? s.allowed : null}
+        documents={!!s.setup && !checkShown(s.setup).applies}
+        onLevel$={setLevel}
+        onAsk$={$((c: AskChoice) => choose("ask", c))}
+        onAskAgain$={again}
+      />
       {s.trouble && <p class="text-sm text-red-500" data-testid="project-settings-trouble">{s.trouble}</p>}
     </div>
   );

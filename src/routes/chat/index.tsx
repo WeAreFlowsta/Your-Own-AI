@@ -2813,6 +2813,7 @@ export default component$(() => {
                       autoCompact: autoCompact.value,
                       onAutoCompact$: setAutoCompact$,
                       onCompactNow$: compactNow$,
+                      folder: agentState.folderPath,
                       permissionMode: agentState.permissionMode,
                       onSetPermissionMode$: setPermissionMode$,
                       autoPermissionsSupported: agentState.autoPermissionsSupported,

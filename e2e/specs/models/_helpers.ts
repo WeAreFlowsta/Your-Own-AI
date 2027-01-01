@@ -203,3 +203,19 @@ export function namesThisComputer(line: string, home: string, account: string): 
   }
   return "";
 }
+
+/** Ask for a command until the turn either shows a card or ends. A small
+ *  model may answer in words the first time: asked again, up to three times. */
+export async function askToRun(command: string, until: () => Promise<boolean>) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await ask(`Use your terminal tool to run exactly this command, changing nothing, then tell me what it printed:\n${command}`);
+    let met = false;
+    await browser.waitUntil(async () => {
+      met = await until();
+      return met || (await lastReply())?.state === "done";
+    }, { timeout: 420_000, interval: 1_000, timeoutMsg: "the turn neither asked nor ended" });
+    if (met) return attempt;
+    console.log(`e2e: a command | attempt ${attempt}: the model did not run the command as given`);
+  }
+  return 0;
+}

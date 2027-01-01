@@ -167,6 +167,8 @@ pub struct AgentBridgeState {
     /// the helper has nothing to apply it to then, so it is read from here
     /// once the session exists.
     permission_mode: Mutex<String>,
+    /// The helper this session runs on.
+    binary: Mutex<String>,
 }
 
 impl AgentBridgeState {
@@ -175,6 +177,10 @@ impl AgentBridgeState {
     /// The open workspace folder, when there is one.
     pub async fn open_folder(&self) -> Option<String> {
         self.folder.lock().await.clone()
+    }
+
+    pub(crate) async fn helper_binary(&self) -> String {
+        self.binary.lock().await.clone()
     }
 
     pub async fn has_open_folder(&self) -> bool {
@@ -201,6 +207,7 @@ impl AgentBridgeState {
     pub fn new() -> Self {
         Self {
             child: Mutex::new(None),
+            binary: Mutex::new(String::new()),
             session_id: Mutex::new(None),
             gate_id: Mutex::new(String::new()),
             folder: Mutex::new(None),
@@ -273,7 +280,7 @@ const SET_MODEL_ID: u64 = 3;
 /// Stable identifier the agent uses to key persisted permission grants
 /// (per folder, per client). Changing it would silently reset every
 /// "don't ask again" the user has granted.
-const CLIENT_IDENTIFIER: &str = "your-own-ai";
+pub(crate) const CLIENT_IDENTIFIER: &str = "your-own-ai";
 
 /// The agent's selectable model catalog is CONFIG-DEFINED: `session/set_model`
 /// only resolves ids that exist in `~/.your-own-ai-build/config.toml` (by
@@ -909,7 +916,13 @@ pub async fn start_build_agent(
         log::warn!("[checks] hook install failed: {e}");
     }
     if !is_app_workspace(&app_handle, &cwd) {
+        *state.binary.lock().await = binary.clone();
         crate::project_setup::hand_over_check(&app_handle, &cwd).await;
+        // A helper that cannot hold "Always ask me before" asks about everything instead.
+        if let Err(e) = crate::project_setup::hand_over_asks(&app_handle, &binary, &cwd).await {
+            log::warn!("[projects] what to always ask about was not handed over, so this session asks every time: {e}");
+            *state.permission_mode.lock().await = "ask".to_string();
+        }
     }
     // The model must exist in the agent's config catalog before the process
     // starts, or session/set_model has nothing to resolve.
@@ -1424,9 +1437,12 @@ async fn handle_agent_message(
             // strictly). On a site the person allowed for this project it is
             // answered for them, once, and shown in the record; otherwise the
             // card can offer to keep the site.
+            // One the person always wants to be asked about is theirs to answer.
+            let listed = msg.pointer("/params/_meta/flowsta~1askedFirst").is_some();
             let download = msg
                 .pointer("/params/toolCall/rawInput/command")
                 .and_then(Value::as_str)
+                .filter(|_| !listed)
                 .and_then(crate::download_grant::download_host)
                 .zip(once_option(&msg));
             if let Some((host, opt)) = &download {

@@ -1,3 +1,4 @@
+import type { NextTime } from "../utils/projectAsks";
 import { MemoryQuestions } from './memory/MemoryQuestions';
 import { component$, type Signal, type QRL, $ } from '@builder.io/qwik';
 import { ChatMessage as ChatMessageComponent } from './ChatMessage';
@@ -7,7 +8,7 @@ interface ConversationViewProps {
   messages: Message[];
   messagesEndRef: Signal<HTMLDivElement | undefined>;
   /** Answer an agent permission ask (folder open, by ACP request id). */
-  onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', always: boolean) => void>;
+  onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', next?: NextTime) => void>;
   /** The pending permission card reporting its viewport visibility. */
   onPermissionOffscreen$?: QRL<(offscreen: boolean) => void>;
   /** The request whose card is shown above the message box: the work log

@@ -9,6 +9,7 @@ mod spawn_guard;          // no program start without the no-window flag (Window
 mod project_identity;     // a folder's project id: git root commit / id file / path hash
 mod project_told; // What an open session was told of the instructions
 mod project_setup; // What a person chose for one project
+mod project_asks; // What is always asked about in a project, and what was allowed for good
 mod project_instructions; // AGENTS.md and the files like it, one instruction at a time
 mod project_overview;     // a project at a glance for its menu: recent conversations and kept items, from what this computer holds
 mod memory_delete;        // what goes with a conversation, an AI, and all of memory
@@ -784,6 +785,9 @@ pub fn run() {
             project_setup::project_level,
             project_setup::set_project_level,
             project_setup::carry_project_levels,
+            project_asks::project_allowed,
+            project_asks::project_ask_again,
+            project_asks::project_next_time,
             project_instructions::project_instructions,
             project_instructions::change_project_instructions,
             project_instructions::add_project_rule,

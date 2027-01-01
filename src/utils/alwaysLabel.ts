@@ -17,7 +17,7 @@ export interface AlwaysTick {
   label: string;
 }
 
-const PROGRAMS: [RegExp, string][] = [
+export const PROGRAMS: [RegExp, string][] = [
   [/^python[\d.]*$/, "Python scripts"],
   [/^(node|nodejs|deno|bun)$/, "Node scripts"],
   [/^(bash|sh|zsh|dash)$/, "shell scripts"],

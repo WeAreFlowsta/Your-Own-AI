@@ -1,3 +1,4 @@
+import type { NextTime } from "../utils/projectAsks";
 import {
   component$,
   useSignal,
@@ -132,7 +133,7 @@ interface ChatMessageProps {
   aiImageUrl?: string | null;
   setSidePanelContent$: QRL<(content: { messageId: string; codeString: string; language: string } | null) => void>;
   /** Answer a permission ask inside this message's agent working log. */
-  onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', always: boolean) => void>;
+  onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', next?: NextTime) => void>;
   /** The pending permission card reporting its viewport visibility. */
   onPermissionOffscreen$?: QRL<(offscreen: boolean) => void>;
   /** The request whose card is shown above the message box. */
