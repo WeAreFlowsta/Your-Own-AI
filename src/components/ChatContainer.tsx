@@ -4,6 +4,7 @@ import ProjectControls, { type ProjectControlsProps } from "./ProjectControls";
 import { anchorTop, atRest, moveList, restingTop } from "../utils/viewFollow";
 import type { AgentPermissionMode } from '../utils/agentPermissions';
 import type { UserDefinedAI, AgentPermission } from '../types';
+import type { InstructionsGiven } from "../utils/projectInstructions";
 import { AgentPermissionCard } from './AgentPermissionCard';
 import InitialView from './InitialView';
 import ConversationView from './ConversationView';
@@ -82,7 +83,7 @@ interface ChatContainerProps {
   agentWaitingOn?: string;
   agentFolderName?: string;
   agentHelpers?: { device: number; online: number };
-  agentRulesFile?: { name: string; count: number } | null;
+  agentRulesFile?: InstructionsGiven | null;
   /** Undo the file changes of a finished agent turn. */
   onUndoTurn$?: QRL<(messageId: string) => void>;
   /** Hero continuity line: the last conversation, one click to re-enter. */

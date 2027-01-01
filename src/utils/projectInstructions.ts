@@ -43,9 +43,19 @@ export interface OpenedInstructions {
   count: number;
 }
 
+/** The opened file is not what the person last saw on this computer
+ *  (`here`), or another of their devices has other instructions (`device`). */
+export interface InstructionsNews {
+  from: "here" | "device";
+  at: number | null;
+  /** Empty when only the order or the spacing is different. */
+  different: { added: boolean; code: boolean; text: string }[];
+}
+
 export interface Instructions {
   files: InstructionFile[];
   open: OpenedInstructions;
+  news: InstructionsNews | null;
 }
 
 export type InstructionChange =
@@ -65,6 +75,42 @@ export const readInstructions = (folder: string, path?: string) => invoke<Instru
 
 export const changeInstructions = (folder: string, open: Pick<OpenedInstructions, "path" | "fingerprint">, change: InstructionChange) =>
   invoke<InstructionsSaved>("change_project_instructions", { folder, path: open.path, seen: open.fingerprint, change });
+
+/** `keep`: the file stays as it is. `other`: what it said before, or what the other device has. */
+export const answerInstructionsNews = (folder: string, now: Instructions, answer: "keep" | "other") =>
+  invoke<InstructionsSaved>("answer_project_instructions", { folder, path: now.open.path, seen: now.open.fingerprint, from: now.news?.from ?? "here", answer });
+
+/** "today at 09:12", "on 3 Jan at 14:05". */
+function whenSaid(at: number, now = Date.now()): string {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (days === 0) return `today at ${time}`;
+  if (days === 1) return `yesterday at ${time}`;
+  return `on ${d.toLocaleDateString([], { day: "numeric", month: "short", ...(d.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" }) })} at ${time}`;
+}
+
+const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/** What the notice says, and its two answers. */
+export function newsWords(news: InstructionsNews, now = Date.now()): { title: string; says: string; keep: string; other: string } {
+  const only = "Only the order or the spacing is different.";
+  const when = news.at ? whenSaid(news.at, now) : "";
+  if (news.from === "device") {
+    return {
+      title: "Another of your devices has other instructions",
+      says: `${when ? `Written there ${when}. ` : ""}${news.different.length ? "This is what would change here." : only}`,
+      keep: "Keep the ones here",
+      other: "Use them here",
+    };
+  }
+  return {
+    title: "Changed since you last saw it",
+    says: `${when ? `${capital(when)}. ` : ""}${news.different.length ? "This is what is different." : only}`,
+    keep: "Keep the changes",
+    other: "Put the old version back",
+  };
+}
 
 /** A rule put into a project's instructions from elsewhere, with what Undo needs. */
 export interface RuleAdded {
@@ -102,11 +148,19 @@ const plain = (t: string) => t.split(/\s+/).filter(Boolean).join(" ").replace(/\
 /** The same instruction, whatever its spacing, capitals or full stop. */
 export const sameInstruction = (a: string, b: string) => plain(a) === plain(b);
 
+export interface InstructionsGiven {
+  name: string;
+  count: number;
+  /** They are not what the person last saw: the page shows what is different. */
+  news: boolean;
+}
+
 /** What the work log names: the project's own file and how many
  *  instructions it holds; null when its AIs are given none. */
-export async function instructionsGiven(folder: string): Promise<{ name: string; count: number } | null> {
-  const main = (await readInstructions(folder)).files.find((f) => f.main && !f.ignored);
-  return main && main.count > 0 ? { name: main.name, count: main.count } : null;
+export async function instructionsGiven(folder: string): Promise<InstructionsGiven | null> {
+  const now = await readInstructions(folder);
+  const main = now.files.find((f) => f.main && !f.ignored);
+  return main && main.count > 0 ? { name: main.name, count: main.count, news: !!now.news } : null;
 }
 
 const KEY = "project-page-folder";
@@ -140,8 +194,12 @@ export const instructionCount = (n: number) => `${n} instruction${n === 1 ? "" :
 /** A project's instructions in one line: the file and how many it holds. */
 export function instructionsLine(i: Instructions): string {
   const main = i.files.find((f) => f.main);
+  if (i.news) return i.news.from === "device" ? "Another of your devices has other instructions" : `${main?.name ?? i.open.name} · changed since you last saw it`;
   return main && main.count > 0 ? `${main.name} · ${instructionCount(main.count)}` : "Nothing written yet";
 }
+
+/** The same in the work log, for the session that is open. */
+export const givenLine = (g: InstructionsGiven): string => `${g.name} · ${instructionCount(g.count)}${g.news ? " · changed" : ""}`;
 
 /** The groups worth showing: a heading with nothing under it only when it
  *  is not the file's title standing over the rest. */

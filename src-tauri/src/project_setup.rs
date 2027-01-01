@@ -21,7 +21,7 @@ use std::path::Path;
 pub(crate) const SCOPE: &str = "projects";
 
 /// The choices that follow the person.
-const CHOICES: &[&str] = &["name", "check", "ask", "copy"];
+const CHOICES: &[&str] = &["name", "check", "ask", "copy", crate::project_seen::CHOICE];
 const LEVELS: &[&str] = &["ask", "auto", "all"];
 
 /// Every project's choices: project id, then choice, then its value.
@@ -76,6 +76,9 @@ pub(crate) struct Here {
     /// `ask` | `auto` | `all`; none: the level for new projects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<String>,
+    /// What the person last saw of the project's instructions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<crate::project_seen::Seen>,
     /// Kept as read: a newer version's choices survive this one.
     #[serde(flatten)]
     pub more: BTreeMap<String, Value>,
@@ -155,6 +158,22 @@ fn carry(all: &mut HereAll, levels: BTreeMap<String, String>) {
 /// with its level while the records are still starting.
 fn here_at(app: &tauri::AppHandle) -> Result<(std::path::PathBuf, [u8; 32]), String> {
     Ok((crate::profile::root(app)?.join(HERE_FILE), crate::conversation_cache::data_key(app)?))
+}
+
+/// What was last seen of a folder's instructions on this computer.
+pub(crate) fn seen(app: &tauri::AppHandle, folder: &str) -> Result<crate::project_seen::Seen, String> {
+    let (path, key) = here_at(app)?;
+    Ok(read_here(&path, &key)?.remove(&folder_key(folder)).and_then(|h| h.instructions).unwrap_or_default())
+}
+
+pub(crate) fn change_seen(app: &tauri::AppHandle, folder: &str, change: impl FnOnce(&mut crate::project_seen::Seen)) -> Result<(), String> {
+    let (path, key) = here_at(app)?;
+    change_here(&path, &key, |all| {
+        let here = all.entry(folder_key(folder)).or_default();
+        let mut seen = here.instructions.take().unwrap_or_default();
+        change(&mut seen);
+        here.instructions = (seen != crate::project_seen::Seen::default()).then_some(seen);
+    })
 }
 
 // ───────────── commands ─────────────

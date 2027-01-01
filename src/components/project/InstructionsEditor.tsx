@@ -8,8 +8,10 @@
 import { component$, useSignal, useStore, useVisibleTask$, $ } from "@builder.io/qwik";
 import { LuPencil, LuPlus, LuTrash2 } from "@qwikest/icons/lucide";
 import LiquidMetalButton from "../LiquidMetalButton";
+import { ChangedNotice } from "./ChangedNotice";
 import { KeptRules } from "./KeptRules";
 import {
+  answerInstructionsNews,
   changeInstructions,
   draftHome,
   groupsToShow,
@@ -121,6 +123,26 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
     return null;
   });
 
+  const answer = $(async (which: "keep" | "other") => {
+    if (!s.now?.news || s.busy) return;
+    s.busy = true;
+    s.trouble = "";
+    s.notice = "";
+    try {
+      const got = await answerInstructionsNews(props.folder, s.now, which);
+      s.now = got.now;
+      s.editing = -1;
+      s.adding = -1;
+      s.whole = null;
+      s.deleted = null;
+      if (!got.saved) s.notice = "This file changed again just now, so nothing was done. This is what it says now.";
+    } catch (e) {
+      s.trouble = String(e);
+    } finally {
+      s.busy = false;
+    }
+  });
+
   const startEdit = $((p: InstructionPiece) => {
     s.adding = -1;
     s.draft = p.text;
@@ -222,6 +244,8 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
           {s.trouble}
         </p>
       )}
+
+      {now.news && s.whole === null && <ChangedNotice news={now.news} readOnly={!open.editable} busy={s.busy || s.editing >= 0 || s.adding >= 0} onAnswer$={answer} />}
 
       {s.whole !== null ? (
         <div>

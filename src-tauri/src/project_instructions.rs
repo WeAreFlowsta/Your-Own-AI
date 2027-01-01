@@ -17,7 +17,7 @@ const NAMES: &[&str] = &["AGENTS.md", "Agents.md", "AGENT.md", "CLAUDE.md", "Cla
 const RULES_DIRS: &[&str] = &[".your-own-ai-build/rules", ".grok/rules", ".claude/rules", ".cursor/rules"];
 /// Folders in the person's home it reads for every project.
 const HOME_DIRS: &[&str] = &[".your-own-ai-build", ".claude", ".cursor"];
-const NEW_FILE: &str = "AGENTS.md";
+pub(crate) const NEW_FILE: &str = "AGENTS.md";
 /// A file above this is not an instructions file; it is not opened here.
 const TOO_LARGE: u64 = 1024 * 1024;
 
@@ -98,6 +98,8 @@ pub struct Instructions {
     pub files: Vec<InstructionFile>,
     /// The file asked for, else the main one, else an empty new one.
     pub open: OpenedFile,
+    /// What changed in the opened one since the person last saw it here.
+    pub news: Option<crate::project_seen::News>,
 }
 
 /// What the person did. Places are those of the text with `fingerprint`.
@@ -563,7 +565,7 @@ fn whole_kept(before: &str, whole: &str) -> String {
 
 // ── finding and writing the files ──────────────────────────────────────────
 
-fn fingerprint(bytes: &[u8]) -> String {
+pub(crate) fn fingerprint(bytes: &[u8]) -> String {
     hex::encode(sha2::Sha256::digest(bytes))
 }
 
@@ -574,6 +576,11 @@ fn folders_of(folder: &Path) -> (PathBuf, Vec<PathBuf>) {
         Some(n) => (up[n].clone(), up[..=n].to_vec()),
         None => (folder.to_path_buf(), vec![folder.to_path_buf()]),
     }
+}
+
+/// Is the folder in a git project, which brings its files along itself?
+pub(crate) fn in_git(folder: &Path) -> bool {
+    folder.ancestors().any(|d| d.join(".git").exists())
 }
 
 fn rules_in(dir: &Path) -> Vec<PathBuf> {
@@ -737,7 +744,20 @@ fn load(folder: &Path, home: Option<&Path>, asked: Option<&str>) -> Result<Instr
     }
     let found = find_files(folder, home);
     let open = open_file(&found, folder, asked)?;
-    Ok(Instructions { files: found.into_iter().map(|f| f.file).collect(), open })
+    Ok(Instructions { files: found.into_iter().map(|f| f.file).collect(), open, news: None })
+}
+
+/// The instructions of a folder as they are now.
+pub(crate) fn read_now(folder: &str, path: Option<&str>) -> Result<Instructions, String> {
+    load(Path::new(folder), home_dir().as_deref(), path)
+}
+
+/// Put a whole text into the file that is open.
+pub(crate) fn write_whole(open: &OpenedFile, text: &str) -> Result<(), String> {
+    if !open.editable {
+        return Err("This file is outside the project, so it can be read here but not changed.".into());
+    }
+    write_over(Path::new(&open.path), text)
 }
 
 /// Written beside the file and moved over it, so a stop midway leaves the
@@ -788,26 +808,35 @@ fn save(folder: &Path, home: Option<&Path>, path: &str, seen: &str, change: &Cha
 
 /// The project's instructions: every file its AIs are given, and one opened.
 #[tauri::command]
-pub async fn project_instructions(folder: String, path: Option<String>) -> Result<Instructions, String> {
-    tauri::async_runtime::spawn_blocking(move || load(Path::new(&folder), home_dir().as_deref(), path.as_deref())).await.map_err(|e| e.to_string())?
+pub async fn project_instructions(app: tauri::AppHandle, folder: String, path: Option<String>) -> Result<Instructions, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(crate::project_seen::with_news(&app, &folder, read_now(&folder, path.as_deref())?))).await.map_err(|e| e.to_string())?
 }
 
 /// One change by the person. `seen` is the fingerprint of the text they
 /// were looking at; a file that changed since is not written.
 #[tauri::command]
-pub async fn change_project_instructions(folder: String, path: String, seen: String, change: Change) -> Result<Saved, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let out = save(Path::new(&folder), home_dir().as_deref(), &path, &seen, &change)?;
+pub async fn change_project_instructions(app: tauri::AppHandle, folder: String, path: String, seen: String, change: Change) -> Result<Saved, String> {
+    let (to, at) = (app.clone(), folder.clone());
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        let mut out = save(Path::new(&folder), home_dir().as_deref(), &path, &seen, &change)?;
         log::info!(
             "[instructions] {}: {}, {} instruction(s)",
             crate::report_scrub::nth("project", &folder),
             if out.saved { "saved" } else { "not saved, the file had changed" },
             out.now.open.count
         );
-        Ok(out)
+        if out.saved {
+            crate::project_seen::mark_seen(&app, &folder, &out.now.open.name, &out.now.open.text);
+        }
+        out.now = crate::project_seen::with_news(&app, &folder, out.now);
+        Ok::<_, String>(out)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    if out.saved {
+        tauri::async_runtime::spawn(crate::project_seen::share(to, at));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -877,17 +906,40 @@ pub struct RuleBack {
 /// folder this computer has for `project`.
 #[tauri::command]
 pub async fn add_project_rule(app: tauri::AppHandle, folder: Option<String>, project: Option<String>, text: String) -> Result<Option<(String, RuleAdded)>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let to = app.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || {
         let Some(folder) = folder.or_else(|| project.and_then(|p| crate::memory_subjects::project_folder(&app, &p))) else { return Ok(None) };
         let out = add_rule(Path::new(&folder), home_dir().as_deref(), &text)?;
         log::info!("[instructions] {}: a rule {}", crate::report_scrub::nth("project", &folder), match &out { Some(r) if r.added => "added to the file", Some(_) => "was in the file already", None => "has no file it can go into here" });
-        Ok(out.map(|r| (folder, r)))
+        if let Some(r) = out.as_ref().filter(|r| r.added) {
+            let after = with_rule(&r.before, &text)?.unwrap_or_else(|| r.before.clone());
+            crate::project_seen::saw_rule(&app, &folder, &r.name, &r.before, &after, Some(&text));
+        }
+        Ok::<_, String>(out.map(|r| (folder, r)))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    if let Some((folder, _)) = out.as_ref().filter(|(_, r)| r.added) {
+        tauri::async_runtime::spawn(crate::project_seen::share(to, folder.clone()));
+    }
+    Ok(out)
 }
 
 #[tauri::command]
-pub async fn undo_project_rule(folder: String, rule: RuleBack) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || take_rule_back(Path::new(&folder), home_dir().as_deref(), &rule)).await.map_err(|e| e.to_string())?
+pub async fn undo_project_rule(app: tauri::AppHandle, folder: String, rule: RuleBack) -> Result<bool, String> {
+    let (to, at) = (app.clone(), folder.clone());
+    let back = tauri::async_runtime::spawn_blocking(move || {
+        let was = read_now(&folder, Some(&rule.path))?.open;
+        let back = take_rule_back(Path::new(&folder), home_dir().as_deref(), &rule)?;
+        if back {
+            crate::project_seen::saw_rule_undone(&app, &folder, &was.name, &was.text, (!rule.made).then_some(rule.before));
+        }
+        Ok::<_, String>(back)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if back {
+        tauri::async_runtime::spawn(crate::project_seen::share(to, at));
+    }
+    Ok(back)
 }

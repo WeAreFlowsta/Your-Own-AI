@@ -11,6 +11,7 @@ mod project_told; // What an open session was told of the instructions
 mod project_setup; // What a person chose for one project
 mod project_asks; // What is always asked about in a project, and what was allowed for good
 mod project_instructions; // AGENTS.md and the files like it, one instruction at a time
+mod project_seen; // did they change since the person last saw them, here or on another device
 mod project_overview;     // a project at a glance for its menu: recent conversations and kept items, from what this computer holds
 mod memory_delete;        // what goes with a conversation, an AI, and all of memory
 mod memory_health;        // health turns are never given to an AI that answers off this computer
@@ -792,6 +793,7 @@ pub fn run() {
             project_instructions::change_project_instructions,
             project_instructions::add_project_rule,
             project_instructions::undo_project_rule,
+            project_seen::answer_project_instructions,
             project_overview::open_project_folder,
             tool_sessions::conversation_project_folder,
             vault_escrow::vault_escrow_restore,

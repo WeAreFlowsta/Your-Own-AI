@@ -1,7 +1,7 @@
 import type { NextTime } from "../utils/projectAsks";
 import { useNavigate } from "@builder.io/qwik-city";
 import OnlineModelsDoor from "./OnlineModelsDoor";
-import { choosePageProject, instructionCount } from "../utils/projectInstructions";
+import { choosePageProject, givenLine, type InstructionsGiven } from "../utils/projectInstructions";
 import {
   component$,
   useComputed$,
@@ -90,7 +90,7 @@ interface AgentWorkingBoxProps {
   /** Helpers this turn spawned and where their model calls ran (live). */
   helpers?: { device: number; online: number; server?: number };
   /** The project's rules file the harness read ("AGENTS.md · 14 instructions"). */
-  rulesFile?: { name: string; count: number } | null;
+  rulesFile?: InstructionsGiven | null;
   /** Passages from the AI's documents rode with the prompt: a turn with no
    *  steps answered from them, and the summary line says so. */
   fromDocuments?: boolean;
@@ -661,7 +661,7 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                           await nav("/project-instructions/");
                         }}
                       >
-                        {`${rulesFile.name} · ${instructionCount(rulesFile.count)}`}
+                        {givenLine(rulesFile)}
                       </button>
                     </span>
                   ) : null}

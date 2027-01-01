@@ -29,7 +29,7 @@ import { KeptLine } from './KeptLine';
 import { KEPT_EVENT, keysOf, type Kept, type KeptEventDetail } from '../utils/memoryKeep';
 import { useNavigate } from '@builder.io/qwik-city';
 import { answerOffer, openProjectFolder, openProjectId, ruleKeptWords, type RuleFor } from '../utils/ruleOffers';
-import { addProjectRule, choosePageProject, instructionCount, undoProjectRule, type RuleInProject } from '../utils/projectInstructions';
+import { addProjectRule, choosePageProject, givenLine, undoProjectRule, type InstructionsGiven, type RuleInProject } from '../utils/projectInstructions';
 import { helpersText } from '../utils/agentSummary';
 
 // Markdown rendering imported from shared utility (renderMarkdown)
@@ -149,7 +149,7 @@ interface ChatMessageProps {
   agentFolderName?: string;
   /** Live helper counts for the running agent turn (header note). */
   agentHelpers?: { device: number; online: number; server?: number };
-  agentRulesFile?: { name: string; count: number } | null;
+  agentRulesFile?: InstructionsGiven | null;
   isDesktop: boolean;
   theme: 'light' | 'dark';
   isSidePanelVisible: boolean;
@@ -290,11 +290,11 @@ const isInsideIncompleteCodeBlock = (text: string): boolean => {
 /** What a project turn is working with, beside its status: the rules file
  *  in use and the helpers running. Empty when there is neither. */
 export function workingWith(
-  rulesFile?: { name: string; count: number } | null,
+  rulesFile?: InstructionsGiven | null,
   helpers?: { device: number; online: number; server?: number },
 ): string {
   const parts: string[] = [];
-  if (rulesFile) parts.push(`${rulesFile.name} · ${instructionCount(rulesFile.count)}`);
+  if (rulesFile) parts.push(givenLine(rulesFile));
   const ran = helpersText(helpers);
   if (ran) parts.push(ran);
   return parts.join(" · ");

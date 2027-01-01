@@ -16,7 +16,7 @@
  */
 
 import { hearInstruction, setOpenProject } from "../utils/ruleOffers";
-import { instructionsGiven } from "../utils/projectInstructions";
+import { instructionsGiven, type InstructionsGiven } from "../utils/projectInstructions";
 import { skillNameFromPath } from "../utils/skills";
 import { maskText } from "../utils/secretMask";
 import { invoke } from "@tauri-apps/api/core";
@@ -144,7 +144,7 @@ export interface AgentSessionState {
   /** Helpers this turn spawned, by where their model calls ran (agent-route events with a role). */
   helpers: { device: number; online: number; server: number };
   /** The project's rules file the harness reads, for the rail chip ("Instructions: AGENTS.md · 14"). */
-  rulesFile: { name: string; count: number } | null;
+  rulesFile: InstructionsGiven | null;
   /** Generation tok/s of the latest model call, from the engine's own timings. */
   lastCallTps: number;
   /** Every file path the agent touched this session (viewer feed). */
