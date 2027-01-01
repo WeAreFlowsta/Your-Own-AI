@@ -16,16 +16,16 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Pinned release: the app version and the agent it installs move together
 /// (same discipline as the engine downloads).
-const BUILD_RELEASE_TAG: &str = "v0.5.2";
+const BUILD_RELEASE_TAG: &str = "v0.5.3";
 /// The SHA-256 of each platform's archive at that release, by its label.
 /// The download is checked against it before anything is unpacked, so a
 /// file that is not the one this app was built for is never installed.
 /// They move with the tag.
 const BUILD_ARCHIVE_SHA256: &[(&str, &str)] = &[
-    ("linux-x86_64", "18df3fda9cb798c17ffa0cdcb7aed0dc50ce094913cb2a633b9767e27f71b5ea"),
-    ("macos-arm64", "93e10fc70474ba4999b7c3feb4f88de9edb4d1243799722249e4e8bef1032ef4"),
-    ("macos-x86_64", "38d91ad60f01e5675b032101710b1a2adaf63ef22cea272b7f877eb213c7e206"),
-    ("windows-x86_64", "4f9202bc26ae2cf1bc28f20253dce34ad267bbaa4f258bf25ee6d85555fbaeb9"),
+    ("linux-x86_64", "8ae68e91b399df351107c1209182567ccd4b7fb87a9b348f6b36e4ad7d5e8c41"),
+    ("macos-arm64", "56a98149f18d2ce91c2651b01892361bb0fc51b7e4f61ed44a5b763670d6ab89"),
+    ("macos-x86_64", "889e6c9ece23f59f0ca08e52675974edc10ba128ab7f250124b7dcb21f67c55a"),
+    ("windows-x86_64", "93fe4f33ddb5040f6ed3100d4acbb35990f7a5fdab3af25138069652f0ef18e0"),
 ];
 /// Whether the pinned release's Windows and macOS builds are signed. It
 /// moves with the tag. Until it is true, the app does not install the
@@ -33,7 +33,7 @@ const BUILD_ARCHIVE_SHA256: &[(&str, &str)] = &[
 /// fetched and started for everyone should be a signed one); a helper the
 /// person installed is still replaced by itself, and the buttons work.
 /// v0.4.4 was the first signed release (Authenticode; Developer ID with
-/// notarization); v0.5.2 is signed the same way, checked in its build's log.
+/// notarization); v0.5.3 is signed the same way, checked in its build's log.
 const BUILD_IS_SIGNED: bool = true;
 
 /// May the app install the helper for the first time with nobody asking?
