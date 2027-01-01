@@ -45,10 +45,10 @@ export const TurnChanges = component$<Props>(({ messageId, undone, onUndo$, onRe
     cleanup(() => window.removeEventListener(REVIEW_EVENT, look));
   });
 
-  if (undone) return <p class="mt-3 text-xs text-[var(--text-muted)] md:pl-10" data-testid="turn-undone">This turn's file changes were undone.</p>;
+  if (undone) return <p class="!mt-3 text-xs text-[var(--text-muted)] md:pl-10" data-testid="turn-undone">This turn's file changes were undone.</p>;
   if (!onUndo$) return null;
   return (
-    <div class="mt-3 flex flex-wrap items-center gap-2 md:pl-10" data-testid="turn-changes">
+    <div class="!mt-4 flex flex-wrap items-center gap-2 md:pl-10" data-testid="turn-changes">
       <button type="button" onClick$={onUndo$} data-testid="turn-undo" class={BUTTON} title="Put every file this turn changed back how it was">
         <span class="shader-inner-fill" />
         <span class="btn-content flex items-center gap-1.5">

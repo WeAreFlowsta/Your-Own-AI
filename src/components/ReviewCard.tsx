@@ -55,7 +55,7 @@ export const ReviewCard = component$<{ messageId: string; canFix: boolean; canRe
 
   const s = state.value;
   if (!s) return null;
-  const card = "mt-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-5 py-4 md:ml-10";
+  const card = "!mt-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-5 py-4 md:ml-10";
   if (s.kind === "running") {
     return (
       <section class={card} data-testid="review-running">
@@ -86,7 +86,7 @@ export const ReviewCard = component$<{ messageId: string; canFix: boolean; canRe
     return (
       <button
         type="button"
-        class="mt-4 flex w-full items-center gap-2 text-left text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] md:ml-10 md:w-auto"
+        class="!mt-4 flex w-full items-center gap-2 text-left text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] md:ml-10 md:w-auto"
         aria-expanded={false}
         data-testid="review-folded"
         onClick$={() => openReview(messageId)}
