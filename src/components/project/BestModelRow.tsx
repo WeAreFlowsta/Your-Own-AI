@@ -4,6 +4,7 @@ import LiquidMetalButton from "../LiquidMetalButton";
 import { SettingRow } from "./SettingRow";
 import { useAiDataActions } from "../../contexts/AiDataContext";
 import { markAgentModelQueued } from "../../utils/firstModel";
+import { said } from "../../utils/said";
 import { readBestModel, type BestModel } from "../../utils/projectModel";
 
 export const BestModelRow = component$(() => {
@@ -30,7 +31,7 @@ export const BestModelRow = component$(() => {
       else await updateCustomAi(act.ai.id, { model: act.file });
       await read();
     } catch (e) {
-      trouble.value = `It could not be changed just now. ${String(e)}`;
+      trouble.value = said("It could not be changed just now.", e);
     }
   });
 
@@ -42,7 +43,7 @@ export const BestModelRow = component$(() => {
           {row.value.act.label}
         </LiquidMetalButton>
       )}
-      {trouble.value && <p class="mt-2 text-sm text-red-500">{trouble.value}</p>}
+      {trouble.value && <p role="alert" class="mt-2 text-sm text-red-500">{trouble.value}</p>}
     </SettingRow>
   );
 });

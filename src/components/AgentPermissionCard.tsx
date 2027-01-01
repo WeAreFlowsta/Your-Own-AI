@@ -48,19 +48,19 @@ function autoStopReason(reason?: string): string | undefined {
 function verbFor(kind?: string): string {
   switch (kind) {
     case "execute":
-      return "Wants to run a command";
+      return "Your AI wants to run a command";
     case "edit":
-      return "Wants to edit files";
+      return "Your AI wants to edit files";
     case "delete":
-      return "Wants to delete files";
+      return "Your AI wants to delete files";
     case "move":
-      return "Wants to move files";
+      return "Your AI wants to move files";
     case "fetch":
-      return "Wants to fetch from the web";
+      return "Your AI wants to fetch from the web";
     case "read":
-      return "Wants to read files";
+      return "Your AI wants to read files";
     default:
-      return "Asks for permission";
+      return "Your AI asks for permission";
   }
 }
 

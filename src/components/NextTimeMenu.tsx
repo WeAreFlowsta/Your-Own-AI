@@ -10,10 +10,22 @@ export const NextTimeMenu = component$<{ options: NextTimeOption[]; now: NextTim
   useOnDocument("pointerdown", $((e) => {
     if (open.value && !root.value?.contains(e.target as Node)) open.value = false;
   }));
+  // The arrows go through the choices, Escape closes and gives the button back.
+  const keys = $((e: KeyboardEvent) => {
+    const all = [...(root.value?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
+    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (e.key === "Escape") {
+      open.value = false;
+      root.value?.querySelector<HTMLElement>('[aria-haspopup="listbox"]')?.focus();
+    } else if (step && all.length) {
+      const at = all.indexOf(document.activeElement as HTMLElement);
+      all[at < 0 ? (step > 0 ? 0 : all.length - 1) : (at + step + all.length) % all.length].focus();
+    } else if (step) open.value = true;
+  });
   return (
     <div class="flex min-w-0 items-center gap-3 text-sm" ref={root}>
       <span class="shrink-0 text-[var(--text-secondary)]">Next time</span>
-      <div class="relative min-w-0">
+      <div class="relative min-w-0" onKeyDown$={keys} preventdefault:keydown={false}>
         <button
           type="button"
           data-testid="permission-next"
@@ -22,9 +34,6 @@ export const NextTimeMenu = component$<{ options: NextTimeOption[]; now: NextTim
           aria-expanded={open.value}
           class="flex max-w-full cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-input)] bg-[var(--bg-input)] px-3.5 py-2 font-medium text-[var(--text-primary)]"
           onClick$={() => (open.value = !open.value)}
-          onKeyDown$={(e) => {
-            if (e.key === "Escape") open.value = false;
-          }}
         >
           <span class="truncate">{options.find((o) => o.id === now)?.short}</span>
           <LuChevronDown class="h-4 w-4 shrink-0 text-[var(--text-muted)]" />

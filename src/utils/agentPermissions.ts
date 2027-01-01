@@ -152,11 +152,11 @@ export const PERMISSION_MODE_COPY: Record<AgentPermissionMode, { label: string; 
   ask: { label: "Ask every time", hint: "Your AI asks before every command and file change." },
   auto: {
     label: "Auto",
-    hint: "Ordinary work in the project folder runs without asking; risky, irreversible, or outside-the-folder actions ask.",
+    hint: "Ordinary work runs. Risky actions ask.",
   },
   all: {
     label: "Approve everything",
-    hint: "Nothing asks, except what a project always asks about. Every action is still written to your records.",
+    hint: "Nothing asks, except what a project always asks about.",
   },
 };
 

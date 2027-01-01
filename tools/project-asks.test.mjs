@@ -24,10 +24,10 @@ test("a command added by hand is kept once, tidied; one a switch covers turns th
 });
 
 test("the card says what the command does when a switch is about it", () => {
-  assert.equal(wantsTo("git push origin main"), "Wants to publish code");
-  assert.equal(wantsTo("cd web && npm install left-pad"), "Wants to install software");
-  assert.equal(wantsTo("rm -rf build"), "Wants to delete files");
-  assert.equal(wantsTo("sudo -u me git push", "git push"), "Wants to publish code");
+  assert.equal(wantsTo("git push origin main"), "Your AI wants to publish code");
+  assert.equal(wantsTo("cd web && npm install left-pad"), "Your AI wants to install software");
+  assert.equal(wantsTo("rm -rf build"), "Your AI wants to delete files");
+  assert.equal(wantsTo("sudo -u me git push", "git push"), "Your AI wants to publish code");
   assert.equal(wantsTo("npm test"), undefined);
   assert.equal(wantsTo("rmx"), undefined);
   assert.equal(wantsTo(undefined), undefined);

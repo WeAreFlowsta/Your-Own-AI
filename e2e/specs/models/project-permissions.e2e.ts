@@ -164,7 +164,7 @@ describe("what is allowed for good, and what always asks", () => {
     expect(await askToRun(push, async () => (await cards()) > 0)).toBeGreaterThan(0);
     const text = await cardText();
     await shot("permissions-publish-card");
-    expect(text).toContain("Wants to publish code");
+    expect(text).toContain("Your AI wants to publish code");
     expect(text).not.toContain("Auto stopped here");
     expect(await (await q("permission-next")).getAttribute("data-now")).toBe("ask");
     await pick("permission-next-follow");

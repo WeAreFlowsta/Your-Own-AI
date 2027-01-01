@@ -21,11 +21,18 @@ export const CheckRow = component$<{ setup: ProjectSetup; onChoose$: QRL<(choice
           spellcheck={false}
           class="mt-3 w-full rounded-xl border border-[var(--border-input)] bg-[var(--bg-input)] px-3.5 py-2.5 font-mono text-sm text-[var(--text-primary)]"
           value={shown.command}
-          onChange$={(_, el) => onChoose$(checkChosen(setup, true, el.value))}
+          onChange$={(_, el) => {
+            // Left empty, it is the one the app found again.
+            if (!el.value.trim()) el.value = setup.check_found ?? "";
+            return onChoose$(checkChosen(setup, true, el.value));
+          }}
           onKeyDown$={(e, el) => {
             if (e.key === "Enter") el.blur();
           }}
         />
+      )}
+      {shown.on && !shown.command && (
+        <p class="mt-2 text-sm text-[var(--text-secondary)]" data-testid="project-check-none">Nothing is checked until there is a command here.</p>
       )}
     </SettingRow>
   );

@@ -9,6 +9,7 @@ import { CheckRow } from "./CheckRow";
 import { PermissionsRow } from "./PermissionsRow";
 import { SettingRow } from "./SettingRow";
 import { permissionModeForFolder, setPermissionModeForFolder, type AgentPermissionMode } from "../../utils/agentPermissions";
+import { said } from "../../utils/said";
 import { resolveBinaryPath } from "../../utils/helperBinary";
 import { askAgain, readAllowed, type Allowed, type AskChoice, type Kept } from "../../utils/projectAsks";
 import { choosePageProject, instructionsLine, readInstructions } from "../../utils/projectInstructions";
@@ -55,12 +56,13 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
     s.trouble = "";
     s.setup = { ...was, choices: { ...was.choices, [what]: value } };
     try {
-      await saveProjectChoice(was.id, what, Object.keys(value).length ? value : null);
+      const taken = await saveProjectChoice(was.id, what, Object.keys(value).length ? value : null);
+      if (!taken) s.trouble = "Saved, but the open project has not taken it. Close the project and open it again.";
       // Always asking about something takes back what was allowed of it before.
       if (what === "ask") s.allowed = await readAllowed(resolveBinaryPath(), props.folder);
     } catch (e) {
       s.setup = was;
-      s.trouble = `It could not be saved just now. ${String(e)}`;
+      s.trouble = said("It could not be saved just now.", e);
     }
   });
 
@@ -69,7 +71,7 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
     try {
       s.allowed = await askAgain(resolveBinaryPath(), props.folder, kept);
     } catch (e) {
-      s.trouble = `It could not be changed just now. ${String(e)}`;
+      s.trouble = said("It could not be changed just now.", e);
     }
   });
 
@@ -116,7 +118,7 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
         onAskAgain$={again}
       />
       <BestModelRow />
-      {s.trouble && <p class="text-sm text-red-500" data-testid="project-settings-trouble">{s.trouble}</p>}
+      {s.trouble && <p role="alert" class="text-sm text-red-500" data-testid="project-settings-trouble">{s.trouble}</p>}
     </div>
   );
 });

@@ -1,6 +1,7 @@
 /** "Permissions": how much the AI may do without asking here, what it always
  *  asks about all the same, and what was allowed for good. */
 import { $, component$, useSignal, type QRL } from "@builder.io/qwik";
+import { Link } from "@builder.io/qwik-city";
 import { LuPlus } from "@qwikest/icons/lucide";
 import LiquidMetalButton from "../LiquidMetalButton";
 import { SettingRow } from "./SettingRow";
@@ -56,7 +57,7 @@ export const PermissionsRow = component$<Props>(({ level, ask, allowed, document
             onClick$={() => onLevel$(l)}
             class={`flex-1 py-2 text-sm ${i > 0 ? "border-l border-[var(--border-subtle)]" : ""} ${
               level === l
-                ? "bg-[var(--bg-dropdown-hover)] font-medium text-[var(--text-primary)]"
+                ? "bg-[var(--bg-button-primary)] font-medium text-[var(--text-button-primary)]"
                 : "cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -67,7 +68,8 @@ export const PermissionsRow = component$<Props>(({ level, ask, allowed, document
 
       {allowed && !allowed.supported && (
         <p class="mt-4 text-sm text-[var(--text-secondary)]" data-testid="project-asks-update">
-          Choosing what to always ask about needs a newer Your Own AI Build. Update it in Settings, Components.
+          Choosing what to always ask about needs the newest Your Own AI Build.{" "}
+          <Link href="/add-ons/components/" class="text-[var(--text-link)] hover:underline">Get them in Components</Link>
         </p>
       )}
 

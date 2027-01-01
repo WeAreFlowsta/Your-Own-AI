@@ -24,8 +24,9 @@ export interface ProjectSetup {
 /** `fresh` also asks the records for what another device saved. */
 export const readProjectSetup = (folder: string, fresh = false) => invoke<ProjectSetup>("project_setup", { folder, fresh });
 
+/** False: saved, but the open session could not be told. */
 export const saveProjectChoice = (project: string, choice: keyof ProjectSetup["choices"], value: unknown) =>
-  invoke<void>("set_project_choice", { project, choice, value: value ?? null });
+  invoke<boolean>("set_project_choice", { project, choice, value: value ?? null });
 
 export interface CheckShown {
   /** A folder of documents has nothing to check: no row. */

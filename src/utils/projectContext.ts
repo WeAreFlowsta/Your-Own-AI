@@ -76,7 +76,7 @@ export function isProgramCommand(text: string): boolean {
 /** What each permission choice means, in one line. */
 export const PERMISSION_HINTS: Record<"ask" | "auto" | "all", string> = {
   ask: "Your AI asks before every command and file change.",
-  auto: "Ordinary work in this folder runs. Risky actions, and any outside it, ask.",
+  auto: "Ordinary work runs. Risky actions ask.",
   all: "Nothing asks. Every action is still written to your records.",
 };
 export const PERMISSION_NAMES: Record<"ask" | "auto" | "all", string> = { ask: "Ask", auto: "Auto", all: "Everything" };

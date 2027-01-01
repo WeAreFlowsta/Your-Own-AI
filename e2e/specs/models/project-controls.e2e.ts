@@ -198,7 +198,7 @@ describe("the controls under a project's composer", () => {
     await (await $('[data-testid="project-permissions-panel"]')).waitForDisplayed({ timeout: 10_000 });
     await press("project-permission-auto");
     await browser.waitUntil(async () => (await mode()) === "auto", { timeout: 20_000, timeoutMsg: "the choice did not change" });
-    expect((await (await $('[data-testid="project-permissions-panel"]')).getText())).toContain("Ordinary work in this folder runs");
+    expect((await (await $('[data-testid="project-permissions-panel"]')).getText())).toContain("Ordinary work runs");
     // The header's project name does not repeat the choice: it lives here.
     expect(((await (await $('[data-testid="project-pill"]')).getText()) || "").toLowerCase()).not.toContain("auto");
     await press("project-permission-ask");

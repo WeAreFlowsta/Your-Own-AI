@@ -230,7 +230,7 @@ export default component$<ProjectControlsProps>((props) => {
                           onClick$={() => props.onSetPermissionMode$!(mode)}
                           class={`flex-1 py-1.5 text-xs ${i > 0 ? "border-l border-[var(--border-subtle)]" : ""} ${
                             props.permissionMode === mode
-                              ? "bg-[var(--bg-dropdown-hover)] font-medium text-[var(--text-primary)]"
+                              ? "bg-[var(--bg-button-primary)] font-medium text-[var(--text-button-primary)]"
                               : "cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
@@ -242,7 +242,7 @@ export default component$<ProjectControlsProps>((props) => {
                   </>
                 ) : (
                   <p class="text-[11px] leading-snug text-[var(--text-muted)]">
-                    Ask is on. Auto needs a newer Your Own AI Build: update it in Settings, Components, then reopen the project.
+                    Ask is on. Auto needs a newer Your Own AI Build: update it under Add-ons, Components, then open the project again.
                   </p>
                 )}
                 {sites.value.length > 0 && (

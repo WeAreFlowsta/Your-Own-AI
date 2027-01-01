@@ -9,6 +9,7 @@ import LiquidMetalButton from '../LiquidMetalButton';
 import MemoryRowsPanel from '../MemoryRowsPanel';
 import { DeclinedOffers } from './DeclinedOffers';
 import { saveMemoryRow, newRow, personScope, projectScope } from '../../utils/memoryRows';
+import { said } from '../../utils/said';
 import { choosePageProject } from '../../utils/projectInstructions';
 import type { MemoryProject } from '../../utils/memoryProject';
 
@@ -37,7 +38,7 @@ export const RulesBoard = component$<{ project?: MemoryProject | null; ai?: { id
       failed.value = '';
       refresh.value++;
     } catch (e) {
-      failed.value = `The rule could not be saved just now. ${String(e)}`;
+      failed.value = said("The rule could not be saved just now.", e);
     }
     saving.value = false;
   });
@@ -48,28 +49,13 @@ export const RulesBoard = component$<{ project?: MemoryProject | null; ai?: { id
         // With an AI's face chosen: the rules that AI follows, first.
         <section class="bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]" data-testid="ai-rules">
           <h3 class="text-lg font-semibold text-[var(--text-primary)]">Rules {props.ai.name} follows</h3>
-          <p class="mt-1 text-sm text-[var(--text-secondary)] mb-3">These are for {props.ai.name} only. Your own rules, below, are for all your AIs.</p>
+          <p class="mt-1 text-sm text-[var(--text-secondary)] mb-3">These are for {props.ai.name} only.</p>
           <MemoryRowsPanel aiId={props.ai.id} agentKey={props.ai.id} rulesHeading={`Rules ${props.ai.name} follows`} />
         </section>
       )}
-      {props.project && (
-        <section class="bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]" data-testid="project-rules">
-          <div class="flex flex-wrap items-center justify-between gap-4">
-            <div class="min-w-0">
-              <h3 class="text-lg font-semibold text-[var(--text-primary)]">Project instructions</h3>
-              <p class="mt-1 text-sm text-[var(--text-secondary)]">What your AIs follow when they work in {props.project.name}.</p>
-            </div>
-            <LiquidMetalButton class="px-4 py-2 text-sm" testId="project-rules-open" onClick$={openInstructions}>
-              Open
-            </LiquidMetalButton>
-          </div>
-          <div class="mt-4 empty:hidden">
-            <MemoryRowsPanel scope={projectScope(props.project.id)} withoutRules />
-          </div>
-        </section>
-      )}
       <section class="bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]">
-        <p class="text-sm text-[var(--text-secondary)] mb-3">A rule is something your AIs always follow. Write it in your own words.</p>
+        <h3 class="text-lg font-semibold text-[var(--text-primary)]">Everywhere</h3>
+        <p class="mt-1 text-sm text-[var(--text-secondary)] mb-3">A rule is something your AIs always follow. Write it in your own words.</p>
         <div class="flex flex-wrap items-center gap-2 mb-5">
           <input
             type="text"
@@ -87,6 +73,26 @@ export const RulesBoard = component$<{ project?: MemoryProject | null; ai?: { id
         {failed.value && <p class="text-sm text-[var(--text-secondary)] mb-3">{failed.value}</p>}
         <MemoryRowsPanel scope={personScope} refresh={refresh.value} />
       </section>
+      {props.project && (
+        <section class="bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]" data-testid="project-rules">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div class="min-w-0">
+              <h3 class="text-lg font-semibold text-[var(--text-primary)]">{props.project.name}</h3>
+              <p class="mt-1 text-sm text-[var(--text-secondary)]">What your AIs follow only in this project.</p>
+            </div>
+            <LiquidMetalButton variant="secondary" class="px-4 py-2 text-sm" testId="project-rules-open" onClick$={openInstructions}>
+              Project instructions
+            </LiquidMetalButton>
+          </div>
+        </section>
+      )}
+      {props.project && (
+        // What else Memory keeps about it: not rules, so by itself.
+        <section class="bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)] [&:not(:has(div))]:hidden" data-testid="project-facts">
+          <h3 class="mb-3 text-lg font-semibold text-[var(--text-primary)]">Also kept about {props.project.name}</h3>
+          <MemoryRowsPanel scope={projectScope(props.project.id)} withoutRules />
+        </section>
+      )}
       <DeclinedOffers />
     </div>
   );

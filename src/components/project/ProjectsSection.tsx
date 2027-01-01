@@ -5,8 +5,9 @@ import { $, component$, useSignal, useStore, useVisibleTask$, type QRL } from "@
 import { useNavigate } from "@builder.io/qwik-city";
 import { LuChevronRight } from "@qwikest/icons/lucide";
 import { invoke } from "@tauri-apps/api/core";
-import { readRecentFolders } from "../../hooks/useAgentSession";
+import { readRecentFolders, recordRecentFolder } from "../../hooks/useAgentSession";
 import { PERMISSION_MODE_COPY, type AgentPermissionMode } from "../../utils/agentPermissions";
+import { said } from "../../utils/said";
 import { displayPath } from "../../utils/projectOverview";
 import { chooseProjectFolder, projectsElsewhere, type ProjectElsewhere } from "../../utils/projectFolder";
 import { choosePageProject, projectName } from "../../utils/projectInstructions";
@@ -23,7 +24,7 @@ const LINE = "flex min-h-12 w-full items-center gap-3 border-0 border-b border-[
 
 export const ProjectsSection = component$<Props>(({ openFolder, level, onLevel$ }) => {
   const nav = useNavigate();
-  const s = useStore<{ here: string[]; elsewhere: ProjectElsewhere[]; trouble: string }>({ here: [], elsewhere: [], trouble: "" });
+  const s = useStore<{ here: string[]; elsewhere: ProjectElsewhere[]; trouble: string; read: boolean }>({ here: [], elsewhere: [], trouble: "", read: false });
   const all = useSignal(false);
 
   const openSettings = $(async (folder: string) => {
@@ -38,6 +39,7 @@ export const ProjectsSection = component$<Props>(({ openFolder, level, onLevel$ 
     const there = await Promise.all(recent.map((path) => invoke<boolean>("path_is_dir", { path }).catch(() => true)));
     s.here = recent.filter((_, i) => there[i]);
     s.elsewhere = await projectsElsewhere(s.here);
+    s.read = true;
   });
 
   const choose = $(async (p: ProjectElsewhere) => {
@@ -45,10 +47,13 @@ export const ProjectsSection = component$<Props>(({ openFolder, level, onLevel$ 
     try {
       const got = await chooseProjectFolder(p.id, p.name);
       if (!got) return;
-      if (got.same) await openSettings(got.folder);
+      if (got.same) {
+        recordRecentFolder(got.folder);
+        await openSettings(got.folder);
+      }
       else s.trouble = `${projectName(got.folder)} is another project, so it was not taken for ${p.name}. Choose the folder that holds ${p.name} on this computer.`;
     } catch (e) {
-      s.trouble = `The folder could not be chosen just now. ${String(e)}`;
+      s.trouble = said("The folder could not be chosen just now.", e);
     }
   });
 
@@ -56,6 +61,9 @@ export const ProjectsSection = component$<Props>(({ openFolder, level, onLevel$ 
   return (
     <section id="settings-projects" class="scroll-mt-[9.5rem] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-6">
       <h2 class="mb-2 font-varela text-2xl font-bold text-[var(--text-primary)]">Projects</h2>
+      {s.read && s.here.length + s.elsewhere.length === 0 && (
+        <p class="mb-1 text-sm text-[var(--text-secondary)]" data-testid="settings-projects-none">Open a folder from the chat and your AI can work in it. The projects you open are listed here.</p>
+      )}
       {s.here.map((folder) => (
         <button key={folder} type="button" class={`${LINE} cursor-pointer`} title={folder} data-testid="settings-project" onClick$={() => openSettings(folder)}>
           <span class="min-w-0 flex-1 truncate text-[15px] text-[var(--text-primary)]">
@@ -90,7 +98,7 @@ export const ProjectsSection = component$<Props>(({ openFolder, level, onLevel$ 
           {s.trouble}
         </p>
       )}
-      <h3 class={`mb-2.5 text-sm font-semibold text-[var(--text-primary)] ${s.here.length + s.elsewhere.length > 0 ? "mt-5" : "mt-1"}`}>Permissions for new projects</h3>
+      <h3 class={`mb-2.5 text-sm font-semibold text-[var(--text-primary)] mt-5`}>Permissions for new projects</h3>
       <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {(["ask", "auto", "all"] as const).map((mode) => (
           <button
@@ -99,7 +107,7 @@ export const ProjectsSection = component$<Props>(({ openFolder, level, onLevel$ 
             data-testid={`settings-level-${mode}`}
             onClick$={() => onLevel$(mode)}
             aria-pressed={level === mode}
-            class={`rounded-xl border border-[var(--border-subtle)] p-3 text-left transition-colors ${
+            class={`flex flex-col items-start justify-start rounded-xl border border-[var(--border-subtle)] p-3 text-left transition-colors ${
               level === mode ? "bg-[var(--bg-button-primary)] text-[var(--text-button-primary)]" : "cursor-pointer bg-[var(--bg-main)] text-[var(--text-primary)] hover:opacity-90"
             }`}
           >

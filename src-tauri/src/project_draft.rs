@@ -228,9 +228,15 @@ pub async fn draft_project_instructions(app: tauri::AppHandle, folder: String, a
             }))
             .send()
             .await
-            .map_err(|e| format!("Your AI did not answer: {e}"))?;
+            .map_err(|e| {
+                log::warn!("[instructions] the draft got no answer: {e}");
+                "Your AI did not answer. Try again.".to_string()
+            })?;
         let status = got.status();
-        let body: Value = got.json().await.map_err(|e| format!("Your AI's answer could not be read: {e}"))?;
+        let body: Value = got.json().await.map_err(|e| {
+            log::warn!("[instructions] the draft's answer could not be read: {e}");
+            "Your AI's answer could not be read. Try again.".to_string()
+        })?;
         if !status.is_success() {
             return Err(body["error"]["message"].as_str().unwrap_or("Your AI could not write it just now.").to_string());
         }

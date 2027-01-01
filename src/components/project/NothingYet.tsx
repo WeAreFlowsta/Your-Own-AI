@@ -5,7 +5,7 @@ import LiquidMetalButton from "../LiquidMetalButton";
 
 interface Props {
   /** The AI that is writing, while it is. */
-  writing: string | null;
+  writing: { by: string; since: number } | null;
   /** Nobody can draft: no AI is set up yet. */
   canDraft: boolean;
   onWrite$: QRL<() => void>;
@@ -17,20 +17,21 @@ export const NothingYet = component$<Props>(({ writing, canDraft, onWrite$, onDr
   const seconds = useSignal(0);
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(({ track, cleanup }) => {
-    seconds.value = 0;
-    if (!track(() => writing)) return;
-    const began = Date.now();
-    const t = setInterval(() => (seconds.value = Math.round((Date.now() - began) / 1000)), 1000);
+    const since = track(() => writing?.since);
+    const tell = () => (seconds.value = since ? Math.round((Date.now() - since) / 1000) : 0);
+    tell();
+    if (!since) return;
+    const t = setInterval(tell, 1000);
     cleanup(() => clearInterval(t));
   });
   const time = seconds.value < 60 ? `${seconds.value} s` : `${Math.floor(seconds.value / 60)} min ${seconds.value % 60} s`;
 
   return (
     <section class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-6 py-7" data-testid="instructions-empty">
-      <h3 class="text-lg font-semibold text-[var(--text-primary)]">{writing ? `${writing} is writing a first version` : "Nothing here yet"}</h3>
+      <h3 class="text-lg font-semibold text-[var(--text-primary)]">{writing ? `${writing.by} is writing a first version` : "Nothing written yet"}</h3>
       <p class="mt-1.5 max-w-xl text-sm text-[var(--text-secondary)]" role={writing ? "status" : undefined}>
         {writing
-          ? "It looks at what is in the folder first. This can take a few minutes. You see it before anything is saved."
+          ? "It looks at what is in the folder first. This can take a few minutes, and goes on if you leave this page. You see it before anything is saved."
           : canDraft
             ? "What you write here is followed by every AI that works in this project. Your AI can look through the folder and write a first version. You see it before anything is saved."
             : "What you write here is followed by every AI that works in this project."}

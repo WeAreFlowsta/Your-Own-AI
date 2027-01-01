@@ -7,6 +7,7 @@ import { LuPencil, LuTrash2 } from "@qwikest/icons/lucide";
 import { invoke } from "@tauri-apps/api/core";
 import LiquidMetalButton from "../LiquidMetalButton";
 import { deletion, listMemoryRows, listMemoryRowsCached, projectScope, revise, saveMemoryRow, type MemoryRow } from "../../utils/memoryRows";
+import { said } from "../../utils/said";
 import { sameInstruction } from "../../utils/projectInstructions";
 
 const ICON = "p-2 rounded-lg bg-transparent border-none cursor-pointer text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-dropdown-hover)]";
@@ -39,7 +40,7 @@ export const KeptRules = component$<{ folder: string; inFile: string[] }>((props
       await saveMemoryRow(next);
       return true;
     } catch (e) {
-      s.trouble = `It could not be saved just now. ${String(e)}`;
+      s.trouble = said("It could not be saved just now.", e);
       return false;
     }
   });
@@ -84,7 +85,7 @@ export const KeptRules = component$<{ folder: string; inFile: string[] }>((props
                   value={s.draft}
                   onInput$={(_, el) => (s.draft = el.value)}
                 />
-                <div class="mt-3 flex justify-end gap-3">
+                <div class="mt-3 flex justify-between gap-3">
                   <LiquidMetalButton variant="secondary" class="px-4 py-2 text-sm" onClick$={() => (s.editing = "")}>
                     Cancel
                   </LiquidMetalButton>
@@ -100,7 +101,7 @@ export const KeptRules = component$<{ folder: string; inFile: string[] }>((props
                   <button
                     type="button"
                     class={ICON}
-                    aria-label="Edit"
+                    aria-label={`Edit: ${r.text.slice(0, 60)}`}
                     title="Edit"
                     data-testid="kept-rule-edit"
                     onClick$={() => {
@@ -110,7 +111,7 @@ export const KeptRules = component$<{ folder: string; inFile: string[] }>((props
                   >
                     <LuPencil class="h-4 w-4" aria-hidden="true" />
                   </button>
-                  <button type="button" class={ICON} aria-label="Delete" title="Delete" data-testid="kept-rule-delete" onClick$={() => remove(r)}>
+                  <button type="button" class={ICON} aria-label={`Delete: ${r.text.slice(0, 60)}`} title="Delete" data-testid="kept-rule-delete" onClick$={() => remove(r)}>
                     <LuTrash2 class="h-4 w-4" aria-hidden="true" />
                   </button>
                 </span>
@@ -127,7 +128,7 @@ export const KeptRules = component$<{ folder: string; inFile: string[] }>((props
           </button>
         </div>
       )}
-      {s.trouble && <p class="pt-2 text-sm text-red-500">{s.trouble}</p>}
+      {s.trouble && <p role="alert" class="pt-2 text-sm text-red-500">{s.trouble}</p>}
     </section>
   );
 });

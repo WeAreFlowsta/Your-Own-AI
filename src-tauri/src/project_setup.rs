@@ -213,9 +213,10 @@ pub async fn project_setup(app: tauri::AppHandle, folder: String, fresh: bool) -
     })
 }
 
-/// Save one choice for a project; no value takes it back.
+/// Save one choice for a project; no value takes it back. False: it is
+/// saved, but the open session could not be told.
 #[tauri::command]
-pub async fn set_project_choice(app: tauri::AppHandle, project: String, choice: String, value: Option<Value>) -> Result<(), String> {
+pub async fn set_project_choice(app: tauri::AppHandle, project: String, choice: String, value: Option<Value>) -> Result<bool, String> {
     if project.is_empty() || !CHOICES.contains(&choice.as_str()) {
         return Err(format!("there is no project setting called {choice}"));
     }
@@ -233,10 +234,13 @@ pub async fn set_project_choice(app: tauri::AppHandle, project: String, choice: 
         let state = app.state::<crate::agent_bridge::AgentBridgeState>();
         let open = state.open_folder().await;
         if let Some(folder) = open.filter(|f| crate::project_identity::identity_without_writing(Path::new(f)) == project) {
-            hand_over_asks(&app, &state.helper_binary().await, &folder).await?;
+            if let Err(e) = hand_over_asks(&app, &state.helper_binary().await, &folder).await {
+                log::warn!("[projects] the open session was not told what to always ask about: {e}");
+                return Ok(false);
+            }
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// One choice as this device last read it.

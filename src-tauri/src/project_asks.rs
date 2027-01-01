@@ -233,16 +233,17 @@ pub async fn project_ask_again(app: AppHandle, binary: String, folder: String, k
 }
 
 /// "Next time" on a request card: always ask about this command here, or no
-/// longer. `entry`: the entry of the list that made the helper ask.
+/// longer. `entry`: the entry of the list that made the helper ask. False:
+/// it is saved, but the open session could not be told.
 #[tauri::command]
-pub async fn project_next_time(app: AppHandle, command: String, entry: Option<String>, ask: bool) -> Result<(), String> {
+pub async fn project_next_time(app: AppHandle, command: String, entry: Option<String>, ask: bool) -> Result<bool, String> {
     let folder = app.state::<crate::agent_bridge::AgentBridgeState>().open_folder().await.ok_or("no project is open")?;
     let id = {
         let folder = folder.clone();
         tokio::task::spawn_blocking(move || crate::project_identity::project_identity(Path::new(&folder))).await.map_err(|e| e.to_string())?
     };
     let now = crate::project_setup::chosen(&app, &id, "ask");
-    let Some(next) = after_answer(now, &command, entry.as_deref(), ask) else { return Ok(()) };
+    let Some(next) = after_answer(now, &command, entry.as_deref(), ask) else { return Ok(true) };
     let value = next.as_object().filter(|m| !m.is_empty()).map(|_| next.clone());
     crate::project_setup::set_project_choice(app, id, "ask".into(), value).await
 }
