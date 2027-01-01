@@ -396,7 +396,7 @@ export default component$(() => {
     // The bridge owns the workspace: after navigating away and back (the
     // route remounts), pick the open folder back up from its status.
     if (!agentState.folderPath) {
-      invoke<{ running: boolean; sessionId: string | null; folder: string | null; tools?: boolean }>(
+      invoke<{ running: boolean; sessionId: string | null; folder: string | null; tools?: boolean; permissionMode?: AgentPermissionMode }>(
         "build_agent_status",
       )
         .then((status) => {
@@ -411,6 +411,9 @@ export default component$(() => {
             agentState.folderPath = status.folder;
             agentState.mode = isTools ? "tools" : "project";
             agentState.sessionAiId = selectedAi.value.aiConfig?.id ?? null;
+            // The level the session works with, which may have been changed
+            // on another page.
+            if (status.permissionMode) agentState.permissionMode = status.permissionMode;
             // Mid-startup remount keeps the starting state; the hook's own
             // agent-ready listener flips it live.
             // A turn adopted from the root already says "working".

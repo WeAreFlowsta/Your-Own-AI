@@ -1,4 +1,6 @@
+import { useNavigate } from "@builder.io/qwik-city";
 import OnlineModelsDoor from "./OnlineModelsDoor";
+import { choosePageProject } from "../utils/projectInstructions";
 import {
   component$,
   useComputed$,
@@ -86,7 +88,7 @@ interface AgentWorkingBoxProps {
   folderName?: string;
   /** Helpers this turn spawned and where their model calls ran (live). */
   helpers?: { device: number; online: number; server?: number };
-  /** The project's rules file the harness read ("Rules: AGENTS.md · 14 lines"). */
+  /** The project's rules file the harness read ("Instructions: AGENTS.md · 14 lines"). */
   rulesFile?: { name: string; lines: number } | null;
   /** Passages from the AI's documents rode with the prompt: a turn with no
    *  steps answered from them, and the summary line says so. */
@@ -311,6 +313,7 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
     headline,
     showChanges,
   }) => {
+    const nav = useNavigate();
     // Read the saved choice before the first paint: a box that began as
     // Detailed and switched a moment later showed every row for an instant
     // to a person who had chosen Simple (field, 2026-12-14).
@@ -644,8 +647,21 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                     </>
                   ) : null}
                   {rulesFile ? (
-                    <span class="text-[var(--text-muted)]" data-testid="rules-file-chip">
-                      {" · Rules: "}{rulesFile.name}{` · ${rulesFile.lines} line${rulesFile.lines === 1 ? "" : "s"}`}
+                    <span class="text-[var(--text-muted)]">
+                      {" · "}
+                      <button
+                        type="button"
+                        class="cursor-pointer border-none bg-transparent p-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:underline"
+                        data-testid="rules-file-chip"
+                        title="Open the project instructions"
+                        onClick$={async () => {
+                          // The one being worked in is the open project.
+                          choosePageProject("");
+                          await nav("/project-instructions/");
+                        }}
+                      >
+                        {`Instructions: ${rulesFile.name} · ${rulesFile.lines} line${rulesFile.lines === 1 ? "" : "s"}`}
+                      </button>
                     </span>
                   ) : null}
                   {helpersText(helpers) ? (

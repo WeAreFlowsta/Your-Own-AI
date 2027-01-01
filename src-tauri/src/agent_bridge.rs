@@ -2050,7 +2050,10 @@ pub async fn build_agent_status(app: AppHandle, state: State<'_, AgentBridgeStat
                 .unwrap_or(false)
         })
         .unwrap_or(false);
-    Ok(json!({ "running": running, "sessionId": session, "folder": folder, "tools": tools }))
+    // The level the session works with now: a page that comes back to it
+    // shows that one.
+    let level = state.permission_mode.lock().await.clone();
+    Ok(json!({ "running": running, "sessionId": session, "folder": folder, "tools": tools, "permissionMode": level }))
 }
 
 /// Kill the agent on app exit (called from the RunEvent::ExitRequested handler).

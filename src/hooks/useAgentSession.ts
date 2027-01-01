@@ -138,7 +138,7 @@ export interface AgentSessionState {
   routeReason: string;
   /** Helpers this turn spawned, by where their model calls ran (agent-route events with a role). */
   helpers: { device: number; online: number; server: number };
-  /** The project's rules file the harness reads, for the rail chip ("Rules: AGENTS.md · 14 lines"). */
+  /** The project's rules file the harness reads, for the rail chip ("Instructions: AGENTS.md · 14 lines"). */
   rulesFile: { name: string; lines: number } | null;
   /** Generation tok/s of the latest model call, from the engine's own timings. */
   lastCallTps: number;
@@ -1235,7 +1235,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       state.autoPermissionsSupported = true;
     }
     state.permissionMode = state.autoPermissionsSupported
-      ? permissionModeForFolder(path)
+      ? await permissionModeForFolder(path)
       : "ask";
     recordRecentFolder(path);
     try {
@@ -1443,7 +1443,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
     if (state.mode === "tools") {
       if (state.sessionAiId) setPermissionModeForTools(state.sessionAiId, mode);
     } else if (state.folderPath) {
-      setPermissionModeForFolder(state.folderPath, mode);
+      setPermissionModeForFolder(state.folderPath, mode).catch((err) => console.warn("[Agent] the permission choice was not kept for this folder:", err));
     }
     if (state.status !== "idle" && state.status !== "stopped") {
       try {

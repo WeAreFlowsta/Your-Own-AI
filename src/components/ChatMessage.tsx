@@ -291,7 +291,7 @@ export function workingWith(
   helpers?: { device: number; online: number; server?: number },
 ): string {
   const parts: string[] = [];
-  if (rulesFile) parts.push(`Rules: ${rulesFile.name} · ${rulesFile.lines} line${rulesFile.lines === 1 ? "" : "s"}`);
+  if (rulesFile) parts.push(`Instructions: ${rulesFile.name} · ${rulesFile.lines} line${rulesFile.lines === 1 ? "" : "s"}`);
   const ran = helpersText(helpers);
   if (ran) parts.push(ran);
   return parts.join(" · ");

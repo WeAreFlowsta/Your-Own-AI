@@ -1,0 +1,328 @@
+//! What a person chose for one project (its Project settings), in two
+//! parts that are kept apart on purpose:
+//!
+//! - What follows the person to their other devices: one sealed record per
+//!   choice in their own private network, kept the way a memory row is, in
+//!   a scope of its own (`projects`). Nothing that gives an AI its memory
+//!   reads that scope. One record per choice, so two devices that change
+//!   two different things at once both keep their change.
+//! - What belongs to this computer alone: how much the AI may do without
+//!   asking. A wider permission never arrives from another device. Kept in
+//!   one file sealed under the same key, by folder.
+
+use crate::memory_rows::MemoryRow;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Where every project's choices are kept, all projects together: one read
+/// brings them all, and a device lists projects it has no folder for.
+pub(crate) const SCOPE: &str = "projects";
+
+/// The choices that follow the person.
+const CHOICES: &[&str] = &["name", "check", "ask", "copy"];
+const LEVELS: &[&str] = &["ask", "auto", "all"];
+
+/// Every project's choices: project id, then choice, then its value.
+type Choices = BTreeMap<String, BTreeMap<String, Value>>;
+
+fn row_id(project: &str, choice: &str) -> String {
+    format!("{project}#{choice}")
+}
+
+/// The choices in a scope's rows, the newest of each.
+pub(crate) fn choices_of(rows: &[MemoryRow]) -> Choices {
+    let mut out = Choices::new();
+    for row in crate::memory_rows::reduce(rows.to_vec()) {
+        let Some((project, choice)) = row.id.rsplit_once('#') else { continue };
+        if project.is_empty() || !CHOICES.contains(&choice) {
+            continue;
+        }
+        if let Some(value) = row.structured.filter(|v| !v.is_null()) {
+            out.entry(project.to_string()).or_default().insert(choice.to_string(), value);
+        }
+    }
+    out
+}
+
+/// The record of one choice. No value means "back to how it was before
+/// anything was chosen".
+pub(crate) fn row_of(project: &str, choice: &str, value: Option<Value>, now: i64) -> MemoryRow {
+    MemoryRow {
+        id: row_id(project, choice),
+        scope: SCOPE.to_string(),
+        kind: "note".to_string(),
+        text: String::new(),
+        deleted: value.is_none(),
+        structured: value,
+        as_of: now,
+        valid_to: None,
+        saved_by: "person".to_string(),
+        provenance: "authored".to_string(),
+        pinned: false,
+        topics: Vec::new(),
+        replaces: Vec::new(),
+        updated_at: now,
+        action_hash: None,
+    }
+}
+
+// ───────────── this computer's own part ─────────────
+
+/// What this computer alone keeps for one folder.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub(crate) struct Here {
+    /// `ask` | `auto` | `all`; none: the level for new projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    /// Kept as read: a newer version's choices survive this one.
+    #[serde(flatten)]
+    pub more: BTreeMap<String, Value>,
+}
+
+impl Here {
+    fn empty(&self) -> bool {
+        *self == Here::default()
+    }
+}
+
+type HereAll = BTreeMap<String, Here>;
+
+const HERE_FILE: &str = "projects-here.enc";
+
+#[derive(Serialize, Deserialize)]
+struct Sealed {
+    version: u32,
+    nonce: String,
+    cipher: String,
+}
+
+/// A folder as it is kept: the same one with and without a closing slash.
+fn folder_key(folder: &str) -> String {
+    let t = folder.trim_end_matches(['/', '\\']);
+    if t.is_empty() || t.ends_with(':') { folder.to_string() } else { t.to_string() }
+}
+
+/// What the file holds. A missing file is nothing chosen; one that cannot
+/// be opened is an error, so a save never replaces what it could not read.
+fn read_here(path: &Path, key: &[u8; 32]) -> Result<HereAll, String> {
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HereAll::new()),
+        Err(e) => return Err(format!("this computer's project choices could not be read: {e}")),
+    };
+    let bad = || "this computer's project choices could not be opened".to_string();
+    let file: Sealed = serde_json::from_slice(&raw).map_err(|_| bad())?;
+    let (nonce, cipher) = (hex::decode(&file.nonce).map_err(|_| bad())?, hex::decode(&file.cipher).map_err(|_| bad())?);
+    let plain = crate::transcript_crypto::decrypt(key, &nonce, &cipher).map_err(|_| bad())?;
+    serde_json::from_slice(&plain).map_err(|_| bad())
+}
+
+/// One change at a time: read, change, write, whole or not at all.
+fn change_here(path: &Path, key: &[u8; 32], change: impl FnOnce(&mut HereAll)) -> Result<(), String> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
+    let before = read_here(path, key)?;
+    let mut all = before.clone();
+    change(&mut all);
+    all.retain(|_, h| !h.empty());
+    if all == before {
+        return Ok(());
+    }
+    let plain = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
+    let (nonce, cipher) = crate::transcript_crypto::encrypt(key, &plain)?;
+    let file = Sealed { version: 1, nonce: hex::encode(nonce), cipher: hex::encode(cipher) };
+    let bytes = serde_json::to_vec(&file).map_err(|e| e.to_string())?;
+    flowsta_hc_lines::files::write_atomic_private(path, &bytes).map_err(|e| format!("this computer's project choices could not be saved: {e}"))
+}
+
+/// The choices an earlier version kept in the page's storage, for the
+/// folders that have none here yet.
+fn carry(all: &mut HereAll, levels: BTreeMap<String, String>) {
+    for (folder, level) in levels {
+        if !LEVELS.contains(&level.as_str()) {
+            continue;
+        }
+        let here = all.entry(folder_key(&folder)).or_default();
+        if here.level.is_none() {
+            here.level = Some(level);
+        }
+    }
+}
+
+/// The file, and the key straight from the recovery file: a project opens
+/// with its level while the records are still starting.
+fn here_at(app: &tauri::AppHandle) -> Result<(std::path::PathBuf, [u8; 32]), String> {
+    Ok((crate::profile::root(app)?.join(HERE_FILE), crate::conversation_cache::data_key(app)?))
+}
+
+// ───────────── commands ─────────────
+
+#[derive(Serialize)]
+pub struct ProjectSetup {
+    /// The project's id, the same on every device.
+    id: String,
+    name: String,
+    /// The folder is in a git project.
+    git: bool,
+    /// What follows the person, by choice.
+    choices: BTreeMap<String, Value>,
+    /// This computer's level for it, when it has its own.
+    level: Option<String>,
+}
+
+/// Everything chosen for the project in `folder`. `fresh` also asks the
+/// records for what another device saved; without it the answer is what
+/// this device last read, at once.
+#[tauri::command]
+pub async fn project_setup(app: tauri::AppHandle, folder: String, fresh: bool) -> Result<ProjectSetup, String> {
+    let at = folder.clone();
+    let id = tokio::task::spawn_blocking(move || crate::project_identity::project_identity(Path::new(&at))).await.map_err(|e| e.to_string())?;
+    let (path, key) = here_at(&app)?;
+    let rows = if fresh { crate::memory_rows::read_scope(&app, SCOPE).await? } else { crate::memory_rows::read_cache(&app, &key, SCOPE) };
+    Ok(ProjectSetup {
+        name: Path::new(&folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.clone()),
+        git: id.starts_with("git:"),
+        choices: choices_of(&rows).remove(&id).unwrap_or_default(),
+        level: read_here(&path, &key)?.remove(&folder_key(&folder)).and_then(|h| h.level),
+        id,
+    })
+}
+
+/// Save one choice for a project; no value takes it back.
+#[tauri::command]
+pub async fn set_project_choice(app: tauri::AppHandle, project: String, choice: String, value: Option<Value>) -> Result<(), String> {
+    if project.is_empty() || !CHOICES.contains(&choice.as_str()) {
+        return Err(format!("there is no project setting called {choice}"));
+    }
+    crate::memory_rows::save_and_cache(&app, row_of(&project, &choice, value, crate::memory_rows::now_ms())).await.map(|_| ())
+}
+
+/// How much the AI may do without asking in this folder, if that was
+/// chosen for it on this computer.
+#[tauri::command]
+pub fn project_level(app: tauri::AppHandle, folder: String) -> Result<Option<String>, String> {
+    let (path, key) = here_at(&app)?;
+    Ok(read_here(&path, &key)?.remove(&folder_key(&folder)).and_then(|h| h.level))
+}
+
+#[tauri::command]
+pub fn set_project_level(app: tauri::AppHandle, folder: String, level: String) -> Result<(), String> {
+    if !LEVELS.contains(&level.as_str()) {
+        return Err(format!("there is no permission level called {level}"));
+    }
+    let (path, key) = here_at(&app)?;
+    change_here(&path, &key, |all| all.entry(folder_key(&folder)).or_default().level = Some(level))
+}
+
+/// Take over the levels an earlier version kept in the page's storage.
+#[tauri::command]
+pub fn carry_project_levels(app: tauri::AppHandle, levels: BTreeMap<String, String>) -> Result<(), String> {
+    let (path, key) = here_at(&app)?;
+    let n = levels.len();
+    change_here(&path, &key, |all| carry(all, levels))?;
+    log::info!("[projects] the permission levels of {n} folder(s) moved into the sealed file");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn dir() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("yoai-setup-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    const ID: &str = "git:0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn each_choice_is_its_own_record_so_two_devices_both_keep_their_change() {
+        let here = row_of(ID, "check", Some(json!({"command": "npm test"})), 10);
+        let there = row_of(ID, "ask", Some(json!({"push": true})), 11);
+        let got = choices_of(&[here, there]);
+        assert_eq!(got[ID]["check"]["command"], "npm test");
+        assert_eq!(got[ID]["ask"]["push"], true);
+    }
+
+    #[test]
+    fn the_newest_wins_and_taking_back_is_a_record_too() {
+        let first = row_of(ID, "check", Some(json!({"command": "npm test"})), 10);
+        let second = row_of(ID, "check", Some(json!({"command": "npm run check"})), 20);
+        assert_eq!(choices_of(&[second.clone(), first.clone()])[ID]["check"]["command"], "npm run check");
+        assert!(choices_of(&[first, second, row_of(ID, "check", None, 30)]).is_empty());
+    }
+
+    #[test]
+    fn rows_that_are_not_a_known_choice_are_passed_over() {
+        let mut odd = row_of(ID, "check", Some(json!(1)), 1);
+        odd.id = "no mark in it".into();
+        assert!(choices_of(&[odd, row_of(ID, "later", Some(json!(1)), 1), row_of("", "check", Some(json!(1)), 1)]).is_empty());
+    }
+
+    #[test]
+    fn a_choice_is_never_a_rule_or_an_item_of_memory() {
+        let row = row_of(ID, "ask", Some(json!({"push": true})), 1);
+        assert!(!crate::memory_prompt::is_live_rule(&row));
+        assert_eq!(crate::memory_rows::counts_of(SCOPE, &[row.clone()]), (0, 0));
+        assert!(crate::memory_rows::KINDS.contains(&row.kind.as_str()), "an older version can save and read it");
+        assert_ne!(SCOPE, crate::memory_items::SCOPE);
+    }
+
+    #[test]
+    fn the_level_is_sealed_on_this_computer_and_reads_back() {
+        let d = dir();
+        let (path, key) = (d.join(HERE_FILE), [7u8; 32]);
+        assert!(read_here(&path, &key).unwrap().is_empty());
+        change_here(&path, &key, |all| all.entry(folder_key("/home/me/site/")).or_default().level = Some("all".into())).unwrap();
+        assert_eq!(read_here(&path, &key).unwrap()["/home/me/site"].level.as_deref(), Some("all"));
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("site") && !raw.contains("all\""), "nothing readable: {raw}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_is_never_written_over() {
+        let d = dir();
+        let path = d.join(HERE_FILE);
+        change_here(&path, &[7u8; 32], |all| all.entry("/a".into()).or_default().level = Some("auto".into())).unwrap();
+        let was = std::fs::read(&path).unwrap();
+        assert!(change_here(&path, &[8u8; 32], |all| all.entry("/b".into()).or_default().level = Some("all".into())).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), was);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn carried_levels_fill_what_is_missing_and_never_replace_a_newer_choice() {
+        let mut all = HereAll::new();
+        all.insert("/a".into(), Here { level: Some("ask".into()), ..Default::default() });
+        carry(&mut all, [("/a", "all"), ("/b/", "auto"), ("/c", "nonsense")].map(|(f, l)| (f.to_string(), l.to_string())).into());
+        assert_eq!(all["/a"].level.as_deref(), Some("ask"));
+        assert_eq!(all["/b"].level.as_deref(), Some("auto"));
+        assert!(!all.contains_key("/c"));
+    }
+
+    #[test]
+    fn what_a_newer_version_keeps_here_survives() {
+        let d = dir();
+        let (path, key) = (d.join(HERE_FILE), [7u8; 32]);
+        change_here(&path, &key, |all| {
+            all.entry("/a".into()).or_default().more.insert("model".into(), json!("x"));
+        })
+        .unwrap();
+        change_here(&path, &key, |all| all.entry("/a".into()).or_default().level = Some("auto".into())).unwrap();
+        assert_eq!(read_here(&path, &key).unwrap()["/a"].more["model"], "x");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_is_one_folder_with_or_without_its_slash() {
+        assert_eq!(folder_key("/a/b/"), "/a/b");
+        assert_eq!(folder_key("C:\\work\\"), "C:\\work");
+        assert_eq!(folder_key("C:\\"), "C:\\");
+        assert_eq!(folder_key("/"), "/");
+    }
+}

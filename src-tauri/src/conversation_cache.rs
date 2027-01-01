@@ -42,7 +42,7 @@ fn path_for(app: &tauri::AppHandle, agent_key: &str) -> Result<PathBuf, String> 
 
 /// The user data key straight from the recovery file - deliberately NOT
 /// through the conductor, so cached lists open while it is still starting.
-fn data_key(app: &tauri::AppHandle) -> Result<[u8; 32], String> {
+pub(crate) fn data_key(app: &tauri::AppHandle) -> Result<[u8; 32], String> {
     let dir = crate::profile::root(&app)
         .map_err(|e| format!("No app data dir: {}", e))?;
     crate::transcript_crypto::load_recovery_material(&dir)?

@@ -9,12 +9,15 @@
  *   "all"  - nothing asks. Every action still lands in your records.
  *
  * Off by default, everywhere. Settings holds the default for new projects;
- * the project chip holds each project's own choice, which wins.
+ * each project's own choice wins. That choice stays on this computer, in a
+ * sealed file the app's core keeps (`src-tauri/src/project_setup.rs`).
  */
+import { invoke } from "@tauri-apps/api/core";
 
 export type AgentPermissionMode = "ask" | "auto" | "all";
 
 const KEY_DEFAULT = "agentPermissionsDefault";
+/** Where versions before 0.9.9 kept each folder's choice. */
 const KEY_BY_FOLDER = "agentPermissionsByFolder";
 
 function read(key: string): string | null {
@@ -58,17 +61,29 @@ function byFolder(): Record<string, AgentPermissionMode> {
   }
 }
 
-/** The mode a folder opens with: its own choice if it made one, else the default. */
-export function permissionModeForFolder(path: string): AgentPermissionMode {
-  return asMode(byFolder()[path]) ?? defaultPermissionMode();
+/** Move the choices an earlier version kept in the page into the sealed
+ *  file. They leave the page only once they are there. */
+async function carryFolderModes(): Promise<void> {
+  const levels = byFolder();
+  if (Object.keys(levels).length) await invoke("carry_project_levels", { levels });
+  write(KEY_BY_FOLDER, null);
 }
 
-/** Remember a folder's own choice (null = forget it, fall back to the default). */
-export function setPermissionModeForFolder(path: string, mode: AgentPermissionMode | null): void {
-  const map = byFolder();
-  if (mode === null) delete map[path];
-  else map[path] = mode;
-  write(KEY_BY_FOLDER, Object.keys(map).length ? JSON.stringify(map) : null);
+/** The mode a folder opens with: its own choice if it made one, else the default. */
+export async function permissionModeForFolder(path: string): Promise<AgentPermissionMode> {
+  try {
+    await carryFolderModes();
+    return asMode(await invoke<string | null>("project_level", { folder: path })) ?? defaultPermissionMode();
+  } catch (e) {
+    console.warn("[Agent] this folder's permission choice could not be read:", e);
+    return asMode(byFolder()[path]) ?? defaultPermissionMode();
+  }
+}
+
+/** Remember a folder's own choice. */
+export async function setPermissionModeForFolder(path: string, mode: AgentPermissionMode): Promise<void> {
+  await carryFolderModes();
+  await invoke("set_project_level", { folder: path, level: mode });
 }
 
 const KEY_BY_TOOLS_AI = "agentPermissionsByToolsAi";
