@@ -156,7 +156,7 @@ export const PERMISSION_MODE_COPY: Record<AgentPermissionMode, { label: string; 
   },
   all: {
     label: "Approve everything",
-    hint: "Nothing asks. Every action is still written to your records.",
+    hint: "Nothing asks, except what a project always asks about. Every action is still written to your records.",
   },
 };
 

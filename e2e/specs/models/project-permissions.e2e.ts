@@ -11,13 +11,17 @@
 //   YOAI_E2E_LONG=1 YOAI_E2E_MODELS_DIR=~/.cache/yoai-models-4b node e2e/run.mjs models --spec <this file>
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { askToRun, invoke, lastReply, resetAiModels, shot, waitForChat } from "./_helpers";
 
 const FOLDER = resolve(import.meta.dirname ?? ".", `../../profile/project-permissions-${Date.now().toString(36)}`);
 const HELPER = process.env.YOAI_E2E_HELPER || resolve(homedir(), ".local/share/com.solar.yourowai/build/your-own-ai-build");
-const COMMAND = "npm --version";
+// It counts its own runs, so that it ran is read from the folder and an
+// answer from memory is no answer.
+const COMMAND = "node tick.cjs";
+const ANEW = "It prints a new number every time, so run it again now";
+const ticks = () => (existsSync(resolve(FOLDER, "ticks.txt")) ? Number(readFileSync(resolve(FOLDER, "ticks.txt"), "utf8")) : 0);
 
 const q = (id: string) => $(`[data-testid="${id}"]`);
 const click = async (id: string) => {
@@ -26,9 +30,13 @@ const click = async (id: string) => {
 };
 const cards = () => browser.execute(() => document.querySelectorAll("[data-agent-permission-card]").length);
 const cardText = () => browser.execute(() => (document.querySelector("[data-agent-permission-card]") as HTMLElement | null)?.innerText ?? "");
-const finished = (why: string) => browser.waitUntil(async () => (await lastReply())?.state === "done", { timeout: 420_000, interval: 1_000, timeoutMsg: why });
-const ran = (command: string) =>
-  browser.execute((c: string) => document.body.innerText.includes(`Allowed: ${c}`) || [...document.querySelectorAll("[title], code, pre, span")].some((e) => (e as HTMLElement).innerText?.includes(c) || e.getAttribute("title")?.includes(c)), command);
+/** To the turn's end. An AI that runs the command once more is asked about
+ *  again, which is right: that is allowed too. */
+const finished = (why: string) => browser.waitUntil(async () => {
+  const allow = await q("permission-allow");
+  if (await allow.isExisting().catch(() => false)) await allow.click().catch(() => {});
+  return (await lastReply())?.state === "done";
+}, { timeout: 420_000, interval: 1_000, timeoutMsg: why });
 interface Allowed { supported: boolean; allowed: { kind: string; value: string }[]; refused: { kind: string; value: string }[] }
 const allowed = () => invoke<Allowed>("project_allowed", { binary: HELPER, folder: FOLDER });
 const choices = async () => (await invoke<{ choices: { ask?: Record<string, unknown> } }>("project_setup", { folder: FOLDER, fresh: false })).choices.ask ?? {};
@@ -60,6 +68,7 @@ describe("what is allowed for good, and what always asks", () => {
     mkdirSync(FOLDER, { recursive: true });
     execFileSync("git", ["init", "-q", FOLDER]);
     writeFileSync(resolve(FOLDER, "README.md"), "# A made-up project\n");
+    writeFileSync(resolve(FOLDER, "tick.cjs"), 'const fs = require("fs");\nconst n = (fs.existsSync("ticks.txt") ? Number(fs.readFileSync("ticks.txt", "utf8")) : 0) + 1;\nfs.writeFileSync("ticks.txt", String(n));\nconsole.log("run number " + n);\n');
     // The helper's own file, as 0.9.8 left it: nothing in it of what came after.
     const store = resolve(import.meta.dirname ?? ".", "../../profile/.your-own-ai-build/sessions", encodeURIComponent(FOLDER));
     mkdirSync(store, { recursive: true });
@@ -105,8 +114,8 @@ describe("what is allowed for good, and what always asks", () => {
     let asked = false;
     const attempt = await askToRun(COMMAND, async () => {
       if ((await cards()) > 0) asked = true;
-      return asked || (await ran(COMMAND));
-    });
+      return asked || ticks() > 0;
+    }, ANEW);
     expect(asked).toBe(false);
     expect(attempt).toBeGreaterThan(0);
     await finished("the first turn never finished");
@@ -127,14 +136,17 @@ describe("what is allowed for good, and what always asks", () => {
     await browser.waitUntil(async () => !(await (await q("project-refused")).isExisting()), { timeout: 15_000, timeoutMsg: "the refusal stayed listed" });
     expect((await allowed()).refused).toEqual([]);
     await back();
-    expect(await askToRun(COMMAND, async () => (await cards()) > 0)).toBeGreaterThan(0);
+    const before = ticks();
+    expect(await askToRun(COMMAND, async () => (await cards()) > 0, ANEW)).toBeGreaterThan(0);
+    expect(ticks()).toBe(before);
     expect(await cards()).toBe(1);
     // "Always ask me" on the card puts it on the project's list.
     await pick("permission-next-ask");
     await shot("permissions-next-time");
     await click("permission-allow");
     await finished("the turn never finished after Allow");
-    expect(await choices()).toEqual({ commands: ["npm"] });
+    expect(ticks()).toBeGreaterThan(before);
+    expect(await choices()).toEqual({ commands: ["node"] });
     expect((await allowed()).allowed).toEqual([]);
   });
 
@@ -158,7 +170,7 @@ describe("what is allowed for good, and what always asks", () => {
     await pick("permission-next-follow");
     await click("permission-allow");
     await finished("the turn never finished after the publish card");
-    expect(await choices()).toEqual({ commands: ["npm"] });
+    expect(await choices()).toEqual({ commands: ["node"] });
     // Off the list: with Everything on it runs.
     let asked = false;
     await askToRun(`${push} origin main`, async () => {

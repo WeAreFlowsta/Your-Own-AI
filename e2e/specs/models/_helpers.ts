@@ -205,10 +205,11 @@ export function namesThisComputer(line: string, home: string, account: string): 
 }
 
 /** Ask for a command until the turn either shows a card or ends. A small
- *  model may answer in words the first time: asked again, up to three times. */
-export async function askToRun(command: string, until: () => Promise<boolean>) {
+ *  model may answer in words the first time: asked again, up to three times.
+ *  `also`: why it has to be run, for one an AI could answer from memory. */
+export async function askToRun(command: string, until: () => Promise<boolean>, also = "") {
   for (let attempt = 1; attempt <= 3; attempt++) {
-    await ask(`Use your terminal tool to run exactly this command, changing nothing, then tell me what it printed:\n${command}`);
+    await ask(`Use your terminal tool to run exactly this command, changing nothing, then tell me what it printed${also ? `. ${also}` : ""}:\n${command}`);
     let met = false;
     await browser.waitUntil(async () => {
       met = await until();

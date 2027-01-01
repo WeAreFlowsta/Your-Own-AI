@@ -10,7 +10,7 @@ registerHooks({
     return next(name.startsWith("./") && !/\.\w+$/.test(name) ? `${name}.ts` : name, context);
   },
 });
-const { givenLine, instructionsLine, newsWords } = await import("../src/utils/projectInstructions.ts");
+const { draftToSave, givenLine, instructionsLine, newsWords } = await import("../src/utils/projectInstructions.ts");
 
 const now = new Date(2027, 0, 1, 15, 0).getTime();
 const one = [{ added: true, code: false, text: "one" }];
@@ -42,4 +42,11 @@ test("the settings row and the work log say that there is something to see", () 
   assert.equal(instructionsLine({ files, open: files[0], news: null }), "AGENTS.md · 2 instructions");
   assert.match(instructionsLine({ files, open: files[0], news: { from: "here", at: null, different: [] } }), /changed since you last saw it$/);
   assert.equal(givenLine({ name: "AGENTS.md", count: 2, news: true }), "AGENTS.md · 2 instructions · changed");
+});
+
+test("a draft is saved without a heading that has nothing under it any more", () => {
+  const draft = "# site\n\n## About\n\n## How\n\n- one\n\n## Before\n\n";
+  assert.equal(draftToSave(draft), "# site\n\n## How\n\n- one\n");
+  const whole = "# site\n\n## How\n\n- one\n\n## Before\n\n- two\n";
+  assert.equal(draftToSave(whole), whole);
 });

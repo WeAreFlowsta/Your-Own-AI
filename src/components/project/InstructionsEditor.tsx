@@ -10,13 +10,19 @@ import { LuPencil, LuPlus, LuTrash2 } from "@qwikest/icons/lucide";
 import LiquidMetalButton from "../LiquidMetalButton";
 import { ChangedNotice } from "./ChangedNotice";
 import { KeptRules } from "./KeptRules";
+import { NothingYet } from "./NothingYet";
 import {
   answerInstructionsNews,
+  changeDraft,
   changeInstructions,
+  draftInstructions,
+  draftToSave,
+  draftingAi,
   draftHome,
   groupsToShow,
   instructionCount,
   readInstructions,
+  stopDraft,
   type InstructionChange,
   type InstructionGroup,
   type InstructionPiece,
@@ -37,6 +43,13 @@ interface State {
   notice: string;
   trouble: string;
   busy: boolean;
+  /** What is shown is a draft: in no file until it is saved. */
+  isDraft: boolean;
+  /** The AI that is writing one, while it is. */
+  writing: string | null;
+  /** Which draft was asked for last: a stopped one changes nothing when it ends. */
+  drafts: number;
+  drafter: { id: string; name: string } | null;
 }
 
 const LINK = "inline-flex items-center gap-1.5 bg-transparent border-none cursor-pointer p-0 text-sm text-[var(--text-link)] hover:underline";
@@ -45,13 +58,14 @@ const FIELD = "w-full resize-y rounded-xl border border-[var(--border-input)] bg
 const CARD = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)]";
 
 export const InstructionsEditor = component$<{ folder: string }>((props) => {
-  const s = useStore<State>({ now: null, editing: -1, adding: -1, draft: "", whole: null, deleted: null, notice: "", trouble: "", busy: false });
+  const s = useStore<State>({ now: null, editing: -1, adding: -1, draft: "", whole: null, deleted: null, notice: "", trouble: "", busy: false, isDraft: false, writing: null, drafts: 0, drafter: null });
   const field = useSignal<HTMLTextAreaElement>();
 
   const load = $(async (path?: string) => {
     s.trouble = "";
     try {
       s.now = await readInstructions(props.folder, path);
+      s.isDraft = false;
       s.editing = -1;
       s.adding = -1;
       s.whole = null;
@@ -66,6 +80,54 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
   useVisibleTask$(async ({ track }) => {
     track(() => props.folder);
     if (props.folder) await load();
+    s.drafter = await draftingAi();
+  });
+
+  const draft = $(async () => {
+    const ai = s.drafter;
+    const folder = props.folder;
+    if (!ai || s.writing) return;
+    const mine = ++s.drafts;
+    s.writing = ai.name;
+    s.trouble = "";
+    try {
+      const got = await draftInstructions(folder, ai.id);
+      if (props.folder !== folder || mine !== s.drafts) return;
+      s.now = { ...got, files: s.now?.files ?? [] };
+      s.isDraft = true;
+    } catch (e) {
+      if (mine === s.drafts) s.trouble = String(e);
+    } finally {
+      if (mine === s.drafts) s.writing = null;
+    }
+  });
+
+  const stop = $(async () => {
+    s.drafts++;
+    s.writing = null;
+    await stopDraft().catch(() => {});
+  });
+
+  /** The draft becomes the project's file. */
+  const saveDraft = $(async () => {
+    const open = s.now?.open;
+    if (!open || s.busy) return;
+    s.busy = true;
+    s.trouble = "";
+    try {
+      const got = await changeInstructions(props.folder, { path: open.path, fingerprint: "" }, { do: "whole", text: draftToSave(open.text) });
+      if (got.saved) {
+        s.now = got.now;
+        s.isDraft = false;
+        s.deleted = null;
+      } else {
+        s.notice = "This project got instructions in another program meanwhile, so the draft was not saved. Discard it to see them.";
+      }
+    } catch (e) {
+      s.trouble = String(e);
+    } finally {
+      s.busy = false;
+    }
   });
 
   // The field that just opened takes the typing.
@@ -95,8 +157,10 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
     s.notice = "";
     s.trouble = "";
     try {
-      const got = await changeInstructions(props.folder, { path: open.path, fingerprint: open.fingerprint }, change);
-      s.now = got.now;
+      const got = s.isDraft
+        ? await changeDraft(props.folder, open.text, change)
+        : await changeInstructions(props.folder, { path: open.path, fingerprint: open.fingerprint }, change);
+      s.now = s.isDraft ? { ...got.now, files: s.now?.files ?? [] } : got.now;
       s.deleted = null;
       if (got.saved) {
         s.editing = -1;
@@ -195,6 +259,11 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
   return (
     <div class="flex flex-col gap-5" data-testid="project-instructions">
       <div class="flex flex-wrap items-center gap-3">
+        {s.isDraft && (
+          <span class="text-sm font-semibold text-amber-700 dark:text-amber-400" data-testid="instructions-is-draft">
+            Draft, not saved yet
+          </span>
+        )}
         <span class="min-w-0 truncate font-mono text-sm text-[var(--text-muted)]" data-testid="instructions-file">
           {open.name}
           {!empty && ` · ${instructionCount(open.count)}`}
@@ -268,15 +337,7 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
           </div>
         </div>
       ) : empty && s.adding < 0 ? (
-        <div class={`${CARD} px-6 py-10 text-center`} data-testid="instructions-empty">
-          <p class="text-lg font-semibold text-[var(--text-primary)]">Nothing here yet</p>
-          <p class="mx-auto mt-2 max-w-md text-sm text-[var(--text-secondary)]">What you write here is followed by every AI that works in this project.</p>
-          <div class="mt-5 flex justify-center">
-            <LiquidMetalButton class="px-5 py-2.5 text-sm" testId="instructions-first" onClick$={() => startAdd(0)}>
-              Write my own
-            </LiquidMetalButton>
-          </div>
-        </div>
+        <NothingYet writing={s.writing} canDraft={!!s.drafter && open.editable} onWrite$={() => startAdd(0)} onDraft$={draft} onStop$={stop} />
       ) : (
         (groups.length ? groups : [{ heading: "", at: 0, pieces: [] } as InstructionGroup]).map((g, gi) => (
           <section key={`${gi}-${g.heading}`} class={`${CARD} px-6 py-5`} data-testid="instruction-group">
@@ -382,9 +443,20 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
         ))
       )}
 
-      {s.whole === null && isMain && <KeptRules folder={props.folder} inFile={open.groups.flatMap((g) => g.pieces.map((p) => p.text))} />}
+      {s.isDraft && s.whole === null && (
+        <div class="flex flex-wrap justify-between gap-3" data-testid="instructions-draft-foot">
+          <LiquidMetalButton variant="secondary" class="px-4 py-2 text-sm" testId="instructions-draft-discard" disabled={s.busy} onClick$={() => load()}>
+            Discard
+          </LiquidMetalButton>
+          <LiquidMetalButton class="px-4 py-2 text-sm" testId="instructions-draft-save" disabled={s.busy || s.editing >= 0 || s.adding >= 0} onClick$={saveDraft}>
+            Save instructions
+          </LiquidMetalButton>
+        </div>
+      )}
 
-      {s.whole === null && others.length > 0 && isMain && (
+      {s.whole === null && isMain && !s.isDraft && <KeptRules folder={props.folder} inFile={open.groups.flatMap((g) => g.pieces.map((p) => p.text))} />}
+
+      {s.whole === null && others.length > 0 && isMain && !s.isDraft && (
         <section class={`${CARD} px-6 py-5`} data-testid="instructions-others">
           <p class="text-sm text-[var(--text-secondary)]">Your AIs also follow {others.length === 1 ? "another file" : "other files"} here:</p>
           <ul class="m-0 mt-2 list-none p-0">

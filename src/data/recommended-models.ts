@@ -2511,6 +2511,16 @@ export function projectDoorPick(modes: CatalogModes | null, installed: Set<strin
   return rankPicks(picks, modes, 'agent')[0] ?? null;
 }
 
+/** A model to download that is graded above `have` for a project's work and
+ *  is quick enough here for it. Null when there is none, or when `have` is
+ *  not one we graded: nothing says then that another is better. */
+export function betterProjectPick(modes: CatalogModes | null, installed: Set<string>, have: string): CatalogPick | null {
+  const pick = projectDoorPick(modes, installed);
+  const here = modelFamilies.flatMap((f) => f.variants).find((v) => v.filename.toLowerCase() === have.toLowerCase());
+  const grade = here ? gradeOf(here, modes, 'agent') : 0;
+  return pick && grade > 0 && gradeOf(pick.variant, modes, 'agent') > grade && doesAgentWork(pick.variant, modes) ? pick : null;
+}
+
 /** Each family's best variant for this machine, for the families that have one. */
 export function picksFor(families: ModelFamily[], modes: CatalogModes | null): CatalogPick[] {
   return families

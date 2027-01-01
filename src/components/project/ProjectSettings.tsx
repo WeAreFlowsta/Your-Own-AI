@@ -4,6 +4,7 @@ import { $, component$, useStore, useVisibleTask$ } from "@builder.io/qwik";
 import { useNavigate } from "@builder.io/qwik-city";
 import { invoke } from "@tauri-apps/api/core";
 import LiquidMetalButton from "../LiquidMetalButton";
+import { BestModelRow } from "./BestModelRow";
 import { CheckRow } from "./CheckRow";
 import { PermissionsRow } from "./PermissionsRow";
 import { SettingRow } from "./SettingRow";
@@ -114,6 +115,7 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
         onAsk$={$((c: AskChoice) => choose("ask", c))}
         onAskAgain$={again}
       />
+      <BestModelRow />
       {s.trouble && <p class="text-sm text-red-500" data-testid="project-settings-trouble">{s.trouble}</p>}
     </div>
   );

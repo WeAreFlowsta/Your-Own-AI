@@ -33,7 +33,8 @@ export const ProjectPage = component$<ProjectPageProps>(({ title, folder, ws, te
         onOpenConversations$={ws.openConversations$}
       />
       <div class="flex-1 overflow-y-auto">
-        <div class="max-w-3xl mx-auto px-5 py-8">
+        {/* Room under the last row for the notice in the corner. */}
+        <div class="max-w-3xl mx-auto px-5 pt-8 pb-32">
           <div class="flex items-center gap-3 mb-6">
             <BackButton />
             <div class="min-w-0">

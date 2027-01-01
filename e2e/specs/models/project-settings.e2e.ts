@@ -145,6 +145,26 @@ describe("a project's settings and instructions", () => {
     expect(readFileSync(FILE, "utf8")).toBe(BEFORE);
   });
 
+  it("shows what changed since it was last seen, and puts either text in place", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(120_000);
+    const differences = () => browser.execute(() => [...document.querySelectorAll('[data-testid="instructions-difference"]')].map((e) => (e as HTMLElement).innerText.replace(/\s+/g, " ").trim()));
+    await (await q("instructions-changed")).waitForDisplayed({ timeout: 15_000, timeoutMsg: "the change was not shown" });
+    expect((await differences()).sort()).toEqual(["Added Use TypeScript.", "Removed Use TypeScript everywhere."]);
+    await shot("project-instructions-changed");
+    await click("instructions-other");
+    await (await q("instructions-changed")).waitForExist({ reverse: true, timeout: 15_000, timeoutMsg: "the notice stayed after the old version was put back" });
+    expect(readFileSync(FILE, "utf8")).toBe(BEFORE.replace("Use TypeScript.", "Use TypeScript everywhere."));
+    // Changed again in another program; the settings row says so, and keeping it settles it.
+    writeFileSync(FILE, BEFORE);
+    await click("page-back");
+    await browser.waitUntil(async () => (await text("project-row-instructions-tech"))?.includes("changed since you last saw it"), { timeout: 15_000, timeoutMsg: "the settings row did not say that it changed" });
+    await click("project-open-instructions");
+    await click("instructions-keep");
+    await (await q("instructions-changed")).waitForExist({ reverse: true, timeout: 15_000, timeoutMsg: "the notice stayed after the changes were kept" });
+    expect(readFileSync(FILE, "utf8")).toBe(BEFORE);
+  });
+
   it("tells the open session of a change with the next message, once", async function () {
     if (!haveHelper) this.skip();
     this.timeout(1_200_000);
@@ -175,5 +195,27 @@ describe("a project's settings and instructions", () => {
     if (!wrote) this.skip();
     expect(existsSync(resolve(FOLDER, "checked.txt"))).toBe(true);
     await shot("project-settings-checked");
+  });
+
+  it("lists the projects in Settings, and names one that is on another device", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(180_000);
+    const project = "id:00112233445566778899aabbccddeeff";
+    await invoke("set_project_choice", { project, choice: "name", value: "family-history" });
+    await browser.url("tauri://localhost/settings/");
+    const rows = (id: string) => browser.execute((i: string) => [...document.querySelectorAll(`[data-testid="${i}"]`)].map((e) => (e as HTMLElement).innerText), id);
+    await browser.waitUntil(async () => (await rows("settings-project")).some((r) => r.includes(LEAF)), { timeout: 60_000, timeoutMsg: "the project was not listed" });
+    await browser.waitUntil(async () => (await rows("settings-project-elsewhere")).some((r) => r.includes("family-history") && r.includes("Choose its folder")), { timeout: 60_000, timeoutMsg: "the project of another device was not named" });
+    expect((await rows("settings-project-elsewhere")).some((r) => r.includes(LEAF))).toBe(false);
+    await browser.execute(() => document.getElementById("settings-projects")?.scrollIntoView());
+    await shot("settings-projects");
+    await invoke("set_project_choice", { project, choice: "name", value: null });
+    for (const row of await $$('[data-testid="settings-project"]')) {
+      if ((await row.getText()).includes(LEAF)) {
+        await row.click();
+        break;
+      }
+    }
+    await browser.waitUntil(async () => (await text("project-page-name"))?.includes(LEAF), { timeout: 15_000, timeoutMsg: "the row did not lead to the project's settings" });
   });
 });

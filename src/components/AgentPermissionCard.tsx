@@ -106,6 +106,7 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
       command: permission.command,
       downloadHost: site,
       sessionOnly: alwaysOption?.name.toLowerCase().includes("session"),
+      coversMore: permission.coversMore,
     });
     const next = nextTimeOptions({
       always: (alwaysOption || site) && !tick.none ? tick.label : undefined,

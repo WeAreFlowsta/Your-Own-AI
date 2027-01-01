@@ -10,6 +10,7 @@ mod project_identity;     // a folder's project id: git root commit / id file / 
 mod project_told; // What an open session was told of the instructions
 mod project_setup; // What a person chose for one project
 mod project_asks; // What is always asked about in a project, and what was allowed for good
+mod project_draft; // a first version of them, written by one of the person's AIs
 mod project_instructions; // AGENTS.md and the files like it, one instruction at a time
 mod project_seen; // did they change since the person last saw them, here or on another device
 mod project_overview;     // a project at a glance for its menu: recent conversations and kept items, from what this computer holds
@@ -107,6 +108,7 @@ mod clipboard;
 mod skills;               // Add-ons > Skills: SKILL.md folders the AIs read
 mod webview_env;          // the webview's platform fix (Linux, NVIDIA) never reaches a child program
 mod mcp;                  // Add-ons > Tools: MCP servers an AI carries into a project session
+mod card_lost;
 mod checks;               // Projects: the project's own checks run before a turn ends (agent Stop hook)             // Rust-side copy (WebView2 denies navigator.clipboard)
 
 use llm::LLMState;
@@ -780,10 +782,12 @@ pub fn run() {
             memory_slot::memory_grades,
             memory_slot::memory_helper_needed,
             project_identity::project_identity_for,
+            project_identity::is_project_folder,
             project_overview::project_overview,
             project_setup::project_setup,
             project_setup::set_project_choice,
             project_setup::project_level,
+            project_setup::projects_elsewhere,
             project_setup::set_project_level,
             project_setup::carry_project_levels,
             project_asks::project_allowed,
@@ -794,8 +798,12 @@ pub fn run() {
             project_instructions::add_project_rule,
             project_instructions::undo_project_rule,
             project_seen::answer_project_instructions,
+            project_draft::draft_project_instructions,
+            project_draft::stop_instructions_draft,
+            project_draft::change_instructions_draft,
             project_overview::open_project_folder,
             tool_sessions::conversation_project_folder,
+            tool_sessions::conversation_project,
             vault_escrow::vault_escrow_restore,
             vault_escrow::vault_escrow_keep_local,
             vault_escrow::vault_escrow_island_join,
@@ -954,6 +962,7 @@ pub fn run() {
             commands_holochain::history_arrival,
             commands_holochain::conversation_arrival,
             commands_holochain::vault_is_locked,
+            llm::e2e_lose_the_card,
             flowsta::e2e_set_online_failure,
             commands_holochain::project_memory_get,
             commands_holochain::project_memory_index_merge,

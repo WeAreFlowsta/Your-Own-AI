@@ -2496,6 +2496,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
             ? params._meta["flowsta/promptReason"]
             : undefined,
         askedFirst: typeof params._meta?.["flowsta/askedFirst"] === "string" ? params._meta["flowsta/askedFirst"] : undefined,
+        coversMore: params._meta?.["flowsta/coversMore"] === true,
         inProject: state.mode !== "tools",
       };
       state.pendingPermissionId = permission.requestId;

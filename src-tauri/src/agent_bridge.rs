@@ -1709,6 +1709,7 @@ async fn note_project_files(app: &AppHandle, state: &AgentBridgeState) {
     let project = folder.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || crate::project_told::session_began(folder.as_deref())).await;
     if let Some(folder) = project {
+        tauri::async_runtime::spawn(crate::project_setup::note_name(app.clone(), folder.clone()));
         tauri::async_runtime::spawn(crate::project_seen::share(app.clone(), folder));
     }
 }

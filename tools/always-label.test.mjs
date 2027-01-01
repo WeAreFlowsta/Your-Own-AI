@@ -28,9 +28,10 @@ test("a script in a command of any other shape gets no tick", () => {
   }
 });
 
-test("any other command is the exact command; no command is the action", () => {
-  assert.equal(alwaysTick({ command: "npm test" }).label, "Always allow this exact command in this project");
-  assert.equal(alwaysTick({ command: "python3 -c 'print(1)'" }).label, "Always allow this exact command in this project");
+test("any other command says when more after it is covered too; no command is the action", () => {
+  assert.equal(alwaysTick({ command: "npm test", coversMore: true }).label, "Always allow this command in this project, with anything after it");
+  assert.equal(alwaysTick({ command: "rm old.txt" }).label, "Always allow this command in this project");
+  assert.equal(alwaysTick({ command: "python3 - <<'PY'\nprint(1)\nPY", coversMore: true }).label, "Always allow Python scripts in this project");
   assert.equal(alwaysTick({}).label, "Always allow this in this project");
   assert.equal(alwaysTick({ sessionOnly: true }).label, "Always allow edits this session");
 });

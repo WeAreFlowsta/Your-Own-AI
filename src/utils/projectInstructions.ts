@@ -7,6 +7,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { leafName } from "./projectOverview";
+import type { UserDefinedAI } from "../types";
 
 export interface InstructionPiece {
   kind: "item" | "text" | "code";
@@ -79,6 +80,30 @@ export const changeInstructions = (folder: string, open: Pick<OpenedInstructions
 /** `keep`: the file stays as it is. `other`: what it said before, or what the other device has. */
 export const answerInstructionsNews = (folder: string, now: Instructions, answer: "keep" | "other") =>
   invoke<InstructionsSaved>("answer_project_instructions", { folder, path: now.open.path, seen: now.open.fingerprint, from: now.news?.from ?? "here", answer });
+
+// ── a draft by one of the person's AIs, in no file until it is saved ──
+
+/** The AI that drafts: the one last talked to. */
+export async function draftingAi(): Promise<{ id: string; name: string; model: string } | null> {
+  const { getLocalCustomAis } = await import("./localAiStorage");
+  const active = (await getLocalCustomAis().catch(() => [] as UserDefinedAI[])).filter((a) => a.status === "active" && !!a.model);
+  let last: string | null = null;
+  try {
+    last = localStorage.getItem("lastAiId");
+  } catch {
+    /* the first one then */
+  }
+  const ai = active.find((a) => a.id === last) ?? active[0];
+  return ai ? { id: ai.id, name: ai.name, model: ai.model! } : null;
+}
+
+/** A draft as it is saved: a heading whose instructions were all taken out
+ *  goes with them. */
+export const draftToSave = (text: string) => text.replace(/^## [^\n]*\n\s*(?=## |$(?![\s\S]))/gm, "").trimEnd() + "\n";
+
+export const draftInstructions = (folder: string, ai: string) => invoke<Instructions>("draft_project_instructions", { folder, ai });
+export const stopDraft = () => invoke<void>("stop_instructions_draft");
+export const changeDraft = (folder: string, text: string, change: InstructionChange) => invoke<InstructionsSaved>("change_instructions_draft", { folder, text, change });
 
 /** "today at 09:12", "on 3 Jan at 14:05". */
 function whenSaid(at: number, now = Date.now()): string {

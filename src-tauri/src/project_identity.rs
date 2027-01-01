@@ -70,15 +70,18 @@ pub fn identity_without_writing(folder: &Path) -> String {
 }
 
 fn read_or_make_id_file(folder: &Path) -> Option<String> {
-    let dir = folder.join(ID_FILE_DIR);
-    let path = dir.join(ID_FILE);
     if let Some(id) = read_id_file(folder) {
         return Some(id);
     }
     use rand::RngCore;
     let mut b = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut b);
-    let id = hex::encode(b);
+    write_id_file(folder, &hex::encode(b))
+}
+
+fn write_id_file(folder: &Path, id: &str) -> Option<String> {
+    let dir = folder.join(ID_FILE_DIR);
+    let path = dir.join(ID_FILE);
     std::fs::create_dir_all(&dir).ok()?;
     let body = serde_json::json!({
         "_readme": "Your Own AI: this folder's id, so its project memory is the same project on every machine. Keep it with the folder; safe to commit.",
@@ -86,7 +89,27 @@ fn read_or_make_id_file(folder: &Path) -> Option<String> {
         "made_at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
     });
     std::fs::write(&path, serde_json::to_string_pretty(&body).ok()?).ok()?;
-    Some(id)
+    Some(id.to_string())
+}
+
+/// Is this folder the project the person says it is? A copy that came
+/// without the hidden id file says nothing of its own, and becomes that
+/// project here by being chosen. A folder that is another project stays so.
+fn is_this_project(folder: &Path, project: &str) -> bool {
+    let own = identity_without_writing(folder);
+    if own == project {
+        return true;
+    }
+    match project.strip_prefix("id:") {
+        Some(id) if own.starts_with("path:") && !crate::project_instructions::in_git(folder) => write_id_file(folder, id).is_some(),
+        _ => false,
+    }
+}
+
+/// The person pointed at a project's folder on this computer.
+#[tauri::command]
+pub async fn is_project_folder(folder: String, project: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || is_this_project(Path::new(&folder), &project)).await.map_err(|e| e.to_string())
 }
 
 fn path_hash(folder: &Path) -> String {
@@ -105,6 +128,28 @@ pub fn project_identity_for(folder: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_folder_is_the_project_only_when_nothing_says_otherwise() {
+        let top = std::env::temp_dir().join(format!("yoai-chosen-{}", rand::random::<u64>()));
+        let (copy, other) = (top.join("copy"), top.join("other"));
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let project = "id:00112233445566778899aabbccddeeff";
+        // A copy without its id file becomes the project, once and for good.
+        assert!(is_this_project(&copy, project));
+        assert_eq!(identity_without_writing(&copy), project);
+        // A folder with an id of its own keeps it.
+        let own = project_identity(&other);
+        assert!(!is_this_project(&other, project));
+        assert_eq!(identity_without_writing(&other), own);
+        // A git project is never taken for a folder, and a folder never for a git one.
+        assert!(!is_this_project(&copy, "git:0123456789abcdef0123456789abcdef01234567"));
+        let fresh = top.join("fresh");
+        std::fs::create_dir_all(fresh.join(".git")).unwrap();
+        assert!(!is_this_project(&fresh, project) && !fresh.join(ID_FILE_DIR).exists());
+        let _ = std::fs::remove_dir_all(&top);
+    }
 
     #[test]
     fn the_smallest_root_commit_wins_and_noise_is_ignored() {

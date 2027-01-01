@@ -453,6 +453,8 @@ export interface AgentPermission {
   promptReason?: string;
   /** The entry of the project's "Always ask me before" list that made it ask. */
   askedFirst?: string;
+  /** Allowing this command for good also covers it with more after it. */
+  coversMore?: boolean;
   /** Asked in a project, which has such a list (an AI's tools in chat have none). */
   inProject?: boolean;
 }

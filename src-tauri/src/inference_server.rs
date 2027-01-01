@@ -2506,6 +2506,19 @@ async fn chat_completions(
         }
         client.post(llama_upstream(seat)).bearer_auth(crate::llm::local_api_key()).json(&body).send().await
     };
+    // The graphics card went away under the engine: the caller's next try
+    // gets a fresh engine; a second loss soon after is said, and not retried.
+    if online_id.is_none() && external_id.is_none() && !matches!(&send, Ok(r) if r.status().is_success()) {
+        match crate::card_lost::after_failure().await {
+            Some(crate::card_lost::Lost::Once) => return err(StatusCode::SERVICE_UNAVAILABLE, crate::card_lost::ONCE, "graphics_card_lost"),
+            Some(crate::card_lost::Lost::Again) => {
+                let mut said = err(StatusCode::SERVICE_UNAVAILABLE, crate::card_lost::AGAIN, "graphics_card_lost");
+                said.headers_mut().insert("x-should-retry", header::HeaderValue::from_static("false"));
+                return said;
+            }
+            None => {}
+        }
+    }
     let upstream = match send {
         Ok(r) => r,
         Err(e) if external_id.is_some() => {

@@ -204,7 +204,8 @@ pub async fn project_setup(app: tauri::AppHandle, folder: String, fresh: bool) -
     let rows = if fresh { crate::memory_rows::read_scope(&app, SCOPE).await? } else { crate::memory_rows::read_cache(&app, &key, SCOPE) };
     Ok(ProjectSetup {
         name: Path::new(&folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.clone()),
-        git: id.starts_with("git:"),
+        // Before its first commit too, when git has no id for it yet.
+        git: crate::project_instructions::in_git(Path::new(&folder)),
         choices: choices_of(&rows).remove(&id).unwrap_or_default(),
         level: read_here(&path, &key)?.remove(&folder_key(&folder)).and_then(|h| h.level),
         check_found: crate::checks::found_in(Path::new(&folder)),
@@ -262,6 +263,64 @@ pub(crate) async fn hand_over_check(app: &tauri::AppHandle, folder: &str) {
     if let Ok(Err(e)) = done {
         log::warn!("[checks] {e}");
     }
+}
+
+/// Keep the project's name for the person's other devices, once: a device
+/// that has no folder for it still shows which project it is.
+pub(crate) async fn note_name(app: tauri::AppHandle, folder: String) {
+    let (a, f) = (app.clone(), folder.clone());
+    let new = tokio::task::spawn_blocking(move || {
+        let id = crate::project_identity::identity_without_writing(Path::new(&f));
+        // A folder known only by its path is this computer's alone.
+        (!id.starts_with("path:") && crate::conversation_cache::data_key(&a).is_ok() && chosen(&a, &id, "name").is_none()).then_some(id)
+    })
+    .await;
+    let (Ok(Some(id)), Some(name)) = (new, Path::new(&folder).file_name().map(|n| n.to_string_lossy().into_owned())) else { return };
+    let row = row_of(&id, "name", Some(serde_json::json!(name)), crate::memory_rows::now_ms());
+    if let Err(e) = crate::memory_rows::save_and_cache(&app, row).await {
+        log::info!("[projects] the project's name is not kept yet: {e}");
+    }
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Elsewhere {
+    id: String,
+    name: String,
+}
+
+/// The named projects this computer has no folder for.
+fn elsewhere(choices: &Choices, here: &std::collections::HashSet<String>) -> Vec<Elsewhere> {
+    let mut out: Vec<Elsewhere> = choices
+        .iter()
+        .filter(|(id, _)| !here.contains(*id))
+        .filter_map(|(id, c)| Some(Elsewhere { id: id.clone(), name: c.get("name")?.as_str().filter(|n| !n.trim().is_empty())?.to_string() }))
+        .collect();
+    out.sort_by_key(|e| e.name.to_lowercase());
+    out
+}
+
+/// The person's projects that are on another of their devices.
+/// `known_folders`: those opened on this computer lately.
+#[tauri::command]
+pub async fn projects_elsewhere(app: tauri::AppHandle, known_folders: Vec<String>) -> Result<Vec<Elsewhere>, String> {
+    let rows = match crate::memory_rows::read_scope(&app, SCOPE).await {
+        Ok(rows) => rows,
+        Err(_) => crate::memory_rows::read_cache(&app, &crate::conversation_cache::data_key(&app)?, SCOPE),
+    };
+    let choices = choices_of(&rows);
+    if choices.is_empty() {
+        return Ok(Vec::new());
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut folders = known_folders;
+        folders.extend(crate::commands_holochain::project_memory_folders(&app));
+        folders.sort();
+        folders.dedup();
+        let here = folders.iter().map(Path::new).filter(|f| f.is_dir()).map(crate::project_identity::identity_without_writing).collect();
+        elsewhere(&choices, &here)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// How much the AI may do without asking in this folder, if that was
@@ -326,6 +385,19 @@ mod tests {
         let mut odd = row_of(ID, "check", Some(json!(1)), 1);
         odd.id = "no mark in it".into();
         assert!(choices_of(&[odd, row_of(ID, "later", Some(json!(1)), 1), row_of("", "check", Some(json!(1)), 1)]).is_empty());
+    }
+
+    #[test]
+    fn a_project_with_no_folder_here_is_named_and_one_that_is_here_is_not() {
+        let other = "id:00112233445566778899aabbccddeeff";
+        let all = choices_of(&[
+            row_of(ID, "name", Some(json!("recipe-site")), 1),
+            row_of(other, "name", Some(json!("family-history")), 1),
+            row_of("id:ffeeddccbbaa99887766554433221100", "check", Some(json!({"command": "x"})), 1),
+        ]);
+        let got = elsewhere(&all, &[ID.to_string()].into());
+        assert_eq!(got, [Elsewhere { id: other.into(), name: "family-history".into() }]);
+        assert!(elsewhere(&all, &[ID.to_string(), other.to_string()].into()).is_empty());
     }
 
     #[test]

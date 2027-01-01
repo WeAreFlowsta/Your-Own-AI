@@ -17,7 +17,8 @@ import { ThemeContext } from "../layout";
 import { useAiData, useAiDataActions } from "../../contexts/AiDataContext";
 import { useChat, MAX_IMAGES_PER_MESSAGE } from "../../hooks/useChat";
 import { useAgentSession, readRecentFolders, resolveBinaryPath } from "../../hooks/useAgentSession";
-import { instructionsGiven } from "../../utils/projectInstructions";
+import { instructionsGiven, projectName } from "../../utils/projectInstructions";
+import { chooseProjectFolder, conversationProject } from "../../utils/projectFolder";
 import { permissionModeForTools, setPermissionModeForTools, type AgentPermissionMode } from "../../utils/agentPermissions";
 import { ConversationsDrawer } from "../../components/ConversationsDrawer";
 import { useTurns } from "../../contexts/TurnsContext";
@@ -468,7 +469,7 @@ export default component$(() => {
   // A folder the resumed conversation worked in (ask before switching).
   const resumeFolderAsk = useSignal<string | null>(null);
   // A resumed conversation whose project folder is not on this computer.
-  const folderElsewhere = useSignal<{ hash: string; path: string; device: string | null } | null>(null);
+  const folderElsewhere = useSignal<{ hash: string; path: string; device: string | null; project: string | null; wrong?: string } | null>(null);
   // A resume that is waiting out the records warmup (drives the hero
   // Continue line's state so the click never looks dead).
   /** Hero "Continue" line state. Set on the CLICK itself - the resume then
@@ -1181,7 +1182,7 @@ export default component$(() => {
           // an error.
           const arrival = await getConversationArrival(target.agentKey, target.hash);
           uiLog(`resume ${who}: its project folder is not on this computer`);
-          folderElsewhere.value = { hash: target.hash, path: folder, device: arrival.device };
+          folderElsewhere.value = { hash: target.hash, path: folder, device: arrival.device, project: await conversationProject(target.agentKey, target.hash) };
         }
       }
     },
@@ -3688,8 +3689,8 @@ export default component$(() => {
           computers: point at it here, or read without it. */}
       <ConfirmModal
         isOpen={folderElsewhere.value !== null}
-        title="This project's folder is not on this computer"
-        message={`This conversation worked in the folder ${folderElsewhere.value?.path ?? ""}${
+        title={folderElsewhere.value?.wrong ? "That folder is another project" : "This project's folder is not on this computer"}
+        message={folderElsewhere.value?.wrong ? `${projectName(folderElsewhere.value.wrong)} is not the project this conversation worked in, so nothing was opened. Choose the folder that holds it on this computer, or read the conversation without it.` : `This conversation worked in the folder ${folderElsewhere.value?.path ?? ""}${
           folderElsewhere.value?.device ? ` on ${folderElsewhere.value.device}` : " on another of your computers"
         }. Files do not travel between your computers yet. If you have the project here too, choose its folder to keep building. You can read the conversation either way.`}
         confirmLabel="Choose its folder on this computer"
@@ -3703,12 +3704,14 @@ export default component$(() => {
             return;
           }
           try {
-            const { open } = await import("@tauri-apps/plugin-dialog");
-            const selected = await open({ directory: true, title: "New project: choose its folder" });
-            if (typeof selected === "string" && selected) {
-              rememberConversationFolder(ask.hash, selected);
-              await openFolder$(selected);
+            const got = await chooseProjectFolder(ask.project);
+            if (!got) return;
+            if (!got.same) {
+              folderElsewhere.value = { ...ask, wrong: got.folder };
+              return;
             }
+            rememberConversationFolder(ask.hash, got.folder);
+            await openFolder$(got.folder);
           } catch (err) {
             console.error("[ChatPage] Folder picker error:", err);
           }
