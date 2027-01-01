@@ -14,6 +14,12 @@
 //!
 //! The hook files are (re)written on every agent start, so an app update
 //! updates the script; nothing is installed into the project.
+//!
+//! What to run is settled here, not in the script: the person's own command
+//! from Project settings, else the one found in the folder. It is handed to
+//! the script in a small file that is there only while the project is open
+//! (the choice itself is kept sealed, `project_setup.rs`). The script runs
+//! it only after a turn that did something to the folder.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -21,11 +27,19 @@ use tauri::AppHandle;
 
 /// Bump when the script or hook JSON changes; written into the files so a
 /// stale copy is recognized and replaced.
-const CHECKS_VERSION: &str = "1";
+const CHECKS_VERSION: &str = "2";
 const HOOK_JSON: &str = "your-own-ai-checks.json";
 const SCRIPT_SH: &str = "your-own-ai-checks.sh";
 const SCRIPT_PS1: &str = "your-own-ai-checks.ps1";
 pub const LAST_JSON: &str = "your-own-ai-checks.last.json";
+/// What the open project's check is: folder, `run` or `off`, the command,
+/// the seconds it may take; one a line.
+const SET_FILE: &str = "your-own-ai-checks.set";
+/// There once the turn did something that may have changed the folder.
+const WORKED_FILE: &str = "your-own-ai-checks.worked";
+/// The person's own command may be a whole test suite.
+const OWN_LIMIT_SECS: u32 = 600;
+const FOUND_LIMIT_SECS: u32 = 180;
 
 fn hooks_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = crate::agent_bridge::helper_home(app)?.join("hooks");
@@ -53,7 +67,15 @@ write_last() {
     "$(json_escape "$CWD")" "$1" "$(json_escape "$2")" "$(json_escape "$3")" "$(date +%s)" > "$LAST"
 }
 CMD=""
-if [ -f package.json ]; then
+LIMIT=60
+SET="$HOOKS_DIR/your-own-ai-checks.set"
+if [ -f "$SET" ] && [ "$(sed -n 1p "$SET")" = "$CWD" ]; then
+  # The app says what to run here, and only after work.
+  [ "$(sed -n 2p "$SET")" = run ] || { write_last none "" ""; exit 0; }
+  [ -f "$HOOKS_DIR/your-own-ai-checks.worked" ] || exit 0
+  CMD=$(sed -n 3p "$SET")
+  LIMIT=$(sed -n 4p "$SET")
+elif [ -f package.json ]; then
   for s in typecheck check lint; do
     if grep -q "\"$s\"[[:space:]]*:" package.json; then CMD="npm run --silent $s"; break; fi
   done
@@ -67,8 +89,26 @@ ROUNDS_FILE="$HOOKS_DIR/.checks-rounds-$(printf '%s' "$SID" | tr -c 'A-Za-z0-9' 
 ROUNDS=0
 if [ -n "$ACTIVE" ] && [ -f "$ROUNDS_FILE" ]; then ROUNDS=$(cat "$ROUNDS_FILE" 2>/dev/null || echo 0); fi
 [ -z "$ACTIVE" ] && rm -f "$ROUNDS_FILE"
-OUT=$( (command -v timeout >/dev/null 2>&1 && timeout 60 sh -c "$CMD" || sh -c "$CMD") 2>&1 )
+write_last running "$CMD" ""
+# The command's own output goes to a file: a program it leaves running
+# would otherwise hold this script open. Its time is counted here (macOS
+# has no `timeout`).
+OUTFILE="$HOOKS_DIR/.checks-out-$$"
+sh -c "$CMD" > "$OUTFILE" 2>&1 < /dev/null &
+PID=$!
+trap 'kill $PID 2>/dev/null; rm -f "$OUTFILE"; exit 143' TERM INT HUP
+SPENT=0
+while kill -0 "$PID" 2>/dev/null && [ "$SPENT" -lt "$LIMIT" ]; do sleep 1; SPENT=$((SPENT + 1)); done
+if kill -0 "$PID" 2>/dev/null; then
+  kill "$PID" 2>/dev/null
+  rm -f "$OUTFILE"
+  # Too slow is not a fault in the work: said to the person, not to the AI.
+  write_last slow "$CMD" "$LIMIT"
+  exit 0
+fi
+wait "$PID"
 CODE=$?
+OUT=$(cat "$OUTFILE"); rm -f "$OUTFILE"
 if [ "$CODE" -eq 0 ]; then
   write_last passed "$CMD" "$(printf '%s' "$OUT" | tail -n 3)"
   rm -f "$ROUNDS_FILE"
@@ -99,7 +139,16 @@ function Write-Last($status, $command, $summary) {
   $o | ConvertTo-Json -Compress | Set-Content -LiteralPath $last -Encoding UTF8
 }
 $cmd = ''
-if (Test-Path package.json) {
+$limit = 60
+$set = Join-Path $hooksDir 'your-own-ai-checks.set'
+$said = @()
+if (Test-Path -LiteralPath $set) { $said = @(Get-Content -LiteralPath $set -Encoding UTF8) }
+if ($said.Count -ge 4 -and $said[0] -eq $cwd) {
+  if ($said[1] -ne 'run') { Write-Last 'none' '' ''; exit 0 }
+  if (-not (Test-Path -LiteralPath (Join-Path $hooksDir 'your-own-ai-checks.worked'))) { exit 0 }
+  $cmd = $said[2]
+  $limit = [int]$said[3]
+} elseif (Test-Path package.json) {
   try { $pkg = Get-Content package.json -Raw | ConvertFrom-Json } catch { $pkg = $null }
   foreach ($s in @('typecheck','check','lint')) { if ($pkg -and $pkg.scripts -and $pkg.scripts.PSObject.Properties[$s]) { $cmd = "npm run --silent $s"; break } }
 } elseif (Test-Path Cargo.toml) { $cmd = 'cargo check -q --message-format short' }
@@ -113,9 +162,11 @@ if ($active -and (Test-Path -LiteralPath $roundsFile)) { try { $rounds = [int](G
 if (-not $active) { Remove-Item -LiteralPath $roundsFile -ErrorAction SilentlyContinue }
 $out = ''
 $code = 1
+Write-Last 'running' $cmd ''
 try {
   $p = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/d','/c', $cmd) -NoNewWindow -PassThru -RedirectStandardOutput "$env:TEMP\yoai-checks-out.txt" -RedirectStandardError "$env:TEMP\yoai-checks-err.txt"
-  if (-not $p.WaitForExit(60000)) { $p.Kill(); $out = 'Timed out after 60 s'; $code = 124 } else { $code = $p.ExitCode; $out = ((Get-Content "$env:TEMP\yoai-checks-out.txt" -Raw) + "`n" + (Get-Content "$env:TEMP\yoai-checks-err.txt" -Raw)) }
+  $null = $p.Handle
+  if (-not $p.WaitForExit($limit * 1000)) { & taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null; Write-Last 'slow' $cmd "$limit"; exit 0 } else { $code = $p.ExitCode; $out = ((Get-Content "$env:TEMP\yoai-checks-out.txt" -Raw) + "`n" + (Get-Content "$env:TEMP\yoai-checks-err.txt" -Raw)) }
 } catch { $out = "$_"; $code = 1 }
 $lines = ($out -split "`r?`n") | Where-Object { $_ -ne '' }
 if ($code -eq 0) { Write-Last 'passed' $cmd (($lines | Select-Object -Last 3) -join "`n"); Remove-Item -LiteralPath $roundsFile -ErrorAction SilentlyContinue; exit 0 }
@@ -131,10 +182,94 @@ fn hook_json(command: &str) -> String {
     serde_json::json!({
         "_your_own_ai": { "version": CHECKS_VERSION },
         "hooks": {
-            "Stop": [ { "hooks": [ { "type": "command", "command": command, "timeout": 90 } ] } ]
+            "Stop": [ { "hooks": [ { "type": "command", "command": command, "timeout": OWN_LIMIT_SECS + 30 } ] } ]
         }
     })
     .to_string()
+}
+
+/// The check found in a folder by what is in it: none for a folder of
+/// documents. A `typecheck`, `check` or `lint` script before the rest.
+pub(crate) fn found_in(folder: &std::path::Path) -> Option<String> {
+    if let Ok(text) = std::fs::read_to_string(folder.join("package.json")) {
+        let scripts = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok().map(|v| v["scripts"].clone()).unwrap_or_default();
+        return ["typecheck", "check", "lint"].into_iter().find(|s| scripts[*s].is_string()).map(|s| format!("npm run --silent {s}"));
+    }
+    let has = |name: &str| folder.join(name).is_file();
+    if has("Cargo.toml") {
+        Some("cargo check -q --message-format short".into())
+    } else if has("go.mod") {
+        Some("go vet ./...".into())
+    } else if (has("pyproject.toml") || has("ruff.toml")) && crate::mcp::which_sync("ruff").is_some() {
+        Some("ruff check .".into())
+    } else {
+        None
+    }
+}
+
+/// The person's choice for a project, as Project settings keeps it. No
+/// command: the one found in the folder, whatever that is by then.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub(crate) struct Choice {
+    #[serde(default = "yes")]
+    pub on: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// The hand-over file's text. Nothing chosen is "on, with what is found".
+fn set_text(folder: &str, choice: &Choice, found: Option<&str>) -> String {
+    let own = choice.command.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    let command = own.or(found).unwrap_or("").replace(['\r', '\n'], " ");
+    let run = choice.on && !command.is_empty();
+    format!("{folder}\n{}\n{command}\n{}\n", if run { "run" } else { "off" }, if own.is_some() { OWN_LIMIT_SECS } else { FOUND_LIMIT_SECS })
+}
+
+/// Say what the open project's check is. Called as its session starts and
+/// when the person changes the choice.
+pub(crate) fn hand_over(app: &AppHandle, folder: &str, choice: Option<serde_json::Value>) -> Result<(), String> {
+    let choice = choice.and_then(|v| serde_json::from_value::<Choice>(v).ok()).unwrap_or(Choice { on: true, command: None });
+    let text = set_text(folder, &choice, found_in(std::path::Path::new(folder)).as_deref());
+    let path = hooks_dir(app)?.join(SET_FILE);
+    flowsta_hc_lines::files::write_atomic_private(&path, text.as_bytes()).map_err(|e| format!("the check could not be handed over: {e}"))
+}
+
+/// The project was closed: nothing of its choice stays behind.
+pub(crate) fn taken_back(app: &AppHandle) {
+    if let Ok(dir) = hooks_dir(app) {
+        let _ = std::fs::remove_file(dir.join(SET_FILE));
+        let _ = std::fs::remove_file(dir.join(WORKED_FILE));
+    }
+}
+
+static WORKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A new turn starts: it has done nothing yet.
+pub(crate) fn turn_began(app: &AppHandle) {
+    WORKED.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(dir) = hooks_dir(app) {
+        let _ = std::fs::remove_file(dir.join(WORKED_FILE));
+    }
+}
+
+/// Did this step of the AI's possibly change the folder? Everything but
+/// reading, searching, fetching and thinking counts: a command can change
+/// files too, and a check too many is better than one missed.
+fn may_change(msg: &serde_json::Value) -> bool {
+    let Some(update) = msg.pointer("/params/update") else { return false };
+    update["sessionUpdate"].as_str() == Some("tool_call") && !matches!(update["kind"].as_str(), Some("read" | "search" | "fetch" | "think"))
+}
+
+pub(crate) fn note_step(app: &AppHandle, msg: &serde_json::Value) {
+    if may_change(msg) && !WORKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if let Ok(dir) = hooks_dir(app) {
+            let _ = std::fs::write(dir.join(WORKED_FILE), b"");
+        }
+    }
 }
 
 fn write_if_changed(path: &std::path::Path, content: &str) -> Result<bool, String> {
@@ -174,7 +309,7 @@ pub(crate) fn install_check_hooks(app: &AppHandle) -> Result<(), String> {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ChecksResult {
     pub folder: String,
-    /// "passed" | "failed" | "none"
+    /// "running" | "passed" | "failed" | "slow" (stopped at its time limit) | "none"
     pub status: String,
     pub command: String,
     pub summary: String,
@@ -204,6 +339,93 @@ mod tests {
         assert_eq!(h["type"], "command");
         assert_eq!(h["command"], "sh x");
         assert!(h["timeout"].as_u64().unwrap() >= 60);
+    }
+
+    #[test]
+    fn the_check_found_is_the_folders_own_and_a_folder_of_documents_has_none() {
+        let d = std::env::temp_dir().join(format!("yoai-found-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("letter.docx"), b"x").unwrap();
+        assert_eq!(found_in(&d), None);
+        std::fs::write(d.join("Cargo.toml"), b"").unwrap();
+        assert!(found_in(&d).unwrap().starts_with("cargo check"));
+        std::fs::write(d.join("package.json"), br#"{"scripts":{"lint":"x","check":"y"}}"#).unwrap();
+        assert_eq!(found_in(&d).as_deref(), Some("npm run --silent check"));
+        std::fs::write(d.join("package.json"), br#"{"name":"check"}"#).unwrap();
+        assert_eq!(found_in(&d), None, "a name is not a script");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_is_handed_over() {
+        let on = Choice { on: true, command: None };
+        assert_eq!(set_text("/p", &on, Some("npm run check")), "/p\nrun\nnpm run check\n180\n");
+        assert_eq!(set_text("/p", &on, None), "/p\noff\n\n180\n");
+        assert_eq!(set_text("/p", &Choice { on: true, command: Some(" npm test\n".into()) }, Some("x")), "/p\nrun\nnpm test\n600\n");
+        assert!(set_text("/p", &Choice { on: false, command: Some("npm test".into()) }, None).starts_with("/p\noff\n"));
+        assert_eq!(serde_json::from_str::<Choice>("{}").unwrap(), on, "nothing said is on, with what is found");
+    }
+
+    #[test]
+    fn a_step_that_only_reads_is_not_work() {
+        let step = |kind: &str| serde_json::json!({ "params": { "update": { "sessionUpdate": "tool_call", "kind": kind } } });
+        assert!(!may_change(&step("read")) && !may_change(&step("search")) && !may_change(&step("fetch")));
+        assert!(may_change(&step("edit")) && may_change(&step("execute")) && may_change(&step("other")));
+        assert!(!may_change(&serde_json::json!({ "params": { "update": { "sessionUpdate": "agent_message_chunk" } } })));
+    }
+
+    /// The real script, in a real folder, through every outcome.
+    #[cfg(unix)]
+    #[test]
+    fn the_script_runs_what_it_is_told_and_only_after_work() {
+        use std::io::Write;
+        let d = std::env::temp_dir().join(format!("yoai-check-{}", rand::random::<u64>()));
+        let (hooks, project) = (d.join("hooks"), d.join("my project"));
+        std::fs::create_dir_all(&hooks).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        let script = hooks.join(SCRIPT_SH);
+        std::fs::write(&script, SCRIPT_SH_BODY.replace("__VERSION__", CHECKS_VERSION)).unwrap();
+        let folder = project.to_string_lossy().into_owned();
+        let run = |active: bool| {
+            let mut c = crate::mcp::quiet(std::process::Command::new("sh").arg(&script).stdin(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())).spawn().unwrap();
+            let said = format!(r#"{{"cwd":"{folder}","session_id":"s1"{}}}"#, if active { r#","stopHookActive":true"# } else { "" });
+            c.stdin.take().unwrap().write_all(said.as_bytes()).unwrap();
+            let out = c.wait_with_output().unwrap();
+            let last = std::fs::read_to_string(hooks.join(LAST_JSON)).ok().map(|t| serde_json::from_str::<ChecksResult>(&t).unwrap());
+            (out.status.code().unwrap(), String::from_utf8_lossy(&out.stderr).into_owned(), last)
+        };
+        let told = |command: &str, limit: u32| std::fs::write(hooks.join(SET_FILE), format!("{folder}\nrun\n{command}\n{limit}\n")).unwrap();
+
+        told("touch ran", 5);
+        assert!(matches!(run(false), (0, _, None)) && !project.join("ran").exists(), "nothing was changed, nothing is checked");
+        std::fs::write(hooks.join(WORKED_FILE), b"").unwrap();
+        let (code, _, last) = run(false);
+        assert!(code == 0 && project.join("ran").exists() && last.unwrap().status == "passed");
+
+        told("echo it is broken; exit 3", 5);
+        for (active, code) in [(false, 2), (true, 2), (true, 0)] {
+            let got = run(active);
+            assert_eq!(got.0, code, "two rounds, then the person is told");
+            assert_eq!(got.2.as_ref().unwrap().status, "failed");
+            assert!(code == 0 || got.1.contains("it is broken"), "{}", got.1);
+        }
+
+        told("sleep 30", 1);
+        let began = std::time::Instant::now();
+        let (code, said, last) = run(false);
+        assert!(code == 0 && said.is_empty() && last.unwrap().status == "slow", "too slow is not the AI's to fix");
+        assert!(began.elapsed().as_secs() < 10);
+
+        // A program the check leaves running does not hold the turn.
+        told("sleep 20 & echo fine", 5);
+        let began = std::time::Instant::now();
+        assert_eq!(run(false).2.unwrap().status, "passed");
+        assert!(began.elapsed().as_secs() < 10);
+
+        std::fs::write(hooks.join(SET_FILE), format!("{folder}\noff\n\n180\n")).unwrap();
+        assert_eq!(run(false).2.unwrap().status, "none");
+        assert!(!std::fs::read_dir(&hooks).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".checks-out")), "nothing is left behind");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

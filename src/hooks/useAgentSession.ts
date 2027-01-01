@@ -2747,11 +2747,13 @@ export function useAgentSession(props: UseAgentSessionProps) {
         const r = (await invokeTauri("project_checks_last", { folder })) as
           | { status: string; command: string; summary: string; at: number }
           | null;
-        if (!r || r.status === "none" || Date.now() / 1000 - r.at > 600) return;
+        if (!r || r.status === "none" || r.status === "running" || Date.now() / 1000 - r.at > 600) return;
         const text =
           r.status === "passed"
             ? `Checks passed (${r.command}).`
-            : `Checks failed (${r.command}):\n${r.summary}`.trim();
+            : r.status === "slow"
+              ? `The check took longer than ${Math.round(Number(r.summary) / 60) || 1} minutes and was stopped (${r.command}).`
+              : `Checks failed (${r.command}):\n${r.summary}`.trim();
         props.chatState.messages = props.chatState.messages.map((m) =>
           m.id === id && !(m.agentLog ?? []).some((i) => i.id === `checks-${r.at}`)
             ? { ...m, agentLog: [...(m.agentLog ?? []), { id: `checks-${r.at}`, type: "notice" as const, text }] }
@@ -3057,6 +3059,19 @@ export function useAgentSession(props: UseAgentSessionProps) {
           .catch(() => {});
       }
     };
+
+    // The check after the work can take minutes, and the session is silent
+    // while it runs: say what is going on.
+    const checking = "Checking the work..";
+    const watchCheck = setInterval(async () => {
+      if (state.mode !== "project" || state.status !== "working" || !state.folderPath) return;
+      if (state.liveStatus !== "Thinking.." && state.liveStatus !== checking) return;
+      const r = (await invokeTauri("project_checks_last", { folder: state.folderPath }).catch(() => null)) as { status: string; at: number } | null;
+      const on = r?.status === "running" && Date.now() / 1000 - r.at < 700;
+      if (on && state.liveStatus === "Thinking..") state.liveStatus = checking;
+      else if (!on && state.liveStatus === checking) state.liveStatus = "Thinking..";
+    }, 3000);
+    cleanup(() => clearInterval(watchCheck));
 
     const unTurn = await listen<any>("agent-turn", async (e) => {
       if (!ownsAgentSession(ownerId.value)) return;

@@ -6,7 +6,7 @@
 // every other byte as it was. Needs the Build helper on this machine
 // (skipped otherwise).
 import { homedir } from "node:os";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ask, invoke, lastReply, resetAiModels, waitForChat, shot } from "./_helpers";
 
@@ -53,6 +53,7 @@ describe("a project's settings and instructions", () => {
     if (!haveHelper) return;
     mkdirSync(FOLDER, { recursive: true });
     writeFileSync(FILE, BEFORE);
+    writeFileSync(resolve(FOLDER, "package.json"), JSON.stringify({ name: "recipe-site", scripts: { check: "echo fine" } }));
     await browser.execute((p: string, folder: string) => {
       localStorage.setItem("build-binary-path", p);
       // As a version before 0.9.9 kept it.
@@ -103,6 +104,22 @@ describe("a project's settings and instructions", () => {
     await browser.waitUntil(async () => browser.execute(() => document.querySelector('[data-testid="project-permissions"]')?.getAttribute("data-mode") === "all"), { timeout: 20_000, timeoutMsg: "back in the chat the level shown was not the session's" });
   });
 
+  it("fills in the check found in the folder, and keeps the person's own", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(120_000);
+    await openSettings();
+    const command = await q("project-check-command");
+    await command.waitForDisplayed({ timeout: 15_000, timeoutMsg: "no check row for a folder with a check script" });
+    expect(await command.getValue()).toBe("npm run --silent check");
+    await command.setValue("echo checked >> checked.txt");
+    await browser.keys("Enter");
+    const kept = () => invoke<{ choices: { check?: { on: boolean; command?: string } } }>("project_setup", { folder: FOLDER, fresh: false });
+    await browser.waitUntil(async () => (await kept()).choices.check?.command === "echo checked >> checked.txt", { timeout: 60_000, timeoutMsg: "the command was not kept" });
+    await shot("project-settings-check");
+    await click("page-back");
+    await waitForChat();
+  });
+
   it("writes one instruction into the folder's own file and leaves every other byte", async function () {
     if (!haveHelper) this.skip();
     this.timeout(120_000);
@@ -139,5 +156,17 @@ describe("a project's settings and instructions", () => {
     await turn("Without using any tools, name one color.");
     expect(told()).toBe(before + 1);
     await shot("project-settings-told");
+    expect(existsSync(resolve(FOLDER, "checked.txt"))).toBe(false);
+  });
+
+  it("checks the work after a turn that changed a file, and only then", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(1_200_000);
+    await turn("Create a file named hello.txt in this folder with the one word: hi");
+    const wrote = existsSync(resolve(FOLDER, "hello.txt"));
+    console.log(`e2e: the file ${wrote ? "was written" : "was not written (a small model)"}; checked: ${existsSync(resolve(FOLDER, "checked.txt"))}`);
+    if (!wrote) this.skip();
+    expect(existsSync(resolve(FOLDER, "checked.txt"))).toBe(true);
+    await shot("project-settings-checked");
   });
 });

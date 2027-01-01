@@ -170,6 +170,8 @@ pub struct ProjectSetup {
     choices: BTreeMap<String, Value>,
     /// This computer's level for it, when it has its own.
     level: Option<String>,
+    /// The check the app finds in the folder by itself.
+    check_found: Option<String>,
 }
 
 /// Everything chosen for the project in `folder`. `fresh` also asks the
@@ -186,6 +188,7 @@ pub async fn project_setup(app: tauri::AppHandle, folder: String, fresh: bool) -
         git: id.starts_with("git:"),
         choices: choices_of(&rows).remove(&id).unwrap_or_default(),
         level: read_here(&path, &key)?.remove(&folder_key(&folder)).and_then(|h| h.level),
+        check_found: crate::checks::found_in(Path::new(&folder)),
         id,
     })
 }
@@ -196,7 +199,31 @@ pub async fn set_project_choice(app: tauri::AppHandle, project: String, choice: 
     if project.is_empty() || !CHOICES.contains(&choice.as_str()) {
         return Err(format!("there is no project setting called {choice}"));
     }
-    crate::memory_rows::save_and_cache(&app, row_of(&project, &choice, value, crate::memory_rows::now_ms())).await.map(|_| ())
+    crate::memory_rows::save_and_cache(&app, row_of(&project, &choice, value, crate::memory_rows::now_ms())).await?;
+    // The open session goes by it from its next turn.
+    if choice == "check" {
+        use tauri::Manager;
+        let open = app.state::<crate::agent_bridge::AgentBridgeState>().open_folder().await;
+        if let Some(folder) = open.filter(|f| crate::project_identity::identity_without_writing(Path::new(f)) == project) {
+            hand_over_check(&app, &folder).await;
+        }
+    }
+    Ok(())
+}
+
+/// Tell the helper's check what this project's is.
+pub(crate) async fn hand_over_check(app: &tauri::AppHandle, folder: &str) {
+    let (app, folder) = (app.clone(), folder.to_string());
+    let done = tokio::task::spawn_blocking(move || {
+        let id = crate::project_identity::identity_without_writing(Path::new(&folder));
+        // Before the key can be read nothing was chosen that could be known.
+        let chosen = crate::conversation_cache::data_key(&app).ok().and_then(|key| choices_of(&crate::memory_rows::read_cache(&app, &key, SCOPE)).remove(&id)).and_then(|mut c| c.remove("check"));
+        crate::checks::hand_over(&app, &folder, chosen)
+    })
+    .await;
+    if let Ok(Err(e)) = done {
+        log::warn!("[checks] {e}");
+    }
 }
 
 /// How much the AI may do without asking in this folder, if that was

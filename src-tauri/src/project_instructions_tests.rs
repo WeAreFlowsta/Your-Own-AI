@@ -214,7 +214,7 @@ fn text_that_cannot_be_opened_says_so() {
 fn a_file_git_ignores_is_marked() {
     let Some(git) = crate::mcp::which_sync("git") else { return };
     let dir = tempfile::tempdir().unwrap();
-    assert!(std::process::Command::new(git).args(["init", "-q"]).arg(dir.path()).status().unwrap().success());
+    assert!(crate::mcp::quiet(std::process::Command::new(git).args(["init", "-q"]).arg(dir.path())).status().unwrap().success());
     put(&dir.path().join(".gitignore"), "CLAUDE.md\n");
     put(&dir.path().join("CLAUDE.md"), "- a\n");
     put(&dir.path().join("AGENTS.md"), "- a\n");

@@ -908,6 +908,9 @@ pub async fn start_build_agent(
     if let Err(e) = crate::checks::install_check_hooks(&app_handle) {
         log::warn!("[checks] hook install failed: {e}");
     }
+    if !is_app_workspace(&app_handle, &cwd) {
+        crate::project_setup::hand_over_check(&app_handle, &cwd).await;
+    }
     // The model must exist in the agent's config catalog before the process
     // starts, or session/set_model has nothing to resolve.
     // A single tool result's inline cap for THIS session (bytes), sized to
@@ -1505,6 +1508,7 @@ async fn handle_agent_message(
             if msg.pointer("/params/update/sessionUpdate").and_then(Value::as_str) == Some("auto_compact_completed") {
                 crate::project_told::session_condensed();
             }
+            crate::checks::note_step(app, &msg);
             let _ = app.emit("agent-update", &msg);
         }
         // Responses to our own requests.
@@ -1691,6 +1695,7 @@ async fn note_project_files(app: &AppHandle, state: &AgentBridgeState) {
 
 #[tauri::command]
 pub async fn send_agent_prompt(
+    app: AppHandle,
     state: State<'_, AgentBridgeState>,
     text: String,
     question: Option<String>,
@@ -1716,6 +1721,7 @@ pub async fn send_agent_prompt(
             log::info!("[web] gate: the session may read {n} site(s) from the person's words");
         }
     }
+    crate::checks::turn_began(&app);
     // Project instructions changed since this session was told of them go in
     // front; a command for the helper itself goes alone.
     let news = if text.trim() == "/compact" { None } else { tauri::async_runtime::spawn_blocking(crate::project_told::news).await.ok().flatten() };
@@ -1960,7 +1966,8 @@ async fn switch_permission_mode(state: &AgentBridgeState, mode: &str) -> Result<
 }
 
 #[tauri::command]
-pub async fn stop_build_agent(state: State<'_, AgentBridgeState>) -> Result<(), String> {
+pub async fn stop_build_agent(app: AppHandle, state: State<'_, AgentBridgeState>) -> Result<(), String> {
+    crate::checks::taken_back(&app);
     *state.session_id.lock().await = None;
     AGENT_WINDOW.store(0, Ordering::SeqCst);
     if let Ok(mut serving) = AGENT_SERVING.lock() {
@@ -2084,6 +2091,7 @@ pub async fn build_agent_status(app: AppHandle, state: State<'_, AgentBridgeStat
 
 /// Kill the agent on app exit (called from the RunEvent::ExitRequested handler).
 pub fn kill_on_exit(app_handle: &AppHandle) {
+    crate::checks::taken_back(app_handle);
     let state = app_handle.state::<AgentBridgeState>();
     let mut child = state.child.blocking_lock();
     if let Some(c) = child.take() {

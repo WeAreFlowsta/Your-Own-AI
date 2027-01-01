@@ -4,32 +4,57 @@ import { $, component$, useStore, useVisibleTask$ } from "@builder.io/qwik";
 import { useNavigate } from "@builder.io/qwik-city";
 import { invoke } from "@tauri-apps/api/core";
 import LiquidMetalButton from "../LiquidMetalButton";
+import { CheckRow } from "./CheckRow";
 import { SettingRow } from "./SettingRow";
 import { permissionModeForFolder, setPermissionModeForFolder, type AgentPermissionMode } from "../../utils/agentPermissions";
 import { PERMISSION_HINTS, PERMISSION_NAMES } from "../../utils/projectContext";
 import { choosePageProject, instructionsLine, readInstructions } from "../../utils/projectInstructions";
+import { checkShown, readProjectSetup, saveProjectChoice, type CheckChoice, type ProjectSetup } from "../../utils/projectSetup";
 
 interface State {
   instructions: string;
   level: AgentPermissionMode | null;
+  setup: ProjectSetup | null;
+  /** A choice was made here: a slower read from the records does not replace it. */
+  chose: boolean;
   trouble: string;
 }
 
 export const ProjectSettings = component$<{ folder: string; openFolder: string | null }>((props) => {
   const nav = useNavigate();
-  const s = useStore<State>({ instructions: "", level: null, trouble: "" });
+  const s = useStore<State>({ instructions: "", level: null, setup: null, chose: false, trouble: "" });
 
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(async ({ track }) => {
     const folder = track(() => props.folder);
     s.trouble = "";
-    const [instructions, level] = await Promise.all([
+    s.chose = false;
+    const [instructions, level, setup] = await Promise.all([
       readInstructions(folder).then(instructionsLine, (e) => String(e)),
       permissionModeForFolder(folder),
+      readProjectSetup(folder).catch(() => null),
     ]);
     if (props.folder !== folder) return;
     s.instructions = instructions;
     s.level = level;
+    s.setup = setup;
+    // What another device saved since.
+    const fresh = await readProjectSetup(folder, true).catch(() => null);
+    if (fresh && props.folder === folder && !s.chose) s.setup = fresh;
+  });
+
+  const chooseCheck = $(async (check: CheckChoice) => {
+    const was = s.setup;
+    if (!was) return;
+    s.chose = true;
+    s.trouble = "";
+    s.setup = { ...was, choices: { ...was.choices, check } };
+    try {
+      await saveProjectChoice(was.id, "check", check);
+    } catch (e) {
+      s.setup = was;
+      s.trouble = `It could not be saved just now. ${String(e)}`;
+    }
   });
 
   const openInstructions = $(async () => {
@@ -62,6 +87,8 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
           Open
         </LiquidMetalButton>
       </SettingRow>
+
+      {s.setup && checkShown(s.setup).applies && <CheckRow setup={s.setup} onChoose$={chooseCheck} />}
 
       <SettingRow title="Permissions" says={s.level ? PERMISSION_HINTS[s.level] : "\u00a0"} testId="project-row-permissions">
         <div class="mt-3 flex overflow-hidden rounded-full border border-[var(--border-subtle)]" role="group" aria-label="Permissions">
