@@ -206,6 +206,16 @@ fn break_line(line: &str) -> bool {
     t.len() >= 3 && ['-', '*', '_'].iter().any(|m| t.chars().all(|c| c == *m))
 }
 
+/// How many instructions there are. A block of commands belongs to what is
+/// written around it; only where there is nothing else does it count.
+fn how_many(groups: &[Group]) -> usize {
+    let of = |code: bool| groups.iter().flat_map(|g| &g.pieces).filter(|p| (p.kind == Kind::Code) == code).count();
+    match of(false) {
+        0 => of(true),
+        n => n,
+    }
+}
+
 /// The file as groups of single instructions. What is no instruction (the
 /// settings block some tools put on top, a line across the page) is in no
 /// group, and stays where it is.
@@ -629,7 +639,7 @@ fn find_files(folder: &Path, home: Option<&Path>) -> Vec<Found> {
             _ => path,
         };
         let name = path.strip_prefix(base).map(slashes).unwrap_or_else(|_| slashes(&path));
-        let count = read_text(&path).map(|t| read_groups(&t).iter().map(|g| g.pieces.len()).sum()).unwrap_or(0);
+        let count = read_text(&path).map(|t| how_many(&read_groups(&t))).unwrap_or(0);
         let inside = real.starts_with(&real_top);
         out.push(Found {
             file: InstructionFile {
@@ -714,7 +724,7 @@ fn open_file(found: &[Found], folder: &Path, asked: Option<&str>) -> Result<Open
         editable: f.file.editable,
         ignored: f.file.ignored,
         fingerprint: fingerprint(text.as_bytes()),
-        count: groups.iter().map(|g| g.pieces.len()).sum(),
+        count: how_many(&groups),
         groups,
         text,
     })

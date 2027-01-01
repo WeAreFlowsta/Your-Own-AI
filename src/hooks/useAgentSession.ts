@@ -214,7 +214,7 @@ export function readRecentFolders(): string[] {
   }
 }
 
-function recordRecentFolder(path: string) {
+export function recordRecentFolder(path: string) {
   try {
     const next = [path, ...readRecentFolders().filter((p) => p !== path)].slice(
       0,
@@ -722,6 +722,9 @@ export function useAgentSession(props: UseAgentSessionProps) {
     // "did this turn reach the chain?".
     if (actionHash) {
       console.log(`[Agent] Turn recorded on-chain (seq ${seq})`);
+      // For what is kept with the reply later (a review of its changes).
+      props.chatState.messages = props.chatState.messages.map((m) => (m.id === bubble.id ? { ...m, transcriptHash: actionHash } : m));
+      updateTurn(bubble.id, { assistant: { transcriptHash: actionHash } });
     } else {
       console.error(`[Agent] Turn record FAILED (seq ${seq}) - see warning above`);
     }
@@ -1486,7 +1489,12 @@ export function useAgentSession(props: UseAgentSessionProps) {
       let listNote = "";
       if (perm.command && (next === "ask" || next === "follow")) {
         const save = invokeTauri("project_next_time", { command: perm.command, entry: perm.askedFirst ?? null, ask: next === "ask" }).then(
-          () => (next === "ask" ? ", and always asks from now on" : ", and follows your permissions setting from now on"),
+          (taken) =>
+            taken === false
+              ? ". What you chose for next time is saved, and starts when this project is opened again"
+              : next === "ask"
+                ? ", and always asks from now on"
+                : ", and follows your permissions setting from now on",
           (e) => {
             console.warn("[Agent] what to do next time could not be kept:", e);
             return ". What you chose for next time could not be saved";
@@ -1662,7 +1670,10 @@ export function useAgentSession(props: UseAgentSessionProps) {
       const oldId = turnId.value;
       const isOpen = (i: { type: string; action?: { status?: string } }) =>
         i.type === "action" && (i.action?.status === "in_progress" || i.action?.status === "pending");
-      const running = (props.chatState.messages.find((m) => m.id === oldId)?.agentLog ?? []).filter(isOpen);
+      const before = props.chatState.messages.find((m) => m.id === oldId);
+      const running = (before?.agentLog ?? []).filter(isOpen);
+      // To the helper it is still the same turn, under the same number.
+      const turnNumber = before?.promptIndex;
       mutateTurn((m) => ({
         ...m,
         isLoading: false,
@@ -1674,6 +1685,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       if (running.length) {
         mutateTurn((m) => ({ ...m, agentLog: [...running, ...(m.agentLog ?? [])] }));
       }
+      if (typeof turnNumber === "number") mutateTurn((m) => ({ ...m, promptIndex: turnNumber }));
       try {
         await invokeTauri("agent_interject", { text: wire });
       } catch (e) {

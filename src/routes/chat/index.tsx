@@ -19,6 +19,7 @@ import { useChat, MAX_IMAGES_PER_MESSAGE } from "../../hooks/useChat";
 import { useAgentSession, readRecentFolders, resolveBinaryPath } from "../../hooks/useAgentSession";
 import { instructionsGiven, projectName } from "../../utils/projectInstructions";
 import { chooseProjectFolder, conversationProject } from "../../utils/projectFolder";
+import { REVIEW_ASK_EVENT, REVIEW_FIX_EVENT, startReview } from "../../utils/review";
 import { permissionModeForTools, setPermissionModeForTools, type AgentPermissionMode } from "../../utils/agentPermissions";
 import { ConversationsDrawer } from "../../components/ConversationsDrawer";
 import { useTurns } from "../../contexts/TurnsContext";
@@ -2416,6 +2417,44 @@ export default component$(() => {
       digDeeperNext.value = false;
       moreDetailNext.value = false;
     }
+  });
+
+  // "Review changes" under a reply, and "Fix these" on what it found.
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(({ cleanup }) => {
+    const askFor = (e: Event) => {
+      const at = chatState.messages.findIndex((m) => m.id === (e as CustomEvent<string>).detail);
+      const m = chatState.messages[at];
+      const folder = agentState.folderPath;
+      const ai = selectedAi.value.aiConfig?.id;
+      if (!m || !folder || !ai || typeof m.promptIndex !== "number" || chatState.isLoading) return;
+      const asked = chatState.messages[at - 1];
+      uiLog(`[review] asked for on ${m.id.slice(0, 8)}, done by ${m.servedBy ?? "-"}`);
+      const agentKey = selectedAi.value.aiConfig?.agentPubKey;
+      const conversation = chatState.conversationHash;
+      void startReview(m.id, { folder, ai, promptIndex: m.promptIndex, asked: asked?.role === "user" ? asked.content : "", did: m.servedBy ?? "" }).then(async (review) => {
+        // Kept with the reply, also when this page shows another conversation by now.
+        const reply = chatState.messages.find((x) => x.id === m.id)?.transcriptHash ?? getTurn(m.id)?.assistant.transcriptHash ?? m.transcriptHash;
+        if (!review || !agentKey || !conversation || !reply) return;
+        await invoke("record_review", { agentKey, conversationHash: conversation, targetHash: reply, review }).catch((e) => uiLog(`[review] could not be kept with the reply: ${e}`));
+      });
+    };
+    const fix = async (e: Event) => {
+      if (chatState.isLoading) return;
+      const typed = input.value;
+      input.value = (e as CustomEvent<string>).detail;
+      try {
+        await handleSubmit();
+      } finally {
+        if (typed && !input.value) input.value = typed;
+      }
+    };
+    window.addEventListener(REVIEW_ASK_EVENT, askFor);
+    window.addEventListener(REVIEW_FIX_EVENT, fix);
+    cleanup(() => {
+      window.removeEventListener(REVIEW_ASK_EVENT, askFor);
+      window.removeEventListener(REVIEW_FIX_EVENT, fix);
+    });
   });
 
   // The reply has ended (stopped at its sentence, run to its end, or Stop):

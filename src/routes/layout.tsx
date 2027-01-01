@@ -97,6 +97,8 @@ export default component$(() => {
           "routingPlaceLead",
           "routingPlaceReading",
           "routingPlaceHands",
+          "routingPlaceReview",
+          "routingOnlineReview",
         ]) {
           const local = localStorage.getItem(key);
           if (local !== null && (await store.get(key)) == null) {

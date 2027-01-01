@@ -8,7 +8,7 @@
  * (src-tauri/src/router.rs, `Job` and `OnlinePicks`): the job's place key
  * ("device", "server", "lead") and its online pick key (a model id).
  */
-export type JobId = "everyday" | "hard" | "fresh" | "lead" | "reading" | "hands" | "plan";
+export type JobId = "everyday" | "hard" | "fresh" | "lead" | "reading" | "hands" | "plan" | "review";
 
 export interface JobDef {
   id: JobId;
@@ -33,6 +33,7 @@ export const JOBS: JobDef[] = [
   { id: "reading", group: "projects", label: "Reading and searching", hint: "Finds and reads files for the lead", placeKey: "routingPlaceReading", models: "none", helper: true },
   { id: "hands", group: "projects", label: "Changing files, builds and tests", hint: "Does the steps the lead hands over", placeKey: "routingPlaceHands", models: "none", helper: true },
   { id: "plan", group: "projects", label: "Writing a plan first", hint: "When you ask for a plan before any change", onlineKey: "routingOnlinePlanning", models: "tools" },
+  { id: "review", group: "projects", label: "Reviewing changes", hint: "Another model checks finished work, when you ask. Work done on this computer is checked here", placeKey: "routingPlaceReview", onlineKey: "routingOnlineReview", models: "chat" },
 ];
 
 export const PLACES = ["device", "server", "lead"];
@@ -104,6 +105,8 @@ export function recommendedLine(
       return v.entitled ? "Your own hardware when a model there can, else the lead's model" : "The best model here for it";
     case "plan":
       return "The model that leads";
+    case "review":
+      return v.entitled ? "A strong model other than the one that did the work" : "Another model here when one is able, else the same one afresh";
   }
 }
 
@@ -112,6 +115,7 @@ export function chosenLine(job: JobDef, choice: string): string {
   if (choice === "device") return "Free and private";
   if (choice === "server") {
     if (job.helper) return "If the server stops answering, the lead takes over";
+    if (job.id === "review") return "Your server checks the work, wherever it was done";
     if (job.id === "lead") return "If the server stops answering, this computer leads when it can";
     return "If the server stops answering, this computer answers";
   }

@@ -26,6 +26,9 @@ import { MemoryDownload } from './memory/MemoryDownload';
 import { MemoryHere } from './memory/MemoryHere';
 import { SentLine } from './memory/SentLine';
 import { KeptLine } from './KeptLine';
+import { ReviewCard } from './ReviewCard';
+import { changedIn, TurnChanges } from './TurnChanges';
+import { REVIEW_ASK_EVENT } from '../utils/review';
 import { KEPT_EVENT, keysOf, type Kept, type KeptEventDetail } from '../utils/memoryKeep';
 import { useNavigate } from '@builder.io/qwik-city';
 import { answerOffer, openProjectFolder, openProjectId, ruleKeptWords, type RuleFor } from '../utils/ruleOffers';
@@ -1791,12 +1794,6 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                     folderName={props.message.isLoading ? props.agentFolderName : undefined}
                     helpers={props.message.isLoading ? props.agentHelpers : undefined}
                     rulesFile={props.message.isLoading ? props.agentRulesFile : undefined}
-                    undone={!!props.message.undone}
-                    onUndoTurn$={
-                      props.isLast && props.onUndoTurn$ && !props.message.undone
-                        ? $(() => props.onUndoTurn$!(props.message.id))
-                        : undefined
-                    }
                     onPermissionRespond$={props.onPermissionRespond$}
                     onPermissionOffscreen$={props.onPermissionOffscreen$}
                     permissionBelow={props.permissionBelow}
@@ -1836,6 +1833,21 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                 <p class="mt-1 pl-0 md:pl-10 lg:pl-10 text-xs text-[var(--text-muted)]">
                   Stopped here - kept in your records as far as it got.
                 </p>
+              )}
+              {props.message.agentTurn && !props.message.isLoading && (props.message.undone || props.isLast) && changedIn(props.message.agentLog ?? []).files > 0 && (
+                <TurnChanges
+                  messageId={props.message.id}
+                  undone={!!props.message.undone}
+                  onUndo$={props.onUndoTurn$ ? $(() => props.onUndoTurn$!(props.message.id)) : undefined}
+                  onReview$={
+                    projectTurn && typeof props.message.promptIndex === "number"
+                      ? $(() => { window.dispatchEvent(new CustomEvent(REVIEW_ASK_EVENT, { detail: props.message.id })); })
+                      : undefined
+                  }
+                />
+              )}
+              {projectTurn && !props.message.isLoading && props.message.id && (
+                <ReviewCard messageId={props.message.id} kept={props.message.review} canFix={!!props.isLast && !props.message.undone && !!props.agentFolderName} canRetry={!!props.isLast && typeof props.message.promptIndex === "number"} />
               )}
               {/* An open offer (utils/openOffer.ts) at the end of the reply
                   it belongs to: one button, no sentence; pressing sends its

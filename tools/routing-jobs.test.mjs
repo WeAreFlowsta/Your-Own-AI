@@ -67,6 +67,12 @@ test("the line under Recommended follows the dial and the plan", () => {
   assert.equal(recommendedLine("lead", { ...v, entitled: false, server: true }), "The stronger of this computer and your server");
 });
 
+test("reviewing changes can be put on this computer, the server or an online model", () => {
+  assert.deepEqual(writesFor(job("review"), "device"), { routingPlaceReview: "device" });
+  assert.deepEqual(writesFor(job("review"), "online:x"), { routingPlaceReview: "", routingOnlineReview: "online:x" });
+  assert.match(recommendedLine("review", { entitled: false, dial: "balanced", rec, server: false }), /else the same one afresh/);
+});
+
 test("the line under a choice says what happens when the server stops", () => {
   assert.equal(chosenLine(job("hands"), "server"), "If the server stops answering, the lead takes over");
   assert.equal(chosenLine(job("lead"), "server"), "If the server stops answering, this computer leads when it can");

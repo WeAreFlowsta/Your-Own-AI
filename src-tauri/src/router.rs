@@ -2255,6 +2255,7 @@ pub(crate) enum Job {
     Lead,
     Reading,
     Hands,
+    Review,
 }
 
 impl Job {
@@ -2264,6 +2265,7 @@ impl Job {
             Job::Hard => "routingPlaceHard",
             Job::Lead => "routingPlaceLead",
             Job::Reading => "routingPlaceReading",
+            Job::Review => "routingPlaceReview",
             Job::Hands => "routingPlaceHands",
         }
     }
@@ -2826,6 +2828,78 @@ fn set_stand_in_why(why: Option<String>) {
 #[tauri::command]
 pub async fn agent_best_local(app: AppHandle) -> Option<String> {
     agent_local_pick(&app, "code", "balanced").await
+}
+
+/// A model on this computer, other than `not`, that is able enough to check
+/// code and that this computer runs with the room a check needs.
+async fn local_reviewer(app: &AppHandle, not: &str) -> Option<String> {
+    const ROOM: u64 = 16_384;
+    let all = crate::fit::assess(app).await;
+    let able = |f: &crate::fit::ModelFit| size_capped(crate::model_caps::caps_for(&f.name).by_task("code"), f.params_b);
+    let did = all.iter().find(|f| f.name.eq_ignore_ascii_case(not)).map(able);
+    let mut best: Option<(u8, u64, String)> = None;
+    for f in all.iter().filter(|f| !f.name.eq_ignore_ascii_case(not) && !matches!(f.fit, crate::fit::Fit::Red)) {
+        let cap = able(f);
+        // One well below the model that did the work would find fault where
+        // there is none: that model checks its own work in a fresh session.
+        if !reviews(cap, did) || crate::llm::rung_for_window(app, &f.name, ROOM).await.is_none() {
+            continue;
+        }
+        let rank = (cap, (f.params_b * 10.0) as u64, f.name.clone());
+        if best.as_ref().is_none_or(|b| (rank.0, rank.1) > (b.0, b.1)) {
+            best = Some(rank);
+        }
+    }
+    best.map(|(_, _, name)| name)
+}
+
+/// An online model's name as the app shows it.
+pub async fn online_name(app: &AppHandle, model: &str) -> Option<String> {
+    let id = model.strip_prefix("online:")?;
+    let bare = |m: &str| m.strip_prefix("online:").unwrap_or(m).to_string();
+    routing_models_now(app, &[Some(id)]).await?.into_iter().find(|m| bare(&m.id) == id).map(|m| m.display_name)
+}
+
+fn reviews(cap: u8, did: Option<u8>) -> bool {
+    cap >= 6 && did.is_none_or(|d| cap + 1 >= d)
+}
+
+/// Who checks a turn's changes (Settings > Routing, "Reviewing changes").
+/// On Recommended: a strong model other than the one that did the work.
+/// Work done entirely on the person's hardware stays there, and an AI on
+/// Offline Only is never checked online.
+pub async fn reviewer(app: &AppHandle, ai: &str, did: &str, home: bool) -> Result<crate::review::Who, String> {
+    let own = crate::inference_server::model_of(app, ai).unwrap_or_default();
+    let offline_only = own == "auto:offline" || own == "auto:my-hardware";
+    let local = |model: String| crate::review::Who { model, name: None };
+    let place = job_place(app, Job::Review);
+    if place == JobPlace::Server {
+        let (models, _) = crate::engine::external_models_cached(app);
+        if let Some(id) = best_external(&models, "code").map(|(id, _)| id).or_else(|| models.first().cloned()) {
+            return Ok(crate::review::Who { model: format!("external:{id}"), name: Some(id) });
+        }
+    }
+    let chosen = store_pref(app, "routingOnlineReview").filter(|p| !p.is_empty());
+    let online_ok = !offline_only && place != JobPlace::Device && (!home || chosen.is_some());
+    if online_ok {
+        if let Some(pool) = routing_models_now(app, &[chosen.as_deref()]).await {
+            let bare = |id: &str| id.strip_prefix("online:").unwrap_or(id).to_string();
+            let same = |a: &str, b: &str| bare(a) == bare(b);
+            let worker = pool.iter().find(|m| same(&m.id, did));
+            let id = match chosen.filter(|c| pool.iter().any(|m| same(&m.id, c))) {
+                Some(c) => Some(c),
+                None => fallback_model(&pool, did, worker, "code", 32_000, false).or_else(|| worker.map(|m| m.id.clone())),
+            };
+            if let Some(m) = id.and_then(|id| pool.iter().find(|m| same(&m.id, &id))) {
+                return Ok(crate::review::Who { model: format!("online:{}", bare(&m.id)), name: Some(m.display_name.clone()) });
+            }
+        }
+    }
+    match local_reviewer(app, did).await {
+        Some(m) => Ok(local(m)),
+        None if did.ends_with(".gguf") => Ok(local(did.to_string())),
+        None => agent_local_pick(app, "code", "balanced").await.map(local).ok_or_else(|| "No model on this computer can check these changes.".to_string()),
+    }
 }
 
 /// Search-capable: the catalog's search tier, or the marks the live-web

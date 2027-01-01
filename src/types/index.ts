@@ -249,6 +249,9 @@ export interface Message {
   /** This message's transcript action-hash hex (once recorded), so on-demand
    *  grounding can be persisted as an annotation linked to it. */
   transcriptHash?: string;
+  /** What another model said about the changes this reply made, as kept
+   *  with it (utils/review.ts). */
+  review?: import("../utils/review").KeptReview;
   /** Routing receipt: the model that actually served this assistant turn
    *  (gguf filename, "online:<id>", or "external:<id>"). Drives the hover
    *  strip under the reply. */
@@ -550,6 +553,8 @@ export interface HolochainTranscriptEntry {
     quote?: string | null;
     span?: [number, number] | null;
   }[] | null;
+  /** The result of "Review changes" on this reply (utils/review.ts). */
+  review?: unknown;
   runtime?: { app_version: string; online: boolean; max_tokens?: number | null } | null;
   routing_reason?: string | null;
   routing_task?: string | null;

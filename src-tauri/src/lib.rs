@@ -109,6 +109,7 @@ mod skills;               // Add-ons > Skills: SKILL.md folders the AIs read
 mod webview_env;          // the webview's platform fix (Linux, NVIDIA) never reaches a child program
 mod mcp;                  // Add-ons > Tools: MCP servers an AI carries into a project session
 mod card_lost;
+mod review;
 mod checks;               // Projects: the project's own checks run before a turn ends (agent Stop hook)             // Rust-side copy (WebView2 denies navigator.clipboard)
 
 use llm::LLMState;
@@ -799,6 +800,8 @@ pub fn run() {
             project_instructions::undo_project_rule,
             project_seen::answer_project_instructions,
             project_draft::draft_project_instructions,
+            review::review_changes,
+            review::stop_review,
             project_draft::stop_instructions_draft,
             project_draft::change_instructions_draft,
             project_overview::open_project_folder,
@@ -956,6 +959,7 @@ pub fn run() {
             commands_holochain::start_conversation,
             commands_holochain::record_transcript_entry,
             commands_holochain::record_grounding_annotation,
+            commands_holochain::record_review,
             commands_holochain::holochain_ready,
             commands_holochain::get_my_transcript_turns,
             commands_holochain::get_conversations,

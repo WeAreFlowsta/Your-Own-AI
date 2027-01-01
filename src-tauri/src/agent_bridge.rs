@@ -1312,21 +1312,31 @@ pub async fn start_build_agent(
                     "title": "Your Own AI",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "clientCapabilities": {
-                    "fs": { "readTextFile": false, "writeTextFile": false },
-                    "terminal": false,
-                    // The agent's hunk tracker keeps every file it writes
-                    // against a baseline (git HEAD or the content before
-                    // its first write - no git needed), attributed to the
-                    // prompt that made the change. That is what "Undo
-                    // this turn" rejects.
-                    "_meta": { "x.ai/hunkTracker": { "mode": "agent_only" } }
-                },
+                "clientCapabilities": client_capabilities(),
                 "_meta": { "clientIdentifier": CLIENT_IDENTIFIER }
             }
         }),
     )
     .await
+}
+
+/// What the app tells the helper it can take.
+fn client_capabilities() -> Value {
+    json!({
+        "fs": { "readTextFile": false, "writeTextFile": false },
+        "terminal": false,
+        "_meta": {
+            // The agent's hunk tracker keeps every file it writes against a
+            // baseline (git HEAD or the content before its first write - no
+            // git needed), attributed to the prompt that made the change.
+            // That is what "Undo this turn" rejects.
+            "x.ai/hunkTracker": { "mode": "agent_only" },
+            // The prompt sent back with the number the helper gave the turn.
+            // Undo and Review need that number, and it is only sent when
+            // asked for.
+            "x.ai/userMessageEcho": true
+        }
+    })
 }
 
 /// The address a page-reader call asks for, wherever the model put it.
@@ -1872,6 +1882,17 @@ pub async fn agent_undo_turn(state: State<'_, AgentBridgeState>, prompt_index: u
     Ok(n)
 }
 
+/// Every change the AI made in this session that still stands, with the
+/// prompt it belongs to, as the helper tells it.
+pub async fn changes_of_session(state: &AgentBridgeState) -> Result<Value, String> {
+    let session_id = state.session_id.lock().await.clone().ok_or("The project session that made these changes is not open any more.")?;
+    let reply = request_reply(state, "_x.ai/hunk-tracker/get-hunks", json!({ "sessionId": session_id, "source": "agent" }), std::time::Duration::from_secs(30)).await?;
+    if let Some(err) = reply.get("error") {
+        return Err(format!("The changes could not be read: {}", err.get("message").and_then(Value::as_str).unwrap_or("unknown error")));
+    }
+    Ok(reply.get("result").cloned().unwrap_or(Value::Null))
+}
+
 /// Cancel the in-flight prompt turn (ACP `session/cancel` notification).
 /// The agent stops its work and still ends the turn with a response whose
 /// stopReason is `cancelled` - the frontend keeps listening for it.
@@ -2272,5 +2293,17 @@ mod context_tests {
         // No table yet: it is made.
         let made = splice_toml_key("", "[session]", "auto_compact_threshold_percent", &compact_config_line(true));
         assert!(made.contains("[session]\nauto_compact_threshold_percent = 85"));
+    }
+}
+
+#[cfg(test)]
+mod what_the_helper_is_told {
+    use super::*;
+
+    #[test]
+    fn it_is_asked_for_the_number_of_each_turn() {
+        let can = client_capabilities();
+        assert_eq!(can.pointer("/_meta/x.ai~1userMessageEcho"), Some(&json!(true)));
+        assert_eq!(can.pointer("/_meta/x.ai~1hunkTracker/mode"), Some(&json!("agent_only")));
     }
 }

@@ -439,6 +439,11 @@ fn resolve_ai(app: &AppHandle, model: &str) -> Option<ResolvedAi> {
     })
 }
 
+/// The model an AI is set to, by its id or name.
+pub fn model_of(app: &AppHandle, ai: &str) -> Option<String> {
+    resolve_ai(app, ai).map(|a| a.model)
+}
+
 /// Build the persona system prompt. `user_memory` fills the `{{userNameInfo}}`
 /// slot (the assembled memory block, or the name-unknown line). Mirrors the
 /// essentials of the frontend `buildSystemPrompt`.
@@ -1570,6 +1575,11 @@ async fn chat_completions(
             "model_not_found",
         );
     };
+
+    // A review is read by the model chosen for it, not the AI's own.
+    if let Some(model) = header_str(&headers, crate::review::PICK_HEADER).as_deref().and_then(crate::review::picked) {
+        ai.model = model;
+    }
 
     if ai.model.is_empty() {
         return err(

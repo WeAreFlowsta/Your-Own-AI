@@ -25,6 +25,7 @@ import {
   LuFolderOpen,
 } from "@qwikest/icons/lucide";
 import { useAiData } from "../contexts/AiDataContext";
+import { changedIn } from "./TurnChanges";
 import { AgentPermissionCard } from "./AgentPermissionCard";
 import { AgentDiffBlock } from "./AgentDiffBlock";
 import { ActionIcon, formatElapsed, iconForKind } from "./ActionIcon";
@@ -72,10 +73,6 @@ interface AgentWorkingBoxProps {
   durationMs?: number;
   /** The turn's token count, when known - shown on the pearl and summary. */
   tokens?: number;
-  /** Undo this turn's file changes (the last finished turn only). */
-  onUndoTurn$?: QRL<() => void>;
-  /** This turn's changes were undone - the summary says so instead of offering it. */
-  undone?: boolean;
   /** Live retry text ("Retrying (7/15) - context size exceeded..") - wins
    *  over everything on the pearl. */
   retryStatus?: string;
@@ -309,8 +306,6 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
     onPermissionRespond$,
     onPermissionOffscreen$,
     permissionBelow,
-    onUndoTurn$,
-    undone = false,
     headline,
     showChanges,
   }) => {
@@ -543,22 +538,7 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
       return ms >= 1000 ? formatElapsed(ms) : null;
     });
 
-    const changed = useComputed$(() => {
-      const files = new Set<string>();
-      let added = 0, removed = 0;
-      for (const item of log) {
-        if (item.type !== "action") continue;
-        const a = item.action;
-        if (a.diff) {
-          files.add(a.diff.path || a.toolCallId);
-          added += a.diff.added;
-          removed += a.diff.removed;
-        } else if ((a.icon ?? iconForKind(a.kind)) === "edit") {
-          for (const p of a.locations ?? []) files.add(p);
-        }
-      }
-      return { files: files.size, added, removed };
-    });
+    const changed = useComputed$(() => changedIn(log));
 
     const summary = useComputed$(() => summaryOf(log));
 
@@ -733,28 +713,6 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
             )}
           </div>
         </div>
-
-        {/* Undo: the whole turn's file changes back to how they were. */}
-        {!working && changed.value.files > 0 && (undone || onUndoTurn$) && (
-          <div class="mt-1.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
-            {undone ? (
-              <span>This turn's file changes were undone.</span>
-            ) : (
-              <button
-                type="button"
-                onClick$={() => onUndoTurn$?.()}
-                class="btn-liquid-metal btn-secondary-metal flex items-center gap-1.5 px-3 py-1 text-xs"
-                title="Put every file this turn changed back how it was"
-              >
-                <span class="shader-inner-fill" />
-                <span class="btn-content flex items-center gap-1.5">
-                  <LuRotateCcw class="h-3 w-3" />
-                  Undo this turn's changes
-                </span>
-              </button>
-            )}
-          </div>
-        )}
 
         {/* The story: speech and work in the order they happened. Detailed
             caps the height so the reply below stays in reach. */}

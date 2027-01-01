@@ -5,6 +5,7 @@
  * as living navigation.
  */
 import { v4 as uuidv4 } from "uuid";
+import { keptReview } from "./review";
 import { getConversations, getConversationsCached, getConversationTextPage, getCopyTranscript, readTranscript, tooLongFor, type ConversationText, type ConversationTextEntry } from "./holochainTranscripts";
 import type {
   HolochainConversation,
@@ -196,6 +197,7 @@ export async function loadConversationMessages(
           }
         : undefined,
       transcriptHash: e.hash,
+      review: keptReview(e.review),
       // The routing receipt comes back too: the entry's model field IS the
       // served model, and the reason rides provenance - so the Model button
       // works on resumed conversations exactly as it did live.

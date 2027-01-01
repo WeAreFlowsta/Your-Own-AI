@@ -15,6 +15,7 @@
  * the Sign It network.
  */
 import { markdownToPlainText } from "./plainText";
+import { keptReview, reviewLines } from "./review";
 import { invoke } from "@tauri-apps/api/core";
 import type { HolochainConversation, HolochainTranscriptEntry } from "../types";
 import { memoryLines, keptFromConversation, type KeptFrom } from "./exportMemoryLines";
@@ -160,6 +161,10 @@ export function conversationToMarkdown(
           }
           out.push("");
         }
+      }
+      const checked = keptReview(e.review);
+      if (checked) {
+        out.push(...reviewLines(checked), "");
       }
       // What memory gave this reply, and what was kept from the exchange.
       {
