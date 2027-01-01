@@ -23,7 +23,8 @@ const review = (over = {}) => ({
 const name = (m) => m.replace(".gguf", "");
 
 test("the title counts what was followed, and never says proven", () => {
-  assert.equal(reviewTitle(review()), "1 of 3 instructions followed");
+  assert.equal(reviewTitle(review()), "1 of 3 instructions followed, 1 could not be judged");
+  assert.equal(reviewTitle(review({ instructions: [c("x", "unclear"), c("y", "unclear")] })), "2 instructions could not be judged");
   assert.equal(reviewTitle(review({ instructions: [c("x", "followed")] })), "1 of 1 instruction followed");
   assert.equal(reviewTitle(review({ instructions: [] })), "1 mistake found");
   assert.equal(reviewTitle(review({ instructions: [], mistakes: [] })), "No mistakes found");
@@ -33,6 +34,7 @@ test("both models are named, and the same one is said to be the same", () => {
   assert.equal(reviewBy(review(), "Small.gguf", name), "Checked by Big. The work was done by Small.");
   assert.equal(reviewBy(review({ same: true }), "Big.gguf", name), "Checked by the same model, Big, in a fresh session.");
   assert.equal(reviewBy(review({ against: "AGENTS.md", by: { model: "online:sol-4", name: "Sol 4" }, did: { model: "online:grok-5", name: "Grok 5" } }), "online:grok-5", name), "Checked against AGENTS.md by Sol 4. The work was done by Grok 5.");
+  assert.equal(reviewBy(review({ small: true }), "", name), "Checked by Big. It is a small model, so it can miss things.");
   assert.equal(reviewBy(review(), "", name), "Checked by Big.", "a reply that never said who wrote it");
   assert.match(reviewBy(review({ by: { model: "online:x", name: "Sol" } }), "Small.gguf", name), /^Checked by Sol\./);
 });
@@ -61,7 +63,7 @@ test("what comes back from the records is shown when it can be read, and left ou
 
 test("an export holds the whole result", () => {
   const said = reviewLines({ review: review({ unread: ["big.json"] }), did: "online:sol" }).join("\n");
-  assert.match(said, /1 of 3 instructions followed\. Checked by Big\. The work was done by sol\./);
+  assert.match(said, /1 of 3 instructions followed, 1 could not be judged\. Checked by Big\. The work was done by sol\./);
   assert.match(said, /- Not followed: Add a test for every function\. addCoupon has no test\. \(src\/basket\.ts line 48\)/);
   assert.match(said, /- Followed: Use TypeScript\.\n- Mistake: The total is rounded twice\. \(src\/basket\.ts\)\n- Not read: big\.json/);
 });

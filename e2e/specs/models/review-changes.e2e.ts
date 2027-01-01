@@ -103,7 +103,7 @@ describe("another model checks what a turn changed", () => {
     await browser.pause(400);
     await shot("review-result-dark");
     await look("light");
-    expect(await text("review-title")).toMatch(/^\d of 2 instructions followed$/);
+    expect(await text("review-title")).toMatch(/^(\d of 2 instructions followed|2 instructions could not be judged)/);
     const models = (await invoke<{ name: string }[]>("list_local_models")).filter((m) => !/embed|bge-|mmproj/i.test(m.name));
     console.log(`e2e: ${models.length} chat model(s) here; ${await text("review-by")}`);
     if (models.length === 1) expect(await text("review-by")).toContain("the same model");
@@ -124,6 +124,7 @@ describe("another model checks what a turn changed", () => {
     await browser.url("tauri://localhost/conversations/");
     await (await q("conversations-open")).waitForClickable({ timeout: 60_000 });
     await click("conversations-open");
+    await click("conversation-open");
     await browser.waitUntil(async () => (await text("review-folded")).includes(title), { timeout: 120_000, interval: 1_000, timeoutMsg: "the result did not come back with the conversation" });
     await click("review-folded");
     expect(await text("review-by")).toMatch(/^Checked by /);

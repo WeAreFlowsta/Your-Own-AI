@@ -80,6 +80,9 @@ pub struct Review {
     /// The model that did the work.
     #[serde(default)]
     pub did: Option<Who>,
+    /// A model so small that it often sees no fault where there is one.
+    #[serde(default)]
+    pub small: bool,
     /// The file the instructions are in.
     #[serde(default)]
     pub against: Option<String>,
@@ -183,7 +186,7 @@ fn question(asked: &str, instructions: &[(usize, String)], part: &str) -> (Strin
              NUMBER | not followed | file:line | why, in one short sentence\n\
              NUMBER | could not tell | why, in one short sentence\n\n\
              Write \"not followed\" only when the changes you see go against it. An instruction the changes have nothing to do with is followed. One that cannot be judged by reading is \"could not tell\".\n\n\
-             Then, for every real mistake in the changes (something that will not work, gives a wrong result, or is not what the person asked for; not matters of taste), one line:\n\
+             Then, for every real mistake in the changes (something that will not work, gives a wrong result, or is not what the person asked for; not matters of taste, and not what an instruction above already says), one line:\n\
              mistake | file:line | what is wrong, in one short sentence\n\n\
              Write these lines and nothing else.",
         );
@@ -198,6 +201,83 @@ fn question(asked: &str, instructions: &[(usize, String)], part: &str) -> (Strin
     }
     told.push_str(&format!("The changes:\n{part}"));
     (ask, told)
+}
+
+// The same question to a model on this computer. A small one mixes the
+// numbers up when it writes lines of its own (2026: a 3B model gave one
+// instruction's verdict to another), so the engine holds its answer to a
+// shape: each instruction by name, what the lines show, then the verdict.
+// Measured 2027-01-01, 18 verdicts over six changes: 3B 17, 4B 15, 2B 11.
+
+const SHOWS: &str = "what_the_changed_lines_show";
+const APART: &str = "has nothing to do with it";
+
+fn held_question(asked: &str, instructions: &[(usize, String)], part: &str) -> (String, String) {
+    let (_, told) = question(asked, instructions, part);
+    let mut ask = String::from("You check the work another AI did in a project. Below is what the person asked for, and every change that was made. Lines with + are new, lines with - are gone, the others are around them. Judge only what you see.\n\n");
+    if !instructions.is_empty() {
+        ask.push_str(&format!(
+            "The project has instructions. Take them one at a time, each by itself. First say in one short sentence what the changed lines show about it, then give your verdict:\n\
+             - \"not followed\": a changed line goes against it, or something it asks for is missing. Also when the person's own request led to that.\n\
+             - \"followed\": changed lines are about it, and keep to it.\n\
+             - \"{APART}\": the changes touch nothing it speaks of.\n\
+             - \"could not tell\": it is about these changes, but reading them is not enough to know.\n\nThen list"
+        ));
+    } else {
+        ask.push_str("List");
+    }
+    ask.push_str(" the real mistakes in the changes: something that will not work, gives a wrong result, or is not what the person asked for. Not matters of taste. Often there are none.");
+    if !instructions.is_empty() {
+        ask.push_str(" With each, the number of the instruction that already says so, or 0.");
+    }
+    (ask, told)
+}
+
+/// The shape of that answer, as a JSON schema.
+fn held_shape(instructions: &[(usize, String)]) -> Value {
+    let words = |most: usize| json!({ "type": "string", "maxLength": most });
+    let (mut props, mut names, mut numbers) = (serde_json::Map::new(), Vec::new(), vec![0]);
+    for (n, text) in instructions {
+        let start: String = text.trim().replace('\n', " ").chars().take(90).collect();
+        let of = json!({ "instruction": { "const": start }, SHOWS: words(220), "verdict": { "enum": ["not followed", "followed", APART, "could not tell"] }, "file": words(160), "line": { "type": "integer" } });
+        props.insert(n.to_string(), json!({ "type": "object", "properties": of, "required": ["instruction", SHOWS, "verdict", "file", "line"], "additionalProperties": false }));
+        names.push(n.to_string());
+        numbers.push(*n);
+    }
+    let of = json!({ "wrong": words(220), "file": words(160), "line": { "type": "integer" }, "instruction": { "enum": numbers } });
+    props.insert("mistakes".into(), json!({ "type": "array", "maxItems": 6, "items": { "type": "object", "properties": of, "required": ["wrong", "file", "line", "instruction"], "additionalProperties": false } }));
+    names.push("mistakes".into());
+    json!({ "type": "object", "properties": props, "required": names, "additionalProperties": false })
+}
+
+/// None: it is not in that shape (an engine that does not hold to one).
+fn read_held(reply: &str, files: &[String]) -> Option<Answer> {
+    let reply = reply.rsplit_once("</think>").map_or(reply, |(_, r)| r);
+    let got: Value = serde_json::from_str(reply.get(reply.find('{')?..=reply.rfind('}')?)?).ok()?;
+    let place = |v: &Value| {
+        let line = v.get("line").and_then(Value::as_u64).filter(|l| *l > 0).map(|l| l as usize);
+        place_of(v.get("file")?.as_str()?, files).map(|p| Place { line: line.or(p.line), ..p })
+    };
+    let said = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    let mut out = Answer::default();
+    for (n, v) in got.as_object()?.iter().filter_map(|(k, v)| Some((k.parse::<usize>().ok()?, v))) {
+        let why = said(v, SHOWS);
+        let one = match said(v, "verdict").as_str() {
+            "not followed" if !why.is_empty() => (Verdict::NotFollowed, why, place(v)),
+            "followed" | APART => (Verdict::Followed, String::new(), None),
+            _ => (Verdict::Unclear, why, None),
+        };
+        out.verdicts.insert(n, one);
+    }
+    for m in got.get("mistakes").and_then(Value::as_array).into_iter().flatten() {
+        // What an instruction above already says is not said twice.
+        let told = m.get("instruction").and_then(Value::as_u64).and_then(|n| out.verdicts.get(&(n as usize))).is_some_and(|v| v.0 == Verdict::NotFollowed);
+        let what = said(m, "wrong");
+        if !told && !what.is_empty() {
+            out.mistakes.push(Mistake { what, place: place(m) });
+        }
+    }
+    Some(out)
 }
 
 // ---- the answer ----
@@ -442,6 +522,7 @@ async fn check(
     let of = cut.len() * groups.len();
     let started = std::time::Instant::now();
     log::info!("[review] {} change(s) in {files} file(s) against {} instruction(s), by '{}' in {of} call(s)", hunks.len(), instructions.len(), by.model);
+    let at_home = by.model.ends_with(".gguf");
     let pick = Pick::of(&by.model);
     let client = reqwest::Client::builder().timeout(LONGEST).build().map_err(|e| e.to_string())?;
     let run = async {
@@ -449,9 +530,26 @@ async fn check(
         for (names, part) in &cut {
             for group in &groups {
                 let _ = app.emit("review-progress", Step { files, instructions: instructions.len(), by: by.clone(), done: answers.len(), of });
-                let (ask, told) = question(&asked, group, part);
-                let text = call(&client, &ai, &pick.0, &ask, &told, reply).await?;
-                answers.push(read_answer(&text, names));
+                let held = if at_home {
+                    let (ask, told) = held_question(&asked, group, part);
+                    // The shape is refused by some engines; the lines are for those.
+                    match call(&client, &ai, &pick.0, &ask, &told, reply, Some((&by.model, held_shape(group)))).await {
+                        Ok(text) => read_held(&text, names),
+                        Err(e) => {
+                            log::warn!("[review] the engine did not take the answer's shape: {e}");
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                answers.push(match held {
+                    Some(a) => a,
+                    None => {
+                        let (ask, told) = question(&asked, group, part);
+                        read_answer(&call(&client, &ai, &pick.0, &ask, &told, reply, None).await?, names)
+                    }
+                });
             }
         }
         Ok::<_, String>(answers)
@@ -465,10 +563,23 @@ async fn check(
     let count = |v| instructions.iter().filter(|c| c.verdict == v).count();
     log::info!("[review] done in {} s: {} followed, {} not, {} unclear, {} mistake(s)", started.elapsed().as_secs(), count(Verdict::Followed), count(Verdict::NotFollowed), count(Verdict::Unclear), mistakes.len());
     let did = Who { name: crate::router::online_name(&app, &did.model).await, model: did.model };
-    Ok(Review { at: crate::memory_rows::now_ms(), same: by.model == did.model, by, did: Some(did), against, files, instructions, mistakes, unread })
+    let small = at_home && (0.1..3.0).contains(&crate::router::params_b_in_name(&by.model));
+    Ok(Review { at: crate::memory_rows::now_ms(), same: by.model == did.model, by, small, did: Some(did), against, files, instructions, mistakes, unread })
 }
 
-async fn call(client: &reqwest::Client, ai: &str, token: &str, ask: &str, told: &str, reply: u64) -> Result<String, String> {
+/// `held`: the model on this computer that answers, and the shape of its answer.
+async fn call(client: &reqwest::Client, ai: &str, token: &str, ask: &str, told: &str, reply: u64, held: Option<(&str, Value)>) -> Result<String, String> {
+    let mut body = json!({
+        "model": format!("{ai}:plan"),
+        "messages": [{"role": "system", "content": ask}, {"role": "user", "content": told}],
+        "temperature": 0.1,
+        "max_tokens": reply,
+        "stream": false,
+    });
+    if let Some((model, shape)) = held {
+        body["response_format"] = json!({ "type": "json_schema", "json_schema": { "name": "check", "strict": true, "schema": shape } });
+        crate::llm::apply_no_think_here(&mut body, model);
+    }
     let mut last = String::new();
     // An engine that had to start again answers the second time.
     for _ in 0..2 {
@@ -477,13 +588,7 @@ async fn call(client: &reqwest::Client, ai: &str, token: &str, ask: &str, told: 
             .header("X-Your-Own-AI-Record", "off")
             .header("X-Your-Own-AI-Memory", "off")
             .header(PICK_HEADER, token)
-            .json(&json!({
-                "model": format!("{ai}:plan"),
-                "messages": [{"role": "system", "content": ask}, {"role": "user", "content": told}],
-                "temperature": 0.1,
-                "max_tokens": reply,
-                "stream": false,
-            }))
+            .json(&body)
             .send()
             .await
             .map_err(|e| {
@@ -559,6 +664,40 @@ mod tests {
         assert_eq!(a.verdicts[&5].0, Verdict::Unclear, "no reason given");
         assert_eq!(a.mistakes.len(), 2);
         assert_eq!(a.mistakes[1], Mistake { what: "made up".into(), place: None }, "a file this turn did not change is not named");
+    }
+
+    #[test]
+    fn an_answer_in_the_held_shape_is_read_by_instruction() {
+        let f = files(&["src/a.ts"]);
+        let text = json!({
+            "1": {"instruction": "No any.", SHOWS: "Line 3 types a as any.", "verdict": "not followed", "file": "src/a.ts", "line": 3},
+            "2": {"instruction": "Dates day first.", SHOWS: "No dates.", "verdict": APART, "file": "", "line": 0},
+            "3": {"instruction": "Works on a phone.", SHOWS: "Needs a phone.", "verdict": "could not tell", "file": "", "line": 0},
+            "mistakes": [
+                {"wrong": "any is used", "file": "src/a.ts", "line": 3, "instruction": 1},
+                {"wrong": "It subtracts.", "file": "a.ts", "line": 4, "instruction": 0},
+                {"wrong": "A date is missing.", "file": "", "line": 0, "instruction": 2}
+            ]
+        })
+        .to_string();
+        let a = read_held(&text, &f).unwrap();
+        assert_eq!(a.verdicts[&1], (Verdict::NotFollowed, "Line 3 types a as any.".into(), Some(Place { file: "src/a.ts".into(), line: Some(3) })));
+        assert_eq!((a.verdicts[&2].0, a.verdicts[&3].0), (Verdict::Followed, Verdict::Unclear));
+        assert_eq!(a.mistakes.iter().map(|m| m.what.as_str()).collect::<Vec<_>>(), ["It subtracts.", "A date is missing."], "said once");
+        assert_eq!(a.mistakes[0].place, Some(Place { file: "src/a.ts".into(), line: Some(4) }));
+        assert!(read_held("1 | followed", &f).is_none() && read_held("", &f).is_none() && read_held("} {", &f).is_none());
+    }
+
+    #[test]
+    fn the_shape_names_every_instruction_by_its_own_number() {
+        let of = vec![(11, "Use \"quotes\"\nand é".to_string()), (12, "x".repeat(300))];
+        let shape = held_shape(&of);
+        assert_eq!(shape["required"], json!(["11", "12", "mistakes"]));
+        assert_eq!(shape.pointer("/properties/11/properties/instruction/const"), Some(&json!("Use \"quotes\" and é")));
+        assert_eq!(shape.pointer("/properties/12/properties/instruction/const").and_then(Value::as_str).map(str::len), Some(90));
+        assert_eq!(shape.pointer("/properties/mistakes/items/properties/instruction/enum"), Some(&json!([0, 11, 12])));
+        assert_eq!(held_shape(&[])["required"], json!(["mistakes"]));
+        assert!(!held_question("x", &[], "y").0.contains("instruction"));
     }
 
     #[test]

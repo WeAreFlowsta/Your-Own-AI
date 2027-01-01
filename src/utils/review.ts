@@ -27,6 +27,8 @@ export interface Review {
   same: boolean;
   /** The model that did the work, with its name. */
   did?: ReviewWho | null;
+  /** So small a model that it can see no fault where there is one. */
+  small?: boolean;
   /** The file the instructions are in. */
   against?: string | null;
   files: number;
@@ -138,15 +140,18 @@ export function reviewTitle(r: Review): string {
   const all = r.instructions.length;
   if (!all) return r.mistakes.length ? `${many(r.mistakes.length, "mistake")} found` : "No mistakes found";
   const followed = r.instructions.filter((c) => c.verdict === "followed").length;
-  return `${followed} of ${many(all, "instruction")} followed`;
+  const unclear = r.instructions.filter((c) => c.verdict === "unclear").length;
+  if (unclear === all) return `${many(all, "instruction")} could not be judged`;
+  return `${followed} of ${many(all, "instruction")} followed${unclear ? `, ${unclear} could not be judged` : ""}`;
 }
 
 export function reviewBy(r: Review, did: string, nameOf: (model: string) => string): string {
   const by = r.by.name ?? nameOf(r.by.model);
   const against = r.against ? ` against ${r.against}` : "";
-  if (r.same) return `Checked${against} by the same model, ${by}, in a fresh session.`;
+  const misses = r.small ? " It is a small model, so it can miss things." : "";
+  if (r.same) return `Checked${against} by the same model, ${by}, in a fresh session.${misses}`;
   const worker = r.did?.name ?? (did ? nameOf(did) : "");
-  return `Checked${against} by ${by}.${worker ? ` The work was done by ${worker}.` : ""}`;
+  return `Checked${against} by ${by}.${worker ? ` The work was done by ${worker}.` : ""}${misses}`;
 }
 
 export function runningLine(s: ReviewStep | null, nameOf: (model: string) => string): string {
