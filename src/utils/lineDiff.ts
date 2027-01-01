@@ -107,18 +107,22 @@ function rawRows(oldLines: string[], newLines: string[]): DiffLine[] {
   return rows;
 }
 
+/** A text with nothing in it has no lines, not one empty one. */
+const linesOf = (text: string): string[] => (text === "" ? [] : text.split("\n"));
+
 /** Diff old → new, folding long unchanged stretches into "…" gap rows. */
 export function computeLineDiff(oldText: string | null, newText: string): LineDiff {
-  const newLines = newText.split("\n");
-  if (oldText == null) {
-    // New file: everything is an addition.
+  if (!oldText) {
+    // New file, or an empty one: everything is an addition. The line end
+    // that closes the last line begins no other.
+    const newLines = linesOf(newText.replace(/\n$/, ""));
     return {
       lines: newLines.map((text) => ({ sign: "+" as const, text })),
       added: newLines.length,
       removed: 0,
     };
   }
-  const rows = rawRows(oldText.split("\n"), newLines);
+  const rows = rawRows(linesOf(oldText), linesOf(newText));
   const added = rows.filter((r) => r.sign === "+").length;
   const removed = rows.filter((r) => r.sign === "-").length;
 

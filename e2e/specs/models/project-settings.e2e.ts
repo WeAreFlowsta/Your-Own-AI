@@ -215,6 +215,8 @@ describe("a project's settings and instructions", () => {
     await browser.waitUntil(async () => (await rows("settings-project")).some((r) => r.includes(LEAF)), { timeout: 60_000, timeoutMsg: "the project was not listed" });
     await browser.waitUntil(async () => (await rows("settings-project-elsewhere")).some((r) => r.includes("family-history") && r.includes("Choose its folder")), { timeout: 60_000, timeoutMsg: "the project of another device was not named" });
     expect((await rows("settings-project-elsewhere")).some((r) => r.includes(LEAF))).toBe(false);
+    // The app's own loading screen stands over the page for a moment.
+    await browser.waitUntil(async () => !(await browser.execute(() => document.body.innerText.includes("Loading your AIs"))), { timeout: 30_000, timeoutMsg: "the loading screen stayed" });
     await browser.execute(() => document.getElementById("settings-projects")?.scrollIntoView());
     await shot("settings-projects");
     await invoke("set_project_choice", { project, choice: "name", value: null });

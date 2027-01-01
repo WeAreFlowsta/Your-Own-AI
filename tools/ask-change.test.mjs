@@ -37,3 +37,13 @@ test("anything that is not a replacement is left alone", () => {
 test("a replacement with no file named still shows its change", () => {
   assert.deepEqual(askedChange({ old_string: "a", new_string: "b" }), { path: "", oldText: "a", newText: "b" });
 });
+
+test("a new file takes nothing out, and its last line end is no line", () => {
+  for (const was of [null, ""]) {
+    const diff = computeLineDiff(was, "hi\n");
+    assert.deepEqual(diff, { lines: [{ sign: "+", text: "hi" }], added: 1, removed: 0 });
+  }
+  const emptied = computeLineDiff("a\nb", "");
+  assert.equal(emptied.added, 0);
+  assert.equal(emptied.removed, 2);
+});
