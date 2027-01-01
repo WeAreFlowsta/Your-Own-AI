@@ -17,7 +17,7 @@ import { AgentDiffBlock } from "./AgentDiffBlock";
 import type { AgentPermission } from "../types";
 import { alwaysTick } from "../utils/alwaysLabel";
 import { nextTimeOptions, wantsTo, type NextTime } from "../utils/projectAsks";
-import { notInProject, pathsOf, sayCommand, sayEdit, sayPage, type Found, type Place, type Said } from "../utils/requestWords";
+import { notInProject, pathsOf, sayCommand, sayEdit, sayPage, visible, type Found, type Place, type Said } from "../utils/requestWords";
 import { NextTimeMenu } from "./NextTimeMenu";
 
 interface AgentPermissionCardProps {
@@ -217,7 +217,7 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
           )}
           {(permission.command || permission.page || permission.detail) && (
             <pre class={`${box} ${permission.command || permission.page ? "break-all" : "break-words"}`} data-testid="permission-exact">
-              {permission.command || permission.page || permission.detail}
+              {visible(permission.command || permission.page || permission.detail || "")}
             </pre>
           )}
 

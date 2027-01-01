@@ -2,38 +2,30 @@
  * What a permission request will do, in plain words.
  *
  * Worked out here from the request itself: never from what the AI says about
- * it, and never by a model. The reading is strict. A command, or a part of
- * one, that is not understood is said to be so, and no sentence reassures
+ * it, and never by a model. The reading is strict (shellRead.ts takes a
+ * command apart, commandMeaning.ts knows the programs). A command, or a part
+ * of one, that is not understood is said to be so, and no sentence reassures
  * about a command that was only partly read.
  *
  * Names out of the request (files, sites, packages) are parts of their own,
  * shown in bold and cleaned (`name`), so a name cannot pass as our sentence.
+ * A file is named by the place it leads to, not by how the way is written.
  */
-export type Part = string | { name: string };
+import { asksForAdmin, meaning, movesAway, type Bit, type Care, type Icon, type Step } from "./commandMeaning.ts";
+import { HIDDEN, hostOf, stepsOf } from "./shellRead.ts";
 
-/** Why a person may want to look twice. In the order they are said. */
-export type Care = "admin" | "sent" | "gone" | "outside" | "computer" | "unknown";
+export { hostOf, stepsOf };
+
+export type Part = string | { name: string };
 
 export interface Said {
   title: string;
   does: Part[];
   warn?: string;
   /** What kind of thing it is, for the picture beside the title. */
-  icon: "run" | "edit" | "delete" | "web" | "install" | "read" | "move";
+  icon: Icon;
   /** All of it was understood: the sentence can stand for the request. */
   read: boolean;
-}
-
-interface Step {
-  title: string;
-  /** Reads after "It": "deletes ..". */
-  does: Part[];
-  care?: Care[];
-  icon?: Said["icon"];
-  /** Paths it touches, as written. */
-  paths?: string[];
-  /** Only looks. */
-  reads?: boolean;
 }
 
 /** What the disk says about a path (`request_look.rs`). */
@@ -63,14 +55,14 @@ export interface Place {
 const MAX_NAME = 60;
 const MAX_STEPS = 5;
 
-// Control characters, and the marks that turn the direction of text or take no room.
-// eslint-disable-next-line no-control-regex
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
-
+/** Cut in the middle: where a path ends says as much as where it begins. */
 export function name(text: string): { name: string } {
   const t = text.replace(HIDDEN, "").replace(/\s+/g, " ").trim();
-  return { name: t.length > MAX_NAME ? `${t.slice(0, MAX_NAME - 1).trimEnd()}…` : t };
+  return { name: t.length > MAX_NAME ? `${t.slice(0, 29).trimEnd()}…${t.slice(-(MAX_NAME - 30)).trimStart()}` : t };
 }
+
+/** The exact request, with what would not show made visible. */
+export const visible = (text: string): string => text.replace(HIDDEN, (c) => (c === "\n" || c === "\t" || c === "\ufe0f" ? c : `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`));
 
 /** "a", "a and b", "a, b and 3 more". */
 function list(items: string[], most = 3): Part[] {
@@ -83,151 +75,6 @@ function list(items: string[], most = 3): Part[] {
   });
   if (more) out.push(` and ${more} more`);
   return out;
-}
-
-// ---------------------------------------------------------------- reading it
-
-interface Piece {
-  words: string[];
-  /** `> file`, and `>> file`, which keeps what is there. */
-  writes: { path: string; more: boolean }[];
-  /** A text in the command itself is handed to it (`<<'EOF'`). */
-  text: boolean;
-  /** What a pipe hands on to the next. */
-  piped: boolean;
-}
-
-/** Stands where a text in the command was; no command holds it. */
-const TEXT = "\ue000";
-
-/** The texts in a command (`<<'EOF' .. EOF`) taken out, their place marked.
- *  Nothing when one has no end, or could run something itself. */
-function withoutTexts(line: string): string | undefined {
-  if (line.includes(TEXT)) return undefined;
-  const lines = line.split(/\r?\n/);
-  const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const at = /<<(-?)[ \t]*(?:'([A-Za-z_]\w*)'|"([A-Za-z_]\w*)"|([A-Za-z_]\w*))/.exec(lines[i]);
-    if (!at) {
-      out.push(lines[i]);
-      continue;
-    }
-    const rest = lines[i].slice(at.index + at[0].length);
-    if (rest.includes("<<")) return undefined;
-    const end = at[2] ?? at[3] ?? at[4];
-    const from = i + 1;
-    for (i++; i < lines.length && (at[1] ? lines[i].replace(/^\t+/, "") : lines[i]) !== end; i++);
-    if (i >= lines.length) return undefined;
-    if (at[4] && /[$`]/.test(lines.slice(from, i).join("\n"))) return undefined;
-    out.push(`${lines[from - 1].slice(0, at.index)} ${TEXT} ${rest}`);
-  }
-  return out.join("\n");
-}
-
-const LOOP = /(^|[;\n&][ \t]*)for[ \t]+([A-Za-z_]\w*)[ \t]+in[ \t]+([\w./*?~@%+,:= \t-]+?)[ \t]*[;\n]\s*do\s+([\s\S]*?)[;\n]\s*done(?=[ \t]*(?:$|[;\n&]))/;
-
-/** A plain loop over named files, as its steps done to all of them. One with
- *  anything more to it stays as it is, and is not read. */
-function withoutLoops(text: string): string {
-  let out = text;
-  for (let n = 0; n < 5; n++) {
-    const m = LOOP.exec(out);
-    if (!m) break;
-    const [all, before, item, files, body] = m;
-    if (new RegExp(`\\b(for|while|until|if|case|select|do|done)\\b|\\b${item}=`).test(body)) break;
-    const each = new RegExp(`(^|\\s)(?:"\\$${item}"|"\\$\\{${item}\\}"|\\$${item}|\\$\\{${item}\\})(?=\\s|$|;)`, "g");
-    out = out.slice(0, m.index) + before + body.replace(each, (_, space) => space + files.trim()) + out.slice(m.index + all.length);
-  }
-  return out;
-}
-
-/** A command line as its steps, or nothing when it holds anything this does
- *  not read: a variable, a command inside a command, a script. */
-export function stepsOf(line: string): Piece[] | undefined {
-  const bare = withoutTexts(line);
-  if (bare === undefined) return undefined;
-  const text = withoutLoops(bare.replace(/\\\r?\n/g, " "));
-  const out: Piece[] = [];
-  let more = false;
-  let words: string[] = [];
-  let writes: Piece["writes"] = [];
-  let word: string | undefined;
-  let into = false;
-  const endWord = () => {
-    if (word === undefined) return;
-    if (into) writes.push({ path: word, more });
-    else words.push(word);
-    into = false;
-    word = undefined;
-  };
-  const endStep = (piped: boolean): boolean => {
-    endWord();
-    if (into) return false;
-    if (words.length || writes.length) out.push({ words: words.filter((w) => w !== TEXT), writes, piped, text: words.includes(TEXT) });
-    else if (piped) return false;
-    words = [];
-    writes = [];
-    return true;
-  };
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === "'") {
-      const end = text.indexOf("'", i + 1);
-      if (end < 0) return undefined;
-      word = (word ?? "") + text.slice(i + 1, end);
-      i = end;
-    } else if (c === '"') {
-      let s = "";
-      for (i++; i < text.length && text[i] !== '"'; i++) {
-        if (text[i] === "$" || text[i] === "`") return undefined;
-        if (text[i] === "\\" && /["\\$`]/.test(text[i + 1] ?? "")) i++;
-        s += text[i];
-      }
-      if (i >= text.length) return undefined;
-      word = (word ?? "") + s;
-    } else if (c === "\\") {
-      // A Windows path keeps its backslashes; before a space or a mark it hides one.
-      if (/[\s'"\\$`&|;<>()*?]/.test(text[i + 1] ?? "")) word = (word ?? "") + text[++i];
-      else word = (word ?? "") + c;
-    } else if (c === "$" || c === "`" || c === "(" || c === ")" || c === "{" || c === "}") {
-      return undefined;
-    } else if (c === "#" && word === undefined) {
-      while (i + 1 < text.length && text[i + 1] !== "\n") i++;
-    } else if (c === "<") {
-      return undefined;
-    } else if (c === ">") {
-      // `2>&1`, `2>/dev/null`: where messages go is not news.
-      const quiet = /^>{1,2}(?:&[12]|\s*\/dev\/null)(?=\s|$|[;&|])/.exec(text.slice(i));
-      if (quiet) {
-        if (word !== undefined && /^[12&]$/.test(word)) word = undefined;
-        endWord();
-        i += quiet[0].length - 1;
-        continue;
-      }
-      if (word !== undefined && /^\d$/.test(word)) word = undefined;
-      endWord();
-      if (into) return undefined;
-      into = true;
-      more = text[i + 1] === ">";
-      if (more) i++;
-    } else if (c === "&") {
-      if (text[i + 1] === "&") i++;
-      else if (text[i + 1] === ">") return undefined;
-      if (!endStep(false)) return undefined;
-    } else if (c === "|") {
-      const or = text[i + 1] === "|";
-      if (or) i++;
-      if (!endStep(!or)) return undefined;
-    } else if (c === ";" || c === "\n") {
-      if (!endStep(false)) return undefined;
-    } else if (/\s/.test(c)) {
-      endWord();
-    } else {
-      word = (word ?? "") + c;
-    }
-  }
-  if (!endStep(false)) return undefined;
-  return out.length && !out[out.length - 1].piped ? out : undefined;
 }
 
 // ---------------------------------------------------------------- where it is
@@ -257,7 +104,8 @@ export function placed(path: string, at: Place, from: string | undefined = ""): 
   if (/^~(\/|$)/.test(p)) {
     if (!home) return { shown: p, outside: true };
     whole = tidy(home + p.slice(1));
-  } else if (p.startsWith("/") || /^[a-z]:/i.test(p)) whole = tidy(p);
+  } else if (p.startsWith("~")) return { shown: p, outside: true };
+  else if (p.startsWith("/") || /^[a-z]:/i.test(p)) whole = tidy(p);
   else {
     if (from === undefined) return { shown: p, outside: true };
     const inside = tidy(`${from}/${p}`.replace(/^\/+/, ""));
@@ -272,224 +120,27 @@ export function placed(path: string, at: Place, from: string | undefined = ""): 
   return { shown: whole, outside: true };
 }
 
-// ------------------------------------------------------------- what it means
-
-const isFlag = (w: string) => /^-/.test(w) && w !== "-";
-const plain = (args: string[]) => args.filter((a) => !isFlag(a));
-const has = (args: string[], short: string, ...long: string[]) => args.some((a) => long.some((l) => a === l || a.startsWith(`${l}=`)) || (!!short && /^-[a-zA-Z]+$/.test(a) && a.includes(short)));
-
-const LOOK = new Set(["ls", "cat", "head", "tail", "wc", "grep", "rg", "pwd", "which", "file", "stat", "du", "df", "tree", "sort", "uniq", "cut", "diff", "less", "more", "nl", "basename", "dirname", "realpath", "whoami", "date", "uname", "dir", "type", "jq", "column", "true"]);
-const SHELLS = /^(bash|sh|zsh|dash|fish|pwsh|powershell|cmd)(\.exe)?$/;
-const RUNNERS = /^(python[\d.]*|py|node|nodejs|deno|bun|ruby|perl|php|lua|Rscript)(\.exe)?$/;
-
-const RUN = "run a command";
-const unknown = (words: string[]): Step => ({ title: "run a program", does: ["runs the program ", name(words[0].split(/[\\/]/).pop() ?? words[0])], care: ["unknown"] });
-const project = (does: Part[], title = RUN): Step => ({ title, does });
-
-function installs(packages: string[], everywhere: boolean): Step {
-  const what: Part[] = packages.length ? [...list(packages)] : ["the packages this project lists"];
-  return {
-    title: "install software",
-    icon: "install",
-    does: ["downloads ", ...what, everywhere ? " from the internet and installs it on this computer" : packages.length ? ` from the internet and adds ${packages.length > 1 ? "them" : "it"} to this project` : " from the internet"],
-    care: everywhere ? ["computer"] : undefined,
-  };
-}
-
-function git(args: string[]): Step | undefined {
-  if (args.some((a) => a === "-C" || a === "-c" || a.startsWith("--git-dir") || a.startsWith("--work-tree"))) return undefined;
-  const [sub, ...rest] = args;
-  const names = plain(rest);
-  switch (sub) {
-    case "status": case "log": case "diff": case "show": case "blame": case "rev-parse": case "ls-files": case "describe": case "shortlog":
-      return { title: "look at the project's history", icon: "read", does: ["looks at this project's git history"], reads: true };
-    case "branch": case "tag": case "remote": case "stash":
-      return names.length || rest.some(isFlag) ? undefined : { title: "look at the project's history", icon: "read", does: ["looks at this project's git history"], reads: true };
-    case "init": return project(["starts a git history for this project, on this computer"]);
-    case "add": return project(["marks changed files to be saved in git"]);
-    case "commit": return project(["saves the changes in this project's git history, on this computer"], "save changes in git");
-    case "push":
-      return { title: "publish code", icon: "web", does: ["sends this project's saved changes to ", name(names[0] ?? "its online copy"), ...(has(rest, "f", "--force", "--force-with-lease") ? [", writing over what is there"] : [])], care: ["sent"] };
-    case "pull": case "fetch": return { title: "get changes from the internet", icon: "web", does: ["gets the newest changes of this project from ", name(names[0] ?? "its online copy")] };
-    case "clone": {
-      const host = hostOf(names[0] ?? "");
-      return { title: "download a project", icon: "web", does: ["downloads a project from ", name(host ?? names[0] ?? "the internet")], paths: names[1] ? [names[1]] : undefined };
-    }
-    case "rm": return deletes(names, has(rest, "r"));
-    case "clean": return { title: "delete files", icon: "delete", does: ["deletes files in this project that git does not know"], care: ["gone"] };
-    case "reset": return has(rest, "", "--hard") ? { title: "throw away changes", icon: "delete", does: ["throws away changes that were not saved in git"], care: ["gone"] } : undefined;
-    case "restore": return { title: "throw away changes", icon: "delete", does: ["puts ", ...(names.length ? list(names) : ["files"]), " back as git last saved them, without the changes made since"], care: ["gone"] };
-    default: return undefined;
-  }
-}
-
-const deletes = (paths: string[], folders: boolean): Step | undefined =>
-  paths.length ? { title: "delete files", icon: "delete", does: [folders && paths.length === 1 ? "deletes the folder " : "deletes ", ...list(paths)], care: ["gone"], paths } : undefined;
-
-export function hostOf(url: string): string | undefined {
-  const m = /^(?:https?|ssh|git|ftp):\/\/(?:[^/@\s]*@)?([a-z0-9.-]+)(?::\d+)?(?:[/?#]|$)/i.exec(url) ?? /^[a-z0-9_-]+@([a-z0-9.-]+):/i.exec(url);
-  return m?.[1].toLowerCase().replace(/^www\./, "");
-}
-
-const onThisComputer = (host: string) => /^(localhost|127(\.\d+){3}|0\.0\.0\.0)$/.test(host);
-
-/** curl and wget. Anything that could send something out and is not
- *  understood counts as sending. */
-function fetches(prog: string, args: string[]): Step | undefined {
-  const urls: string[] = [];
-  const sent: string[] = [];
-  const saved: string[] = [];
-  let sends = false;
-  let keeps = prog === "wget";
-  const takes = /^(-H|--header|-A|--user-agent|-m|--max-time|--connect-timeout|--retry|-e|--referer|-w|--write-out|--timeout|-t|--tries|-T)$/;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    const [flag, joined] = /^--[^=]+=/.test(a) ? [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)] : [a, undefined];
-    const value = () => joined ?? args[++i] ?? "";
-    if (/^(-d|--data|--data-raw|--data-binary|--data-urlencode|--json|-F|--form|--upload-file|--post-data|--post-file|--body-data|--body-file)$/.test(flag) || (prog === "curl" && flag === "-T")) {
-      sends = true;
-      const v = value();
-      const file = /(?:^|=)@([^;]+)/.exec(v)?.[1] ?? (/^(-T|--upload-file|--post-file|--body-file)$/.test(flag) ? v : undefined);
-      if (file && file !== "-") sent.push(file);
-    } else if (/^(-X|--request|--method)$/.test(flag)) {
-      if (!/^(GET|HEAD)$/i.test(value())) sends = true;
-    } else if (/^(-o|--output|-O|--output-document)$/.test(flag) && !(prog === "curl" && flag === "-O")) {
-      keeps = true;
-      const v = value();
-      if (v !== "-" && v !== "/dev/null") saved.push(v);
-      else keeps = false;
-    } else if (flag === "-O" || flag === "--remote-name") keeps = true;
-    else if (takes.test(flag)) value();
-    else if (isFlag(a)) {
-      // Joined short flags and the harmless long ones; any other is not read.
-      if (!/^-[sSLfkIvqgcn#46]+[oO]?$|^--(silent|show-error|location|fail|insecure|head|compressed|quiet|no-verbose|no-check-certificate|ipv4|ipv6|progress-bar)$/.test(a)) return undefined;
-      if (/o$/.test(a)) { keeps = true; saved.push(args[++i] ?? ""); } else if (/O$/.test(a)) keeps = true;
-    } else urls.push(a);
-  }
-  const hosts = urls.map(hostOf);
-  if (!urls.length || hosts.some((h) => !h)) return undefined;
-  const sites = [...new Set(hosts as string[])];
-  if (sites.every(onThisComputer) && !saved.length) return { title: "check something on this computer", icon: "web", does: ["asks a program that runs on this computer, at ", ...list(sites)] };
-  if (sends) return { title: sent.length ? "send a file" : "send something out", icon: "web", does: ["sends ", ...(sent.length ? list(sent) : ["what is in the command below"]), " to ", ...list(sites)], care: ["sent"], paths: sent };
-  if (keeps) return { title: "download a file", icon: "web", does: ["downloads ", urls.length > 1 ? `${urls.length} files` : "a file", " from ", ...list(sites), ...(saved.length ? [" and saves it as ", ...list(saved)] : [])], paths: saved };
-  return { title: "read a web page", icon: "web", does: ["opens ", urls.length > 1 ? `${urls.length} pages` : "one page", " on ", ...list(sites), " and reads it"], reads: true };
-}
-
-function meaning(words: string[]): Step {
-  let w = words;
-  // NAME=value in front of a command.
-  while (w.length && /^[A-Za-z_]\w*=/.test(w[0])) w = w.slice(1);
-  if (!w.length) return { title: RUN, does: ["sets a value for the next command"], reads: true };
-  const prog = w[0].split(/[\\/]/).pop()!.replace(/\.exe$/i, "");
-  const args = w.slice(1);
-  const names = plain(args);
-  if (prog === "sudo" || prog === "doas") {
-    if (!names.length || isFlag(args[0])) return { ...unknown(w), care: ["admin", "unknown"] };
-    const inner = meaning(args);
-    return { ...inner, reads: false, care: ["admin", ...(inner.care ?? [])] };
-  }
-  // A program given by its path is that file, whatever it is called.
-  if (/[\\/]/.test(w[0]) && !/^\/(usr\/(local\/)?)?s?bin\//.test(w[0])) return { title: "run a program", does: ["runs ", name(w[0])], care: ["unknown"], paths: [w[0]] };
-  const or = (s: Step | undefined) => s ?? unknown(w);
-  if (LOOK.has(prog)) {
-    if (prog === "sort" && has(args, "o", "--output")) return unknown(w);
-    const files = /^(grep|rg|jq)$/.test(prog) ? names.slice(1) : prog === "cut" || prog === "date" || prog === "uname" || prog === "which" ? [] : names;
-    return { title: "look at files", icon: "read", does: files.length ? ["looks at ", ...list(files)] : [prog === "ls" || prog === "tree" || prog === "pwd" || prog === "dir" ? "looks at what is in this folder" : "looks something up, changing nothing"], paths: files, reads: true };
-  }
-  switch (prog) {
-    case "echo": case "printf": return { title: RUN, does: ["prints a line of text"], reads: true };
-    case "sed":
-      if (has(args, "i", "--in-place")) return { title: "change files", icon: "edit", does: ["changes text in ", ...list(names.slice(1))], care: ["gone"], paths: names.slice(1) };
-      return args[0] === "-n" && /^[\d,$p]+$/.test(names[0] ?? "") ? { title: "look at files", icon: "read", does: names.length > 1 ? ["looks at ", ...list(names.slice(1))] : ["looks at some of the lines"], paths: names.slice(1), reads: true } : unknown(w);
-    case "find":
-      if (args.includes("-delete")) return { title: "delete files", icon: "delete", does: ["deletes every file it finds in ", ...list(names.slice(0, 1))], care: ["gone"], paths: names.slice(0, 1) };
-      return args.some((a) => /^-(exec|execdir|ok|okdir|fprint|fprintf|fls|fprint0)$/.test(a)) ? unknown(w) : { title: "look for files", icon: "read", does: ["looks for files"], paths: names[0] && !/^-/.test(args[0]) ? [names[0]] : [], reads: true };
-    case "cd": return { title: RUN, does: [], reads: true };
-    case "mkdir": return names.length ? { title: "make a folder", icon: "edit", does: [names.length > 1 ? "makes the folders " : "makes the folder ", ...list(names)], paths: names } : unknown(w);
-    case "touch": return names.length ? { title: "make a file", icon: "edit", does: ["makes ", ...list(names), " if it is not there yet"], paths: names } : unknown(w);
-    case "cp": case "mv": case "copy": case "move": {
-      if (has(args, "t", "--target-directory") || names.length < 2) return unknown(w);
-      const from = names.slice(0, -1);
-      const to = names[names.length - 1];
-      const copy = prog[0] === "c";
-      return { title: copy ? "copy files" : "move files", icon: "move", does: [copy ? "copies " : "moves ", ...list(from), " to ", name(to)], paths: names };
-    }
-    case "rm": case "unlink": case "shred": return or(deletes(names, has(args, "r", "--recursive") || has(args, "R")));
-    case "rmdir": return or(names.length ? { title: "delete a folder", icon: "delete", does: ["deletes the empty folder ", ...list(names)], paths: names } : undefined);
-    case "trash": case "trash-put": return or(names.length ? { title: "delete files", icon: "delete", does: ["puts ", ...list(names), " in the trash"], paths: names } : undefined);
-    case "git": return or(git(args));
-    case "curl": case "wget": return or(fetches(prog, args));
-    case "npm": case "pnpm": case "yarn": case "bun": {
-      const [sub, ...rest] = args;
-      const given = plain(rest);
-      if (/^(install|i|add|ci)$/.test(sub ?? "")) return rest.some((a) => /^--(prefix|cwd|dir)/.test(a) || a === "-C") ? unknown(w) : installs(given, has(rest, "g", "--global"));
-      if (prog === "yarn" && !sub) return installs([], false);
-      if (sub === "test" || sub === "t") return project(["runs this project's tests"], "run the tests");
-      if (sub === "run" && given[0]) return project(["runs this project's own ", name(given[0]), " command"]);
-      if (sub === "start") return project(["starts this project"]);
-      if (sub === "publish") return { title: "publish code", icon: "web", does: ["publishes this project for everyone to download"], care: ["sent"] };
-      if (/^(uninstall|remove|rm)$/.test(sub ?? "") && given.length) return project(["takes ", ...list(given), " out of this project"], "remove software");
-      if (/^(ls|list|outdated|view|info|audit|why|--version|-v)$/.test(sub ?? "") && !rest.includes("fix") && !rest.includes("--fix")) return { title: "look at software", icon: "read", does: ["looks up the software this project uses"], reads: true };
-      return unknown(w);
-    }
-    case "npx": case "pnpx": case "bunx": case "uvx": case "pipx":
-      if (names[0] === "tsc" || names[0] === "eslint" || names[0] === "prettier") return project(["checks this project's code with ", name(names[0]), ...(args.some((a) => /^--(fix|write)$/.test(a)) ? [" and corrects what it can"] : [])], "check the code");
-      return names[0] ? { title: "run a program", icon: "install", does: ["runs ", name(names[0]), ", downloading it first if it is not here"], care: ["unknown"] } : unknown(w);
-    case "pip": case "pip3": {
-      if (args[0] !== "install") return unknown(w);
-      const listed = args.findIndex((a) => a === "-r" || a === "--requirement");
-      return listed >= 0 ? { ...installs([], false), paths: args[listed + 1] ? [args[listed + 1]] : [] } : installs(names.slice(1), true);
-    }
-    case "brew": case "apt": case "apt-get": case "dnf": case "pacman": case "zypper": case "apk": case "snap": case "flatpak": case "winget": case "choco": case "scoop": case "gem":
-      return /^(install|add|-S)$/.test(args[0] ?? "") && names.length ? installs(names.filter((n) => n !== args[0]), true) : unknown(w);
-    case "cargo": case "go": {
-      const sub = args[0] ?? "";
-      if (sub === "test") return project(["runs this project's tests"], "run the tests");
-      if (/^(check|clippy|vet)$/.test(sub)) return project(["checks this project's code"], "check the code");
-      if (/^(build|fmt)$/.test(sub)) return project([sub === "fmt" ? "tidies this project's code" : "builds this project"], sub === "fmt" ? "tidy the code" : "build the project");
-      if (sub === "run") return project(["builds and starts this project"]);
-      if (sub === "add" || sub === "get") return installs(names.slice(1), false);
-      if (sub === "install") return installs(names.slice(1), true);
-      if (sub === "publish") return { title: "publish code", icon: "web", does: ["publishes this project for everyone to download"], care: ["sent"] };
-      return unknown(w);
-    }
-    case "pytest": case "jest": case "vitest": case "mocha": return project(["runs this project's tests"], "run the tests");
-    case "tsc": case "eslint": case "ruff": case "mypy": case "prettier": return project(["checks this project's code with ", name(prog)], "check the code");
-  }
-  if (RUNNERS.test(prog) || SHELLS.test(prog)) {
-    if (args.length === 1 && /^(--version|-v|-V)$/.test(args[0])) return { title: RUN, does: ["looks up which version of ", name(prog), " is here"], reads: true };
-    if (RUNNERS.test(prog) && args[0] === "-m" && args[1] === "pytest") return project(["runs this project's tests"], "run the tests");
-    if (RUNNERS.test(prog) && args[0] === "-m" && /^pip3?$/.test(args[1] ?? "")) return meaning(args.slice(1));
-    const file = args[0] && !isFlag(args[0]) ? args[0] : undefined;
-    return file && file !== "-" ? { title: "run a program", does: ["runs the program ", name(file)], care: ["unknown"], paths: [file] } : { title: "run a program", does: ["runs a small program your AI wrote for this"], care: ["unknown"] };
-  }
-  return unknown(w);
-}
-
 // ------------------------------------------------------------- saying it
 
-const outsideOf = (shown: string, at: Place) => `${name(shown).name} is outside ${at.copy ? "the copy your AI works in" : "this project"}.`;
-
-const WARN: Record<Exclude<Care, "outside">, string> = {
-  admin: "It runs with administrator rights, so it can change anything on this computer.",
-  sent: "Once sent, it can't be taken back.",
-  gone: "Undo can't bring it back.",
-  computer: "It is installed on the whole computer, not only in this project.",
-  unknown: "We can't tell from here what it changes.",
-};
+const beyond = (at: Place) => `outside ${at.copy ? "the copy your AI works in" : "this project"}`;
+const ADMIN = "It runs with administrator rights, so it can change anything on this computer.";
+const CANNOT = "We can't tell from here what it changes.";
 
 const first = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Long lists of steps end in how many more there are. */
-function joined(parts: Part[][]): Part[] {
-  const shown = parts.length > MAX_STEPS ? parts.slice(0, MAX_STEPS - 1) : parts;
-  const more = parts.length - shown.length;
+/** Long lists of steps end in how many more there are. What a person may want
+ *  to look at twice is never among those. */
+function joined(steps: { does: Part[]; care: boolean }[]): Part[] {
+  const room = Math.max(0, MAX_STEPS - 1 - steps.filter((s) => s.care).length);
+  let plain = 0;
+  const shown = steps.length > MAX_STEPS ? steps.filter((s) => s.care || plain++ < room) : steps;
+  const more = steps.length - shown.length;
   const out: Part[] = [];
   shown.forEach((p, i) => {
     if (i) out.push(i === shown.length - 1 && !more ? (shown.length > 2 ? ", and " : " and ") : ", ");
-    out.push(...p);
+    out.push(...p.does);
   });
-  if (more) out.push(`, and does ${more} more things`);
+  if (more) out.push(`, and does ${more} more thing${more === 1 ? "" : "s"}`);
   return out;
 }
 
@@ -500,120 +151,205 @@ function sentence(parts: Part[]): Part[] {
   return out;
 }
 
+/** One line with all there is to think about, the gravest first. */
 function warning(care: Set<Care>, outside: string[], at: Place): string | undefined {
-  const order: Care[] = ["admin", "sent", "gone", "outside", "computer", "unknown"];
-  const c = order.find((x) => care.has(x));
-  if (!c) return undefined;
-  const said = c === "outside" ? outsideOf(outside[0], at) : WARN[c];
-  return care.has("unknown") && c !== "unknown" && c !== "admin" ? `${said.replace(/\.$/, "")}, and we can't tell what the rest does.` : said;
+  if (care.has("admin")) return ADMIN;
+  if (care.size === 1 && care.has("unknown")) return CANNOT;
+  const say: string[] = [];
+  if (care.has("sent")) say.push("once sent, it can't be taken back");
+  if (care.has("gone")) say.push(care.has("sent") ? "Undo can't bring back what is gone" : "Undo can't bring it back");
+  if (care.has("outside")) {
+    const all = [...new Set(outside)].map((o) => name(o).name);
+    say.push(`${all[0]}${all.length === 2 ? ` and ${all[1]}` : all.length > 2 ? ` and ${all.length - 1} other places` : ""} ${all.length > 1 ? "are" : "is"} ${beyond(at)}`);
+  }
+  if (care.has("computer")) say.push("it is installed on the whole computer, not only in this project");
+  if (care.has("unknown")) say.push("we can't tell what the rest does");
+  if (!say.length) return undefined;
+  // A name keeps its first letter as it is.
+  const opens = care.has("sent") || care.has("gone") || !care.has("outside") ? first(say[0]) : say[0];
+  const rest = say.slice(1);
+  return `${opens}${rest.length > 1 ? `, ${rest.slice(0, -1).join(", ")}, and ${rest[rest.length - 1]}` : rest.length ? `, and ${rest[0]}` : ""}.`;
 }
 
 /** A command that is not read at all: no guess, and the title it may still
  *  have from the "Always ask me before" switches (`wants`). */
-const unread = (wants?: string): Said => ({ title: wants ?? "Your AI wants to run a command", does: ["Runs the command below."], warn: WARN.unknown, icon: "run", read: false });
+function unread(command: string, wants?: string): Said {
+  const program = /^\s*(?:cd\s+\S+\s*&&\s*)?(python[\d.]*|node|bash|sh|ruby|perl)\s+(-\s*<<|<<|-[ce]\s)/.test(command);
+  return {
+    title: wants ?? (program ? "Your AI wants to run a program" : "Your AI wants to run a command"),
+    does: [program ? "Runs a small program your AI wrote for this, shown below." : "Runs the command below."],
+    warn: /\b(sudo|doas|pkexec|runas|gsudo)\b/.test(command) ? ADMIN : CANNOT,
+    icon: "run",
+    read: false,
+  };
+}
+
+const absolute = (p: string) => /^(~|\/|[a-z]:)/i.test(slashes(p));
+const pattern = (p: string) => /[*?[]/.test(p);
+const last = (p: string) => slashes(p).split("/").pop()!;
 
 export function sayCommand(command: string, at: Place = {}, wants?: string): Said {
-  const pieces = command.length > 20_000 ? undefined : stepsOf(command);
-  if (!pieces) {
-    return /^\s*(?:cd\s+\S+\s*&&\s*)?(python[\d.]*|node|bash|sh|ruby|perl)\s+(-\s*<<|<<|-[ce]\s)/.test(command)
-      ? { title: wants ?? "Your AI wants to run a program", does: ["Runs a small program your AI wrote for this, shown below."], warn: WARN.unknown, icon: "run", read: false }
-      : unread(wants);
-  }
+  const pieces = command.length > 20_000 ? undefined : stepsOf(command, /^[a-z]:/i.test(at.folder ?? ""));
+  if (!pieces) return unread(command, wants);
+
   const care = new Set<Care>();
   const outside: string[] = [];
-  const steps: Step[] = [];
+  const told: { does: Part[]; care: boolean; step: Step }[] = [];
   // Where a relative name starts from; not known after a `cd` out of the project.
   let from: string | undefined = "";
-  const look = (p: string) => (/^(~|\/|[a-z]:)/i.test(slashes(p)) ? at.look?.(p) : from === undefined ? undefined : at.look?.(from ? `${from}/${p}` : p));
-  let fed: Step | undefined;
-  // Every place it names was looked at: none is reached through a link unseen.
-  let seen = true;
+  // Every place it names was looked at, and is where the AI works.
+  let stays = true;
+  // What goes through a pipe: the files it came from, or the page.
+  let files: string[] = [];
+  let page: Step | undefined;
+  let handed = false;
+
+  const look = (p: string) => (absolute(p) ? at.look?.(p) : from === undefined ? undefined : at.look?.(from ? `${from}/${p}` : p));
+  const away = (p: string, deleted = false) => {
+    const is = look(p);
+    // A link that is deleted is only the link.
+    return placed(p, at, from).outside || (!!is?.outside && !(is.link && deleted));
+  };
+  const said = (bits: Bit[], deleted = false): Part[] =>
+    bits.flatMap((b): Part[] => {
+      if (typeof b === "string") return [b];
+      if ("name" in b) return [name(b.name)];
+      if ("names" in b) return list(b.names);
+      // What lies outside is named first, so it is not among "2 more".
+      const far = b.paths.filter((p) => away(p, deleted));
+      return list([...far, ...b.paths.filter((p) => !far.includes(p))].map((p) => placed(p, at, from).shown));
+    });
+  const overwrites = (p: string) => {
+    const is = look(p);
+    return !!is?.there && !is.folder;
+  };
+
   for (const piece of pieces) {
-    const step: Step = piece.words.length ? meaning(piece.words) : { title: "change a file", does: [] };
-    if (piece.words[0] === "cd") {
-      const to = placed(piece.words[1] ?? "~", at, from);
-      from = to.outside ? undefined : to.shown === "this project" ? "" : to.shown;
-      if (to.outside) {
-        care.add("outside");
-        outside.push(to.shown);
+    if (!handed) {
+      files = [];
+      page = undefined;
+    }
+    const before = handed;
+    handed = piece.piped;
+    if (piece.words[0] === "cd" && !piece.writes.length && !piece.text) {
+      const to = piece.words.length === 1 ? "~" : piece.words[1];
+      if (piece.words.length > 2 || to.startsWith("-") || pattern(to)) {
+        care.add("unknown");
+        from = undefined;
+        continue;
       }
+      const place = placed(to, at, from);
+      const out = away(to);
+      if (out) {
+        care.add("outside");
+        outside.push(place.shown);
+        stays = false;
+      }
+      from = out ? undefined : place.shown === "this project" ? "" : place.shown;
       continue;
     }
-    // A text handed to a program that runs it is a program itself.
-    if (piece.text && piece.words.length && piece.words[0] !== "cat") {
-      steps.push(RUNNERS.test(piece.words[0]) || SHELLS.test(piece.words[0]) ? { title: "run a program", does: ["runs a small program your AI wrote for this, shown below"] } : unknown(piece.words));
-      care.add("unknown");
-      fed = undefined;
-      continue;
+
+    let step: Step = piece.words.length ? meaning(piece.words, piece.text) : { title: "change a file", does: ["empties ", { paths: piece.writes.map((w) => w.path) }], files: true };
+    if (step.care?.includes("unknown")) {
+      if (asksForAdmin(piece.words)) step = { ...step, care: ["admin", ...step.care] };
+      if (movesAway(piece.words)) from = undefined;
+    }
+    // "This project" is only said where the project is.
+    if (step.ofProject && from === undefined) step = { ...step, care: [...(step.care ?? []), "unknown"] };
+
+    if (before && step.runsInput) {
+      const site = page?.does.find((b): b is { names: string[] } => typeof b !== "string" && "names" in b);
+      if (page) {
+        const shown = told.findIndex((t) => t.step === page);
+        if (shown >= 0) told.splice(shown, 1);
+        step = { title: "run a downloaded program", icon: "web", does: ["downloads a program from ", site ?? "the internet", " and runs it right away"], care: step.care };
+      } else step = { ...step, does: ["runs what comes before it as a program"] };
     }
     // Sent out: what an earlier step read is what goes.
-    if (fed?.paths?.length && step.care?.includes("sent") && !step.paths?.length && step.icon === "web") {
-      const to = step.does.lastIndexOf(" to ");
-      step.does = ["sends ", ...list(fed.paths), ...step.does.slice(to)];
-    }
-    // What a page sent is run: the one thing to say about both.
-    if (fed?.icon === "web" && (SHELLS.test(piece.words[0] ?? "") || RUNNERS.test(piece.words[0] ?? "") || piece.words[0] === "sudo")) {
-      steps.pop();
-      const site = fed.does.find((p): p is { name: string } => typeof p !== "string");
-      steps.push({ title: "run a downloaded program", icon: "web", does: ["downloads a program from ", site ?? "the internet", " and runs it right away"] });
-      care.add("unknown");
-      if (piece.words[0] === "sudo") care.add("admin");
-      fed = undefined;
-      continue;
-    }
-    for (const p of [...(step.paths ?? []), ...piece.writes.map((w) => w.path)]) {
-      const where = placed(p, at, from);
-      const is = look(p);
-      if (!is) seen = false;
-      // A link that is deleted is only the link.
-      if (is?.outside && !(is.link && step.icon === "delete")) {
-        care.add("outside");
-        outside.push(where.shown);
-      } else if (where.outside && !/^\/(tmp|dev\/null)/.test(where.shown)) {
-        care.add("outside");
-        outside.push(where.shown);
-      }
+    const passed = before && step.sends && files.length ? files : [];
+
+    const writes = piece.writes.map((w) => w.path);
+    for (const p of [...(step.paths ?? []), ...writes]) {
+      const shown = placed(p, at, from).shown;
+      if (!look(p)) stays = false;
+      if (!away(p, !!step.deletes)) continue;
+      stays = false;
+      // The folder for passing things is nobody's.
+      if (/^\/(tmp|dev\/null)(\/|$)/.test(shown)) continue;
+      care.add("outside");
+      outside.push(shown);
     }
     for (const c of step.care ?? []) care.add(c);
+
+    let does = passed.length ? said(["sends ", { paths: passed }, " to ", { names: step.sends! }]) : said(step.does, !!step.deletes);
+    let reads = step.reads;
+    let title = step.title;
+    let icon = step.icon;
+
+    if (step.deletes && step.paths?.length === 1) {
+      const p = step.paths[0];
+      const c = look(p);
+      const shown = placed(p, at, from).shown;
+      const it = name(shown);
+      const whole = shown === "this project" || shown === "your home folder";
+      if (whole) does = [`deletes everything in ${shown}`];
+      else if (c?.folder) does = ["deletes the folder ", it, c.more ? " and everything in it" : c.files === 0 ? ", which holds no files" : c.files === 1 ? " and the one file in it" : ` and the ${c.files.toLocaleString("en-US")} files in it`];
+      else if (c?.link) does = ["deletes the link ", it, ", not what it leads to"];
+      else if (!c && step.deletes === "folders" && !pattern(p)) does = ["deletes the folder ", it];
+    }
+
+    let over = (step.into ?? []).some(overwrites);
+    if (step.move) {
+      const { from: what, to } = step.move;
+      // Both are asked, so the disk is looked at for both.
+      const folder = look(to)?.folder;
+      const inside = what.map((w) => overwrites(`${to.replace(/[\\/]+$/, "")}/${last(w)}`));
+      over = folder ? inside.some(Boolean) : overwrites(to);
+      if (folder && over) does.push(", over what has the same name there");
+    }
+    if (over) {
+      care.add("gone");
+      if (!step.move || !look(step.move.to)?.folder) does.push(", over what is in it now");
+    }
     if (piece.writes.length) {
       // `echo .. > file`: the file is the news, not the line that is printed.
-      const wrote: Part[] = ["writes ", ...list(piece.writes.map((w) => w.path))];
-      if (piece.writes.some((w) => !w.more && look(w.path)?.there)) {
+      const wrote = said(["writes ", { paths: writes }]);
+      if (piece.writes.some((w) => !w.more && overwrites(w.path))) {
+        over = true;
         care.add("gone");
         wrote.push(", over what is in it now");
       }
-      if (step.reads && !/web/.test(step.icon ?? "")) Object.assign(step, { title: "write a file", icon: "edit", does: wrote, reads: false });
-      else step.does = [...step.does, " and ", ...wrote];
+      if (!piece.words.length) does = piece.writes.every((w) => w.more) ? said(["makes ", { paths: writes }, " if it is not there yet"]) : wrote;
+      else if (reads && icon !== "web") {
+        does = wrote;
+        title = "write a file";
+        icon = "edit";
+        reads = false;
+        step = { ...step, files: true };
+      } else does = [...does, " and ", ...wrote];
     }
-    if (step.title === "delete files" && step.paths?.length === 1) {
-      const c = look(step.paths[0]);
-      const n = c?.files.toLocaleString("en-US");
-      if (c?.folder) step.does = ["deletes the folder ", name(step.paths[0]), c.more ? " and everything in it" : c.files === 0 ? ", which holds no files" : c.files === 1 ? " and the one file in it" : ` and the ${n} files in it`];
-      else if (c?.link) step.does = ["deletes the link ", name(step.paths[0]), ", not what it leads to"];
-      else if (c?.there) step.does = ["deletes ", name(step.paths[0])];
-    }
-    // A pipe that only looks at what came before adds nothing to say.
-    if (fed && step.reads && steps.length) {
-      fed = piece.piped ? fed : undefined;
-      continue;
-    }
-    steps.push(step);
-    fed = piece.piped ? step : undefined;
+
+    if (icon === "web" && !page) page = step;
+    if (step.paths?.length && reads) files = [...files, ...step.paths];
+    told.push({ does, care: over || !!step.care?.length || (step.paths ?? []).some((p) => away(p, !!step.deletes)) || writes.some((p) => away(p)), step: Object.assign(step, { title, icon, reads }) });
   }
-  // Looking around before the real work is not worth a word.
-  const telling = steps.some((s) => !s.reads) ? steps.filter((s) => !s.reads) : steps.slice(0, 1);
-  if (!telling.length) return { title: wants ?? "Your AI wants to run a command", does: ["Goes to another folder and does nothing there."], warn: warning(care, outside, at), icon: "read", read: true };
+
+  // Looking around before the real work is not worth a word. A page is: an
+  // address can carry something out.
+  const counts = told.filter((t) => !t.step.reads || t.step.icon === "web");
+  const telling = counts.length ? counts : told.slice(0, 1);
+  if (!telling.length) return { title: wants ?? "Your AI wants to run a command", does: ["Goes to another folder and does nothing there."], warn: warning(care, outside, at), icon: "read", read: !care.has("unknown") };
   // In a copy nothing of the person's own is gone, when all of it stays there.
-  const onlyCopy = !!at.copy && care.has("gone") && care.size === 1 && seen;
+  const onlyCopy = !!at.copy && care.has("gone") && care.size === 1 && stays && told.every((t) => t.step.reads || t.step.files);
   if (onlyCopy) care.delete("gone");
-  const does = sentence(joined(telling.map((s) => s.does)));
+  const does = sentence(joined(telling));
   if (onlyCopy) does.push(" That is in the copy: your own files stay as they are.");
-  const title = telling.length > 1 && new Set(telling.map((s) => s.title)).size > 1 ? "Your AI wants to do several things" : `Your AI wants to ${telling[0].title}`;
+  const one = telling[0].step;
   return {
-    title: telling.length === 1 && wants && !telling[0].icon ? wants : title,
+    title: telling.length > 1 && new Set(telling.map((t) => t.step.title)).size > 1 ? "Your AI wants to do several things" : telling.length === 1 && wants && !one.icon ? wants : `Your AI wants to ${one.title}`,
     does,
     warn: warning(care, outside, at),
-    icon: telling.length > 1 ? "run" : telling[0].icon ?? "run",
+    icon: telling.length > 1 ? "run" : one.icon ?? "run",
     read: !care.has("unknown"),
   };
 }
@@ -643,7 +379,7 @@ export function sayEdit(path: string | undefined, lines: { added: number; remove
       ? ["Writes all of ", file, ...(is?.there ? [", over what is in it now"] : []), "."]
       : ["Changes ", ...(n ? [`${count} in `] : []), file, "."];
   if (undo && known && !outside) does.push(" You can undo it afterward.");
-  return { title: isNew ? "Your AI wants to make a file" : "Your AI wants to change a file", does, warn: outside ? outsideOf(where!.shown, at) : undefined, icon: "edit", read: true };
+  return { title: isNew ? "Your AI wants to make a file" : "Your AI wants to change a file", does, warn: outside ? `${name(where!.shown).name} is ${beyond(at)}.` : undefined, icon: "edit", read: true };
 }
 
 /** A page read by the app's own reader: nothing but the address goes out. */
@@ -662,7 +398,7 @@ export function notInProject(s: Said): Said {
  *  quotation, and not longer than a reason is. */
 export function reasonOf(text: unknown): string | undefined {
   if (typeof text !== "string") return undefined;
-  const t = text.replace(HIDDEN, " ").replace(/[“”„«»"]/g, "'").replace(/\s+/g, " ").trim();
+  const t = text.replace(HIDDEN, " ").replace(/[“”„‟«»"＂″‴‶‷〝〞〟❝❞˝ˮ]/g, "'").replace(/\s+/g, " ").trim();
   return t ? (t.length > 240 ? `${t.slice(0, 239).trimEnd()}…` : t) : undefined;
 }
 
