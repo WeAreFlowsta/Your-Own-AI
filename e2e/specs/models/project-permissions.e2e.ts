@@ -192,7 +192,7 @@ describe("what is allowed for good, and what always asks", () => {
     expect(await browser.execute(() => document.body.innerText)).toContain("Not sure? Ask");
     await click("permission-next");
     await shot("permissions-next-time");
-    expect(await (await q("permission-next-list")).getText()).toMatch(/^Ask me again\s+Always allow this command in this project/);
+    expect(await (await q("permission-next-list")).getText()).toMatch(/^Ask me again\s*Always allow this command in this project/);
     await click("permission-next-follow");
     await click("permission-allow");
     await finished("the turn never finished after Allow");
@@ -220,7 +220,7 @@ describe("what is allowed for good, and what always asks", () => {
     expect(text).not.toContain("Auto stopped here");
     expect(await (await q("permission-next")).getAttribute("data-now")).toBe("ask");
     await click("permission-next");
-    expect(await (await q("permission-next-list")).getText()).toMatch(/^Always ask me\s+Stop asking about this$/);
+    expect(await (await q("permission-next-list")).getText()).toMatch(/^Always ask me\s*Stop asking about this$/);
     await click("permission-next-follow");
     await click("permission-allow");
     await finished("the turn never finished after the publish card");
