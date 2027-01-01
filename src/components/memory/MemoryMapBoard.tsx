@@ -920,8 +920,11 @@ const SubjectItems = component$<{ subject: MapSubject; subjects: MapSubject[]; a
     busy.value = id;
     problem.value = '';
     try {
-      const { saveMemoryRow, newRow, projectScope } = await import('../../utils/memoryRows');
-      await saveMemoryRow(newRow(projectScope(project), 'rule', text, { pinned: true }));
+      const { addProjectRule } = await import('../../utils/projectInstructions');
+      if (!(await addProjectRule({ id: project }, text))) {
+        const { saveMemoryRow, newRow, projectScope } = await import('../../utils/memoryRows');
+        await saveMemoryRow(newRow(projectScope(project), 'rule', text, { pinned: true }));
+      }
       ruled.value = [...ruled.value, id];
     } catch (e) {
       problem.value = `The rule could not be saved just now. ${String(e)}`;

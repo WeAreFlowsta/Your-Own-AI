@@ -193,25 +193,23 @@ describe("memory rules", () => {
     if (said) await invoke("save_memory_row", { agentKey: null, row: { ...said, deleted: true, updated_at: Date.now(), action_hash: null } });
   });
 
-  it("saves the project's pinned rules as AGENTS.md, once", async () => {
-    const { mkdtempSync, readFileSync } = await import("node:fs");
+  it("puts a rule kept for a project into the project's own file, once, and takes it back", async () => {
+    const { existsSync, mkdtempSync, readFileSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
     const folder = mkdtempSync(join(tmpdir(), "yoai-agentsmd-"));
-    const pid = await invoke<string>("project_identity_for", { folder });
+    const file = join(folder, "AGENTS.md");
     const RULE = "Run the e2e suite before every release (e2e)";
-    await invoke("save_memory_row", { agentKey: null, row: {
-      id: `agentsmd-${Date.now().toString(36)}`, scope: `project:${pid}`, kind: "rule", text: RULE, structured: null,
-      as_of: Date.now(), valid_to: null, saved_by: "person", provenance: "authored", pinned: true, topics: [], replaces: [], deleted: false, updated_at: Date.now(),
-    } });
-    const first = await invoke<{ added: number; path: string }>("save_rules_as_agents_md", { folder, lines: [RULE] });
-    const again = await invoke<{ added: number; path: string }>("save_rules_as_agents_md", { folder, lines: [RULE] });
-    const text = readFileSync(join(folder, "AGENTS.md"), "utf8");
-    console.log(`e2e: AGENTS.md added ${first.added} then ${again.added}; file:\n${text}`);
-    expect(first.added).toBe(1);
-    expect(again.added).toBe(0);
-    expect(text).toContain("## How to work here");
+    type Added = [string, { path: string; before: string; made: boolean; added: boolean; fingerprint: string }];
+    const first = await invoke<Added>("add_project_rule", { folder, project: null, text: RULE });
+    const again = await invoke<Added>("add_project_rule", { folder, project: null, text: RULE });
+    const text = readFileSync(file, "utf8");
+    console.log(`e2e: AGENTS.md added ${first[1].added} then ${again[1].added}; file:\n${text}`);
+    expect(first[1].added).toBe(true);
+    expect(again[1].added).toBe(false);
     expect(text).toContain(`- ${RULE}`);
+    expect(await invoke<boolean>("undo_project_rule", { folder, rule: first[1] })).toBe(true);
+    expect(existsSync(file)).toBe(false);
   });
 
   it("one AI's rule is made a rule for every AI: it moves to the person's own list", async function () {

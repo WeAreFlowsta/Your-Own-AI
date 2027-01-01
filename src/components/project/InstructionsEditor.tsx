@@ -8,6 +8,7 @@
 import { component$, useSignal, useStore, useVisibleTask$, $ } from "@builder.io/qwik";
 import { LuPencil, LuPlus, LuTrash2 } from "@qwikest/icons/lucide";
 import LiquidMetalButton from "../LiquidMetalButton";
+import { KeptRules } from "./KeptRules";
 import {
   changeInstructions,
   draftHome,
@@ -356,6 +357,8 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
           </section>
         ))
       )}
+
+      {s.whole === null && isMain && <KeptRules folder={props.folder} inFile={open.groups.flatMap((g) => g.pieces.map((p) => p.text))} />}
 
       {s.whole === null && others.length > 0 && isMain && (
         <section class={`${CARD} px-6 py-5`} data-testid="instructions-others">

@@ -17,6 +17,7 @@ import { ThemeContext } from "../layout";
 import { useAiData, useAiDataActions } from "../../contexts/AiDataContext";
 import { useChat, MAX_IMAGES_PER_MESSAGE } from "../../hooks/useChat";
 import { useAgentSession, readRecentFolders, resolveBinaryPath } from "../../hooks/useAgentSession";
+import { instructionsGiven } from "../../utils/projectInstructions";
 import { permissionModeForTools, setPermissionModeForTools, type AgentPermissionMode } from "../../utils/agentPermissions";
 import { ConversationsDrawer } from "../../components/ConversationsDrawer";
 import { useTurns } from "../../contexts/TurnsContext";
@@ -414,6 +415,10 @@ export default component$(() => {
             // The level the session works with, which may have been changed
             // on another page.
             if (status.permissionMode) agentState.permissionMode = status.permissionMode;
+            if (!isTools) {
+              const folder = status.folder;
+              instructionsGiven(folder).then((given) => { if (agentState.folderPath === folder) agentState.rulesFile = given; }).catch(() => {});
+            }
             // Mid-startup remount keeps the starting state; the hook's own
             // agent-ready listener flips it live.
             // A turn adopted from the root already says "working".

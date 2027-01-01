@@ -10,7 +10,7 @@
 // pass. The agent legs need the Build helper on this machine (skipped
 // otherwise); the memory legs need only the records.
 import { homedir } from "node:os";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { SHOTS } from "../../wdio.conf";
 import { shot, invoke, waitForChat, ask, lastReply, resetAiModels, seedConversations } from "./_helpers";
@@ -213,15 +213,17 @@ describe("projects: the agent in a project", () => {
     await browser.execute((id) => (window as any).__yoaiMap.select(id), subjectHere!.id);
     const makeRule = await $('[data-testid="item-make-rule"]');
     await makeRule.waitForExist({ timeout: 30_000 });
-    const before = (await invoke<{ kind: string; deleted: boolean }[]>("list_memory_rows", { agentKey: null, scope: `project:${pidHere}` })).filter((r) => r.kind === "rule" && !r.deleted).length;
+    const itsFile = () => { try { return readFileSync(resolve(FOLDER, "AGENTS.md"), "utf8"); } catch { return ""; } };
+    const before = itsFile();
     await browser.execute((e) => (e as HTMLElement).click(), makeRule);
     await (await $('[data-testid="item-ruled"]')).waitForExist({ timeout: 60_000 });
-    const after = (await invoke<{ kind: string; deleted: boolean }[]>("list_memory_rows", { agentKey: null, scope: `project:${pidHere}` })).filter((r) => r.kind === "rule" && !r.deleted).length;
-    expect(after).toBe(before + 1);
+    // It goes into the project's own instructions, where its AIs read it.
+    await browser.waitUntil(() => itsFile().split("\n- ").length === before.split("\n- ").length + 1, { timeout: 30_000, timeoutMsg: `the rule is not in the project's AGENTS.md: ${itsFile()}` });
     await browser.execute((e) => (e as HTMLElement).click(), await $('[data-testid="memory-tab"][data-tab="rules"]'));
     const rules = await $('[data-testid="project-rules"]');
     await rules.waitForDisplayed({ timeout: 30_000 });
-    expect(await rules.getText()).toContain(`Rules for ${leaf}`);
+    expect(await rules.getText()).toContain("Project instructions");
+    expect(await rules.getText()).toContain(leaf);
     await shot("projects-memory-rules");
     // "Show everywhere" leaves the project's view.
     await browser.execute((e) => (e as HTMLElement).click(), await $('[data-testid="memory-project-clear"]'));

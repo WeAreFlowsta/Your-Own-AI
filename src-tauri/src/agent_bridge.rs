@@ -1502,6 +1502,9 @@ async fn handle_agent_message(
             if let Some(line) = compaction_log_line(&msg) {
                 log::info!("[agent] {line}");
             }
+            if msg.pointer("/params/update/sessionUpdate").and_then(Value::as_str) == Some("auto_compact_completed") {
+                crate::project_told::session_condensed();
+            }
             let _ = app.emit("agent-update", &msg);
         }
         // Responses to our own requests.
@@ -1603,6 +1606,7 @@ async fn handle_agent_message(
             match session_id {
                 Some(sid) => {
                     log::info!("[agent] session created in {}ms", startup_ms(app));
+                    note_project_files(app, &state).await;
                     {
                         // The mode as it is now, not as it was when the
                         // project was opened: a switch made while it opened
@@ -1676,6 +1680,15 @@ async fn handle_agent_message(
     }
 }
 
+/// Remember what the helper read of the project's instruction files as its
+/// session started. A tools-in-chat session has no project.
+async fn note_project_files(app: &AppHandle, state: &AgentBridgeState) {
+    let folder = state.folder.lock().await.clone();
+    let tools = crate::profile::root(app).map(|d| d.join("tool-sessions"));
+    let folder = folder.filter(|f| !tools.is_ok_and(|t| std::path::Path::new(f).starts_with(t)));
+    let _ = tauri::async_runtime::spawn_blocking(move || crate::project_told::session_began(folder.as_deref())).await;
+}
+
 #[tauri::command]
 pub async fn send_agent_prompt(
     state: State<'_, AgentBridgeState>,
@@ -1703,6 +1716,16 @@ pub async fn send_agent_prompt(
             log::info!("[web] gate: the session may read {n} site(s) from the person's words");
         }
     }
+    // Project instructions changed since this session was told of them go in
+    // front; a command for the helper itself goes alone.
+    let news = if text.trim() == "/compact" { None } else { tauri::async_runtime::spawn_blocking(crate::project_told::news).await.ok().flatten() };
+    let text = match news.as_ref().and_then(|n| n.note.as_ref()) {
+        Some(note) => {
+            log::info!("[instructions] changed since the session was told of them: {} chars go with this prompt", note.chars().count());
+            format!("{note}{text}")
+        }
+        None => text,
+    };
     let id = state.next_id.fetch_add(1, Ordering::SeqCst);
     write_line(
         &state,
@@ -1717,6 +1740,9 @@ pub async fn send_agent_prompt(
         }),
     )
     .await?;
+    if let Some(news) = news {
+        crate::project_told::told(news);
+    }
     Ok(id)
 }
 

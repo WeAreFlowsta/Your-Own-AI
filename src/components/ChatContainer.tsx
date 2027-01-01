@@ -81,7 +81,7 @@ interface ChatContainerProps {
   agentWaitingOn?: string;
   agentFolderName?: string;
   agentHelpers?: { device: number; online: number };
-  agentRulesFile?: { name: string; lines: number } | null;
+  agentRulesFile?: { name: string; count: number } | null;
   /** Undo the file changes of a finished agent turn. */
   onUndoTurn$?: QRL<(messageId: string) => void>;
   /** Hero continuity line: the last conversation, one click to re-enter. */

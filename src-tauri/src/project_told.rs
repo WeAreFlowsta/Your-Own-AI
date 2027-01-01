@@ -1,0 +1,193 @@
+//! What the open project session has been told of the project instructions.
+//!
+//! The helper reads the instruction files once, as its session starts.
+//! What a person changes after that (on the instructions page, from the
+//! chat, in an editor, by a git pull) would reach only the next session.
+//! So before each prompt the files are compared with what this session was
+//! last told, and what differs goes in front of the prompt, once. When the
+//! session condenses itself it goes back to the text it started with, so
+//! what changed since is told again.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::sync::Mutex;
+
+use crate::project_instructions::GivenFile;
+
+/// Above this the files are named to be read again, not repeated whole.
+const NOTE_BUDGET: usize = 24_000;
+
+/// Path, then what the file said.
+type Texts = BTreeMap<String, GivenFile>;
+
+struct Session {
+    folder: String,
+    project: String,
+    /// What the helper read as the session started.
+    start: Texts,
+    /// What the session was last told.
+    last: Texts,
+    condensed: bool,
+    /// Every single instruction in them, for telling a rule that is in a
+    /// file already from one that is not.
+    lines: HashSet<String>,
+}
+
+static OPEN: Mutex<Option<Session>> = Mutex::new(None);
+
+fn open() -> std::sync::MutexGuard<'static, Option<Session>> {
+    OPEN.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn read(folder: &str) -> Texts {
+    crate::project_instructions::given_files(Path::new(folder)).into_iter().map(|f| (f.path.clone(), f)).collect()
+}
+
+fn lines_in(files: &Texts) -> HashSet<String> {
+    files.values().flat_map(|f| crate::project_instructions::read_groups(&f.text)).flat_map(|g| g.pieces).map(|p| crate::project_instructions::plain(&p.text)).collect()
+}
+
+/// A session started in `folder`; none: one that is not a project's.
+pub(crate) fn session_began(folder: Option<&str>) {
+    let next = folder.map(|folder| {
+        let start = read(folder);
+        Session { folder: folder.to_string(), project: crate::project_identity::identity_without_writing(Path::new(folder)), lines: lines_in(&start), last: start.clone(), start, condensed: false }
+    });
+    *open() = next;
+}
+
+/// The session shortened its own context.
+pub(crate) fn session_condensed() {
+    if let Some(s) = open().as_mut() {
+        s.condensed = true;
+    }
+}
+
+/// What to put in front of the next prompt, and the files as they are now
+/// (handed back to `told` once the prompt is with the session).
+pub(crate) struct News {
+    pub note: Option<String>,
+    now: Texts,
+}
+
+pub(crate) fn news() -> Option<News> {
+    let folder = open().as_ref()?.folder.clone();
+    let now = read(&folder);
+    let mut guard = open();
+    let s = guard.as_mut().filter(|s| s.folder == folder)?;
+    s.lines = lines_in(&now);
+    let note = note_of(if s.condensed { &s.start } else { &s.last }, &now);
+    Some(News { note, now })
+}
+
+pub(crate) fn told(news: News) {
+    if let Some(s) = open().as_mut() {
+        s.last = news.now;
+        s.condensed = false;
+    }
+}
+
+/// Is this rule one of the instructions the open session is given from a
+/// file? Then it is not given a second time from memory.
+pub(crate) fn in_a_file(project: &str, rule: &str) -> bool {
+    open().as_ref().is_some_and(|s| s.project == project && s.lines.contains(&crate::project_instructions::plain(rule)))
+}
+
+fn note_of(known: &Texts, now: &Texts) -> Option<String> {
+    let changed: Vec<&GivenFile> = now.values().filter(|f| known.get(&f.path).is_none_or(|k| k.text != f.text)).collect();
+    let gone: Vec<&GivenFile> = known.values().filter(|f| !now.contains_key(&f.path)).collect();
+    if changed.is_empty() && gone.is_empty() {
+        return None;
+    }
+    let whole = changed.iter().map(|f| f.text.len()).sum::<usize>() <= NOTE_BUDGET;
+    let mut out = String::from("<project_instructions_changed>\nThe project instructions changed after this session began. Follow what they say now, in place of what you were given of these files before.\n");
+    for f in changed {
+        if f.text.trim().is_empty() {
+            out.push_str(&format!("\n{} is empty now.\n", f.name));
+        } else if whole {
+            out.push_str(&format!("\n{} now says:\n\n{}\n", f.name, f.text.trim_end()));
+        } else {
+            out.push_str(&format!("\n{} changed. Read it again before you go on: {}\n", f.name, f.path));
+        }
+    }
+    for f in gone {
+        out.push_str(&format!("\n{} is not there any more: do not follow what it said.\n", f.name));
+    }
+    out.push_str("</project_instructions_changed>\n\n");
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(of: &[(&str, &str)]) -> Texts {
+        of.iter().map(|(n, t)| (format!("/p/{n}"), GivenFile { path: format!("/p/{n}"), name: n.to_string(), text: t.to_string() })).collect()
+    }
+
+    #[test]
+    fn nothing_changed_says_nothing() {
+        let a = files(&[("AGENTS.md", "- one")]);
+        assert!(note_of(&a, &a).is_none());
+        assert!(note_of(&files(&[]), &files(&[])).is_none());
+    }
+
+    #[test]
+    fn a_change_a_new_file_and_one_that_went_are_each_said_and_the_rest_is_not() {
+        let was = files(&[("AGENTS.md", "- one"), ("CLAUDE.md", "- old"), ("docs/AGENTS.md", "- same")]);
+        let now = files(&[("AGENTS.md", "- one\n- two\n"), ("docs/AGENTS.md", "- same"), ("sub/AGENTS.md", "- new")]);
+        let note = note_of(&was, &now).unwrap();
+        assert!(note.contains("AGENTS.md now says:\n\n- one\n- two\n"), "{note}");
+        assert!(note.contains("sub/AGENTS.md now says:\n\n- new\n"));
+        assert!(note.contains("CLAUDE.md is not there any more"));
+        assert!(!note.contains("- same"), "a file that did not change is not repeated");
+    }
+
+    #[test]
+    fn very_long_files_are_named_to_be_read_and_not_repeated() {
+        let now = files(&[("AGENTS.md", &"- a long line of words\n".repeat(2_000))]);
+        let note = note_of(&files(&[]), &now).unwrap();
+        assert!(note.contains("Read it again before you go on: /p/AGENTS.md") && note.len() < 600, "{note}");
+    }
+
+    /// One session through its whole life, on a real folder.
+    #[test]
+    fn a_session_is_told_once_and_again_after_it_condenses() {
+        let d = std::env::temp_dir().join(format!("yoai-told-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join("AGENTS.md");
+        std::fs::write(&file, "- Use tabs.\n").unwrap();
+        let folder = d.to_string_lossy().into_owned();
+        session_began(Some(&folder));
+        let project = crate::project_identity::identity_without_writing(&d);
+        assert!(news().unwrap().note.is_none(), "the helper read this itself");
+        assert!(in_a_file(&project, "use  tabs") && !in_a_file("another", "Use tabs."));
+
+        std::fs::write(&file, "- Use spaces.\n").unwrap();
+        let first = news().unwrap();
+        assert!(first.note.as_ref().unwrap().contains("- Use spaces."));
+        // The prompt did not get through: it is said with the next one.
+        drop(first);
+        let again = news().unwrap();
+        assert!(again.note.is_some());
+        told(again);
+        assert!(news().unwrap().note.is_none(), "said once");
+        assert!(in_a_file(&project, "Use spaces."));
+
+        session_condensed();
+        let after = news().unwrap();
+        assert!(after.note.as_ref().unwrap().contains("- Use spaces."), "it went back to the text it started with");
+        told(after);
+        assert!(news().unwrap().note.is_none());
+
+        // Put back as it was: after condensing there is nothing to say.
+        std::fs::write(&file, "- Use tabs.\n").unwrap();
+        told(news().unwrap());
+        session_condensed();
+        assert!(news().unwrap().note.is_none());
+
+        session_began(None);
+        assert!(news().is_none() && !in_a_file(&project, "Use tabs."));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

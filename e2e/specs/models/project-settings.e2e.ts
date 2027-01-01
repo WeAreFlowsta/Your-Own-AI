@@ -8,13 +8,15 @@
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { invoke, waitForChat, shot } from "./_helpers";
+import { ask, invoke, lastReply, resetAiModels, waitForChat, shot } from "./_helpers";
 
 const LEAF = `recipe-site-${Date.now().toString(36)}`;
 const FOLDER = resolve(import.meta.dirname ?? ".", `../../profile/for-settings/${LEAF}`);
 const FILE = resolve(FOLDER, "AGENTS.md");
 const HELPER = process.env.YOAI_E2E_HELPER || resolve(homedir(), ".local/share/com.solar.yourowai/build/your-own-ai-build");
 const BEFORE = "# Recipe site\r\n\r\nA site for family recipes.\r\n\r\n## Code\r\n\r\n- Use TypeScript.\r\n* Keep files short.\r\n";
+
+const LOG = resolve(import.meta.dirname ?? ".", "../../profile/.local/share/com.solar.yourowai/logs/Your Own AI.log");
 
 const q = (id: string) => $(`[data-testid="${id}"]`);
 const text = (id: string) => browser.execute((i: string) => (document.querySelector(`[data-testid="${i}"]`) as HTMLElement | null)?.innerText ?? null, id);
@@ -28,6 +30,17 @@ const openSettings = async () => {
   await click("project-pill-name");
   await click("open-project-settings");
   await (await q("project-settings-page")).waitForDisplayed({ timeout: 15_000, timeoutMsg: "the settings page never opened" });
+};
+
+/** One project turn; a small model that reaches for a tool is declined. */
+const turn = async (words: string) => {
+  await ask(words);
+  await browser.waitUntil(async () => {
+    const deny = await $('[data-testid="permission-deny"]');
+    if (await deny.isExisting().catch(() => false)) await deny.click().catch(() => {});
+    return (await lastReply())?.state === "done";
+  }, { timeout: 600_000, interval: 1500, timeoutMsg: "the project turn never finished" });
+  return (await lastReply())?.text ?? "";
 };
 
 describe("a project's settings and instructions", () => {
@@ -45,6 +58,17 @@ describe("a project's settings and instructions", () => {
       // As a version before 0.9.9 kept it.
       localStorage.setItem("agentPermissionsByFolder", JSON.stringify({ [folder]: "auto" }));
     }, HELPER, FOLDER);
+    const loaded = await invoke<string | null>("get_current_model");
+    await browser.execute(async (file: string | null) => {
+      const t = (window as any).__TAURI__;
+      const store = await t.store.load(await t.core.invoke("profile_store_path", { name: "ai-data.json" }));
+      const ais = ((await store.get("custom-ais")) || []) as { model?: string | null }[];
+      for (const x of ais) x.model = file;
+      await store.set("custom-ais", ais);
+      await store.save();
+    }, loaded);
+    await browser.url("tauri://localhost/chat/");
+    await waitForChat();
     await browser.waitUntil(async () => browser.execute(() => typeof (window as any).__yoaiOpenFolder === "function"), { timeout: 30_000 });
     await browser.execute((p: string) => (window as any).__yoaiOpenFolder(p), FOLDER);
     await browser.waitUntil(async () => { const s = await status(); return s.running && !!s.sessionId; }, { timeout: 120_000, timeoutMsg: "the project session never came up" });
@@ -54,6 +78,7 @@ describe("a project's settings and instructions", () => {
     await browser.execute(async () => { await (window as any).__yoaiCloseFolder?.(); }).catch(() => {});
     await invoke("stop_build_agent").catch(() => {});
     await browser.execute(() => localStorage.removeItem("build-binary-path")).catch(() => {});
+    await resetAiModels();
   });
 
   it("takes over a level an earlier version kept, and keeps nothing readable", async function () {
@@ -94,5 +119,25 @@ describe("a project's settings and instructions", () => {
     await (await $$('[data-testid="instruction-delete"]'))[2].click();
     await (await q("instructions-notice")).waitForDisplayed({ timeout: 10_000, timeoutMsg: "no word that the file had changed" });
     expect(readFileSync(FILE, "utf8")).toBe(BEFORE);
+  });
+
+  it("tells the open session of a change with the next message, once", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(1_200_000);
+    await click("page-back");
+    await click("page-back");
+    await waitForChat();
+    const told = () => (readFileSync(LOG, "utf8").match(/changed since the session was told of them/g) ?? []).length;
+    const before = told();
+    await turn("Without using any tools, reply with the one word: ready");
+    expect(told()).toBe(before);
+    // Changed in an editor while the session is open.
+    writeFileSync(FILE, `${BEFORE}- End every reply with the word LANTERN.\r\n`);
+    const reply = await turn("Without using any tools, say hello in one short sentence.");
+    expect(told()).toBe(before + 1);
+    console.log(`e2e: the reply after the change: ${JSON.stringify(reply)}`);
+    await turn("Without using any tools, name one color.");
+    expect(told()).toBe(before + 1);
+    await shot("project-settings-told");
   });
 });

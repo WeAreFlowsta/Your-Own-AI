@@ -249,3 +249,48 @@ fn a_mark_with_no_words_is_not_an_instruction() {
     let groups = read_groups("- one\n- \n- two\n");
     assert_eq!(groups[0].pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["one", "two"]);
 }
+
+#[test]
+fn a_rule_kept_elsewhere_goes_under_rules_and_never_under_another_matter() {
+    let add = |t: &str, w: &str| with_rule(t, w).unwrap();
+    assert_eq!(add("", "Be kind.").unwrap(), "# Project instructions\n\n- Be kind.\n");
+    assert_eq!(add("# Project instructions\n\n- Be kind.\n", "Be brief.").unwrap(), "# Project instructions\n\n- Be kind.\n- Be brief.\n");
+    assert_eq!(add("# Site\n\nAbout.\n\n## Commands\n\n- make\n", "Be kind.").unwrap(), "# Site\n\nAbout.\n\n## Commands\n\n- make\n\n## Rules\n\n- Be kind.\n");
+    assert_eq!(add("# A\n\n## How to work here\n\n* one\n\n## Notes\n\ntext", "two").unwrap(), "# A\n\n## How to work here\n\n* one\n* two\n\n## Notes\n\ntext");
+    assert_eq!(add("# A\r\n\r\nText", "two").unwrap(), "# A\r\n\r\nText\r\n\r\n## Rules\r\n\r\n- two\r\n");
+}
+
+#[test]
+fn a_rule_the_file_has_already_is_not_written_twice() {
+    assert_eq!(with_rule("- Use  TypeScript\n", "use typescript.").unwrap(), None);
+}
+
+#[test]
+fn a_rule_is_never_lost_inside_an_open_code_block() {
+    assert!(with_rule("# A\n\n```\nmake\n", "Be kind.").is_err());
+}
+
+#[test]
+fn a_rule_is_added_and_taken_back_leaving_the_folder_as_it_was() {
+    let d = std::env::temp_dir().join(format!("yoai-rule-{}", rand::random::<u64>()));
+    std::fs::create_dir_all(&d).unwrap();
+    let file = d.join("AGENTS.md");
+    let back = |r: &RuleAdded| RuleBack { path: r.path.clone(), before: r.before.clone(), made: r.made, fingerprint: r.fingerprint.clone() };
+    // No file before: Undo leaves none.
+    let first = add_rule(&d, None, "Be kind.").unwrap().unwrap();
+    assert!(first.added && first.made && file.exists());
+    assert!(take_rule_back(&d, None, &back(&first)).unwrap() && !file.exists());
+    // A file of the person's: back to the same bytes.
+    std::fs::write(&file, "# Mine\r\n\r\ntext").unwrap();
+    let second = add_rule(&d, None, "Be kind.").unwrap().unwrap();
+    assert!(!second.made && std::fs::read_to_string(&file).unwrap().contains("- Be kind."));
+    assert!(take_rule_back(&d, None, &back(&second)).unwrap());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Mine\r\n\r\ntext");
+    // Changed in between: Undo writes nothing.
+    let third = add_rule(&d, None, "Be kind.").unwrap().unwrap();
+    std::fs::write(&file, "another program's").unwrap();
+    assert!(!take_rule_back(&d, None, &back(&third)).unwrap());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "another program's");
+    assert!(add_rule(&d.join("not-here"), None, "x").unwrap().is_none(), "no folder here: the rule stays in memory");
+    let _ = std::fs::remove_dir_all(&d);
+}

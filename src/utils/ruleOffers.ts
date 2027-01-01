@@ -17,8 +17,14 @@ interface HeardAnswer {
 
 /** The project that is open in this window, by its id; empty when none. */
 let openProject = "";
-export function setOpenProject(id: string): void {
+let openFolder = "";
+export function setOpenProject(id: string, folder = ""): void {
   openProject = id;
+  openFolder = folder;
+}
+/** Where the open project is on this computer. */
+export function openProjectFolder(): string {
+  return openFolder;
 }
 export function openProjectId(): string {
   return openProject;

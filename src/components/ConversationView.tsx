@@ -21,7 +21,7 @@ interface ConversationViewProps {
   /** The open project folder, for the rail header while working. */
   agentFolderName?: string;
   agentHelpers?: { device: number; online: number };
-  agentRulesFile?: { name: string; lines: number } | null;
+  agentRulesFile?: { name: string; count: number } | null;
   /** Undo the file changes of a finished agent turn. */
   onUndoTurn$?: QRL<(messageId: string) => void>;
   /** True while a folder-agent turn is streaming. Reserves scroll space once

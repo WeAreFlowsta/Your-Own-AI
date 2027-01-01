@@ -433,6 +433,40 @@ fn piece_at(groups: &[Group], r: &Range<usize>) -> Option<Piece> {
     groups.iter().flat_map(|g| &g.pieces).find(|p| p.start == r.start && p.end == r.end).cloned()
 }
 
+/// An instruction's words for telling whether two are the same one.
+pub(crate) fn plain(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('.').to_lowercase()
+}
+
+/// The headings a rule kept from elsewhere goes under, when the file has one.
+const RULE_HEADINGS: &[&str] = &["rules", "how to work here", "how we work here", "how we work", "instructions", "project instructions"];
+
+/// The file with one more instruction, kept from outside the page: under
+/// its own heading for rules, or under a new one at the end, never under a
+/// heading about something else. None: it is there already.
+pub fn with_rule(text: &str, words: &str) -> Result<Option<String>, String> {
+    let groups = read_groups(text);
+    let same = plain(words);
+    if groups.iter().flat_map(|g| &g.pieces).any(|p| plain(&p.text) == same) {
+        return Ok(None);
+    }
+    let home = groups.iter().rev().find(|g| RULE_HEADINGS.contains(&plain(&g.heading).as_str()));
+    let next = match home {
+        Some(g) => changed(text, &Change::Add { at: g.at, text: words.into() })?,
+        None if text.trim().is_empty() => changed(text, &Change::Add { at: 0, text: words.into() })?,
+        None => {
+            let eol = ending_of(text);
+            let gap = if text.ends_with('\n') { "" } else { eol };
+            let with_heading = format!("{text}{gap}{eol}## Rules{eol}");
+            let at = with_heading.len();
+            changed(&with_heading, &Change::Add { at, text: words.into() })?
+        }
+    };
+    // A file that ends inside an open code block would swallow it.
+    let there = read_groups(&next).iter().flat_map(|g| &g.pieces).any(|p| p.kind != Kind::Code && plain(&p.text) == same);
+    if there { Ok(Some(next)) } else { Err("The instruction could not be added to this file.".into()) }
+}
+
 /// The text after the change, or why it cannot be made.
 pub fn changed(text: &str, change: &Change) -> Result<String, String> {
     let gone = || "That instruction is not where it was. Open the page again.".to_string();
@@ -679,6 +713,24 @@ fn open_file(found: &[Found], folder: &Path, asked: Option<&str>) -> Result<Open
     })
 }
 
+/// One file as the helper gives it to the AI.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GivenFile {
+    pub path: String,
+    pub name: String,
+    pub text: String,
+}
+
+/// Every instructions file an AI working in this folder is given, with
+/// what it says now.
+pub(crate) fn given_files(folder: &Path) -> Vec<GivenFile> {
+    find_files(folder, home_dir().as_deref())
+        .into_iter()
+        .filter(|f| !f.file.ignored)
+        .filter_map(|f| Some(GivenFile { text: read_text(&f.path).ok()?, path: f.file.path, name: f.file.name }))
+        .collect()
+}
+
 fn load(folder: &Path, home: Option<&Path>, asked: Option<&str>) -> Result<Instructions, String> {
     if !folder.is_dir() {
         return Err("This project's folder is not on this computer.".into());
@@ -761,3 +813,81 @@ pub async fn change_project_instructions(folder: String, path: String, seen: Str
 #[cfg(test)]
 #[path = "project_instructions_tests.rs"]
 mod tests;
+
+/// A rule kept for a project from outside its page.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleAdded {
+    pub path: String,
+    pub name: String,
+    /// False: the file had it already.
+    pub added: bool,
+    /// For Undo: the file before, whether there was one, and its
+    /// fingerprint with the rule in it.
+    pub before: String,
+    pub made: bool,
+    pub fingerprint: String,
+}
+
+/// None: this project's file is not one a rule can go into here (git keeps
+/// it from the AI, or it is outside the project), so the rule stays in memory.
+fn add_rule(folder: &Path, home: Option<&Path>, words: &str) -> Result<Option<RuleAdded>, String> {
+    if !folder.is_dir() {
+        return Ok(None);
+    }
+    let open = open_file(&find_files(folder, home), folder, None)?;
+    let path = Path::new(&open.path);
+    let made = open.fingerprint.is_empty();
+    if !open.editable || open.ignored || (made && git_ignores(&folders_of(folder).0, path)) {
+        return Ok(None);
+    }
+    let next = with_rule(&open.text, words)?;
+    if let Some(next) = &next {
+        write_over(path, next)?;
+    }
+    let fingerprint = fingerprint(next.as_ref().unwrap_or(&open.text).as_bytes());
+    Ok(Some(RuleAdded { added: next.is_some(), path: open.path, name: open.name, before: open.text, made, fingerprint }))
+}
+
+/// Take a rule just added out again: the file is exactly as it was, and
+/// gone when the rule made it. False: the file has changed since.
+fn take_rule_back(folder: &Path, home: Option<&Path>, was: &RuleBack) -> Result<bool, String> {
+    let open = open_file(&find_files(folder, home), folder, Some(&was.path))?;
+    if !open.editable || open.fingerprint != was.fingerprint {
+        return Ok(false);
+    }
+    if was.made {
+        std::fs::remove_file(&was.path).map_err(|e| format!("The file could not be removed: {e}"))?;
+    } else {
+        write_over(Path::new(&was.path), &was.before)?;
+    }
+    Ok(true)
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleBack {
+    path: String,
+    before: String,
+    made: bool,
+    fingerprint: String,
+}
+
+/// Keep a rule in the project's instructions: in `folder`, or in the
+/// folder this computer has for `project`.
+#[tauri::command]
+pub async fn add_project_rule(app: tauri::AppHandle, folder: Option<String>, project: Option<String>, text: String) -> Result<Option<(String, RuleAdded)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(folder) = folder.or_else(|| project.and_then(|p| crate::memory_subjects::project_folder(&app, &p))) else { return Ok(None) };
+        let out = add_rule(Path::new(&folder), home_dir().as_deref(), &text)?;
+        log::info!("[instructions] {}: a rule {}", crate::report_scrub::nth("project", &folder), match &out { Some(r) if r.added => "added to the file", Some(_) => "was in the file already", None => "has no file it can go into here" });
+        Ok(out.map(|r| (folder, r)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn undo_project_rule(folder: String, rule: RuleBack) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || take_rule_back(Path::new(&folder), home_dir().as_deref(), &rule)).await.map_err(|e| e.to_string())?
+}

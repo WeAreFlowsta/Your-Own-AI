@@ -16,6 +16,7 @@
  */
 
 import { hearInstruction, setOpenProject } from "../utils/ruleOffers";
+import { instructionsGiven } from "../utils/projectInstructions";
 import { skillNameFromPath } from "../utils/skills";
 import { maskText } from "../utils/secretMask";
 import { invoke } from "@tauri-apps/api/core";
@@ -138,8 +139,8 @@ export interface AgentSessionState {
   routeReason: string;
   /** Helpers this turn spawned, by where their model calls ran (agent-route events with a role). */
   helpers: { device: number; online: number; server: number };
-  /** The project's rules file the harness reads, for the rail chip ("Instructions: AGENTS.md · 14 lines"). */
-  rulesFile: { name: string; lines: number } | null;
+  /** The project's rules file the harness reads, for the rail chip ("Instructions: AGENTS.md · 14"). */
+  rulesFile: { name: string; count: number } | null;
   /** Generation tok/s of the latest model call, from the engine's own timings. */
   lastCallTps: number;
   /** Every file path the agent touched this session (viewer feed). */
@@ -439,8 +440,6 @@ export function useAgentSession(props: UseAgentSessionProps) {
   // Workspace memory: loaded from the chain at agent-ready, injected ahead
   // of the session's FIRST prompt, revised at session end when real work
   // happened.
-  /** The project's AGENTS.md text, read at session start (empty when none). */
-  const agentsMd = useSignal("");
   /** The project's memory rows as layer-1 text (rules/commands/locations). */
   /** The open project's id (`project_identity_for`), empty until known. */
   const projectId = useSignal("");
@@ -1767,12 +1766,15 @@ export function useAgentSession(props: UseAgentSessionProps) {
         // The first prompt always carries at least the tool hint; the
         // memory content joins it when the chain read lands in time.
         memoryPending.value = true;
-        // The project's AGENTS.md (the memory design §8, decision 5): the
-        // person-written rules layer, read by default at every session start,
-        // nearest file wins (the project root here), capped so it stays a
-        // rules file and not a manual.
-        agentsMd.value = "";
+        // The project's own instructions file, named in the work log. The
+        // helper reads the files itself, and is told when they change
+        // (`src-tauri/src/project_told.rs`).
         state.rulesFile = null;
+        instructionsGiven(folder)
+          .then((given) => {
+            if (state.folderPath === folder) state.rulesFile = given;
+          })
+          .catch(() => { /* nothing to name */ });
         // The project's own memory rows (rules, commands, locations) by its
         // id - the same project on every machine (the memory design §13.1).
         projectId.value = "";
@@ -1780,19 +1782,9 @@ export function useAgentSession(props: UseAgentSessionProps) {
         invoke<string>("project_identity_for", { folder })
           .then(async (pid) => {
             projectId.value = pid;
-            setOpenProject(pid);
+            setOpenProject(pid, folder);
           })
           .catch(() => { /* older backend */ });
-        invoke<{ content?: string }>("read_file_for_context", { filePath: `${folder.replace(/[\\/]+$/, "")}/AGENTS.md` })
-          .then((r) => {
-            const text = String(r?.content ?? "").trim();
-            if (text) {
-              agentsMd.value = text.length > 6000 ? text.slice(0, 6000) + "\n…" : text;
-              state.rulesFile = { name: "AGENTS.md", lines: text.split("\n").filter((l) => l.trim()).length };
-              console.log(`[AgentSession] AGENTS.md read for ${folder} (${text.length} chars)`);
-            }
-          })
-          .catch(() => { /* no AGENTS.md here - nothing to follow */ });
         // Notes an older build left waiting for its session-end rewrite.
         waitingNotes(folder, props.selectedAi.value.aiConfig?.agentPubKey)
           .then((leftover) => {

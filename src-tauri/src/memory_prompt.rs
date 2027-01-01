@@ -155,13 +155,22 @@ pub(crate) fn rules_beside(project_rows: &[MemoryRow]) -> Option<String> {
     (!text.is_empty()).then(|| format!("{PROJECT_HEADING}\n{text}"))
 }
 
+/// A project's rows without the rules its instruction files hold too: the
+/// session is given those from the file, and nothing twice.
+fn not_in_a_file(mut rows: Vec<MemoryRow>, project: Option<&str>) -> Vec<MemoryRow> {
+    if let Some(project) = project {
+        rows.retain(|r| r.kind != "rule" || !crate::project_told::in_a_file(project, &r.text));
+    }
+    rows
+}
+
 /// The note of a project's rules for a session's prompt, read from this
 /// device's copy of the project's rows.
 pub(crate) fn project_rules_beside(app: &tauri::AppHandle, project: Option<&str>) -> Option<String> {
     use tauri::Manager;
     let scope = project_scope(project)?;
     let key = app.state::<std::sync::Arc<crate::commands_holochain::HolochainState>>().get().and_then(|m| m.data_key()).ok()?;
-    rules_beside(&crate::memory_rows::read_cache(app, &key, &scope))
+    rules_beside(&not_in_a_file(crate::memory_rows::read_cache(app, &key, &scope), project))
 }
 
 /// An online turn's record of what was sent, with the lines the person
@@ -515,7 +524,7 @@ pub(crate) async fn for_turn(app: &tauri::AppHandle, input: TurnInput) -> TurnMe
             refresh_rows_soon(app, &scope);
         }
         if let Some(scope) = project_scope(input.project.as_deref()) {
-            project_rows = crate::memory_rows::read_cache(app, k, &scope);
+            project_rows = not_in_a_file(crate::memory_rows::read_cache(app, k, &scope), input.project.as_deref());
             refresh_rows_soon(app, &scope);
         }
     }

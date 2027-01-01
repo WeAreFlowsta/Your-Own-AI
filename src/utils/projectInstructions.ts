@@ -66,6 +66,49 @@ export const readInstructions = (folder: string, path?: string) => invoke<Instru
 export const changeInstructions = (folder: string, open: Pick<OpenedInstructions, "path" | "fingerprint">, change: InstructionChange) =>
   invoke<InstructionsSaved>("change_project_instructions", { folder, path: open.path, seen: open.fingerprint, change });
 
+/** A rule put into a project's instructions from elsewhere, with what Undo needs. */
+export interface RuleAdded {
+  path: string;
+  name: string;
+  /** False: the file had it already. */
+  added: boolean;
+  before: string;
+  made: boolean;
+  fingerprint: string;
+}
+
+export interface RuleInProject {
+  folder: string;
+  rule: RuleAdded;
+}
+
+/** Put a rule into the project's instructions. Null when it cannot go into
+ *  a file here (the folder is not on this computer, git keeps the file from
+ *  the AI, or the folder cannot be written): it is kept in Memory then. */
+export async function addProjectRule(project: { folder?: string; id?: string }, text: string): Promise<RuleInProject | null> {
+  try {
+    const got = await invoke<[string, RuleAdded] | null>("add_project_rule", { folder: project.folder || null, project: project.id || null, text });
+    return got ? { folder: got[0], rule: got[1] } : null;
+  } catch (e) {
+    console.warn("[instructions] the rule could not go into the project's file:", e);
+    return null;
+  }
+}
+
+/** False: the file changed since, so it was left as it is. */
+export const undoProjectRule = ({ folder, rule }: RuleInProject) => invoke<boolean>("undo_project_rule", { folder, rule });
+
+const plain = (t: string) => t.split(/\s+/).filter(Boolean).join(" ").replace(/\.+$/, "").toLowerCase();
+/** The same instruction, whatever its spacing, capitals or full stop. */
+export const sameInstruction = (a: string, b: string) => plain(a) === plain(b);
+
+/** What the work log names: the project's own file and how many
+ *  instructions it holds; null when its AIs are given none. */
+export async function instructionsGiven(folder: string): Promise<{ name: string; count: number } | null> {
+  const main = (await readInstructions(folder)).files.find((f) => f.main && !f.ignored);
+  return main && main.count > 0 ? { name: main.name, count: main.count } : null;
+}
+
 const KEY = "project-page-folder";
 /** Another project was chosen for the page that is open. */
 export const PROJECT_PAGE_EVENT = "yoai-project-page";

@@ -26,7 +26,9 @@ import { MemoryHere } from './memory/MemoryHere';
 import { SentLine } from './memory/SentLine';
 import { KeptLine } from './KeptLine';
 import { KEPT_EVENT, keysOf, type Kept, type KeptEventDetail } from '../utils/memoryKeep';
-import { answerOffer, openProjectId, ruleKeptWords, type RuleFor } from '../utils/ruleOffers';
+import { useNavigate } from '@builder.io/qwik-city';
+import { answerOffer, openProjectFolder, openProjectId, ruleKeptWords, type RuleFor } from '../utils/ruleOffers';
+import { addProjectRule, choosePageProject, instructionCount, undoProjectRule, type RuleInProject } from '../utils/projectInstructions';
 import { helpersText } from '../utils/agentSummary';
 
 // Markdown rendering imported from shared utility (renderMarkdown)
@@ -146,7 +148,7 @@ interface ChatMessageProps {
   agentFolderName?: string;
   /** Live helper counts for the running agent turn (header note). */
   agentHelpers?: { device: number; online: number; server?: number };
-  agentRulesFile?: { name: string; lines: number } | null;
+  agentRulesFile?: { name: string; count: number } | null;
   isDesktop: boolean;
   theme: 'light' | 'dark';
   isSidePanelVisible: boolean;
@@ -287,11 +289,11 @@ const isInsideIncompleteCodeBlock = (text: string): boolean => {
 /** What a project turn is working with, beside its status: the rules file
  *  in use and the helpers running. Empty when there is neither. */
 export function workingWith(
-  rulesFile?: { name: string; lines: number } | null,
+  rulesFile?: { name: string; count: number } | null,
   helpers?: { device: number; online: number; server?: number },
 ): string {
   const parts: string[] = [];
-  if (rulesFile) parts.push(`Instructions: ${rulesFile.name} · ${rulesFile.lines} line${rulesFile.lines === 1 ? "" : "s"}`);
+  if (rulesFile) parts.push(`${rulesFile.name} · ${instructionCount(rulesFile.count)}`);
   const ran = helpersText(helpers);
   if (ran) parts.push(ran);
   return parts.join(" · ");
@@ -1056,8 +1058,12 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
     window.addEventListener('rule-offer', onOffer);
     cleanup(() => window.removeEventListener('rule-offer', onOffer));
   });
+  const nav = useNavigate();
   /** Whom the rule just kept is for. */
   const ruleFor = useSignal<RuleFor>('all');
+  /** It went into the project's own instructions: what Undo and Open need. */
+  const ruleInFile = useSignal<RuleInProject | null>(null);
+  const ruleUndone = useSignal('');
   /** A project is open: the offer has a fourth answer. */
   const inProject = useSignal(false);
   // eslint-disable-next-line qwik/no-use-visible-task
@@ -1082,6 +1088,15 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
       } else if (whom === 'project') {
         const project = openProjectId();
         if (!project) throw new Error('no project is open');
+        ruleInFile.value = await addProjectRule({ folder: openProjectFolder(), id: project }, text);
+        ruleUndone.value = '';
+        if (ruleInFile.value) {
+          clearRuleOffer(props.message.content);
+          void answerOffer(text, 'kept');
+          ruleFor.value = whom;
+          captureState.value = 'saved-rule';
+          return;
+        }
         scope = projectScope(project);
       }
       clearRuleOffer(props.message.content);
@@ -1097,6 +1112,16 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
       captureState.value = 'error';
       setTimeout(() => (captureState.value = ''), 2500);
     }
+  });
+  const undoRuleInFile = $(async () => {
+    const was = ruleInFile.value;
+    if (!was) return;
+    const undone = await undoProjectRule(was).catch(() => false);
+    ruleUndone.value = undone ? 'Taken out again.' : 'The file has changed since, so it was left as it is.';
+  });
+  const openInstructions = $(async () => {
+    choosePageProject(ruleInFile.value?.folder ?? '');
+    await nav('/project-instructions/');
   });
   const declineRule = $(async () => {
     const text = (offeredRule.value ?? props.message.content).trim();
@@ -1552,7 +1577,23 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
       {props.message.content && captureState.value !== 'dismissed' && (captureState.value || offeredRule.value) && (
         <div class="mt-1 pr-1 text-[11px] text-[var(--text-muted)] flex items-center gap-2" data-testid="own-message-capture">
           {captureState.value === 'saved-rule' ? (
-            <span data-testid="rule-kept" data-for={ruleFor.value}>{ruleKeptWords(ruleFor.value, props.turnAiName || '')}</span>
+            ruleInFile.value ? (
+              <>
+                <span data-testid="rule-kept" data-for="project">
+                  {ruleUndone.value || (ruleInFile.value.rule.added ? "Added to this project's instructions." : "This project's instructions say that already.")}
+                </span>
+                {ruleInFile.value.rule.added && !ruleUndone.value && (
+                  <button type="button" class="underline hover:text-[var(--text-primary)]" data-testid="rule-kept-undo" onClick$={undoRuleInFile}>
+                    Undo
+                  </button>
+                )}
+                <button type="button" class="underline hover:text-[var(--text-primary)]" data-testid="rule-kept-open" onClick$={openInstructions}>
+                  Open
+                </button>
+              </>
+            ) : (
+              <span data-testid="rule-kept" data-for={ruleFor.value}>{ruleKeptWords(ruleFor.value, props.turnAiName || '')}</span>
+            )
           ) : captureState.value === 'saved-note' && keptOwn.value ? (
             <KeptLine kept={keptOwn} />
           ) : captureState.value === 'error' ? (
