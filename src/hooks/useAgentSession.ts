@@ -81,11 +81,16 @@ import { autoCompactOn, isProgramCommand } from "../utils/projectContext";
 import { resolveBinaryPath } from "../utils/helperBinary";
 import { condensingLabel } from "../utils/condensingLabel";
 import type { NextTime } from "../utils/projectAsks";
+import { turnChanged } from "../utils/projectChanges";
+import { COPY_CHANGED_EVENT, copyBelongs, copyPlace, isFirstMessage, type WorkCopy } from "../utils/projectCopy";
 
 export { resolveBinaryPath };
 
 export interface AgentSessionState {
   folderPath: string | null;
+  /** The copy of the project this conversation works in. `folderPath` stays
+   *  the project's own: memory, settings and permissions go by that. */
+  copy: WorkCopy | null;
   /** project = a folder the person opened; tools = a scratch workspace the
    *  chat runs its tool-carrying turns in (no folder shown, no folder memory). */
   mode: "project" | "tools" | null;
@@ -383,6 +388,7 @@ function sayNoRoom(props: { chatState: { messages: Message[] }; selectedAi: { va
 export function useAgentSession(props: UseAgentSessionProps) {
   const state = useStore<AgentSessionState>({
     folderPath: null,
+    copy: null,
     mode: null,
     sessionAiId: null,
     lastFinishedAt: null,
@@ -496,6 +502,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       props.chatState.messageSequence = 0;
       if (turnId.value) updateTurn(turnId.value, { conversationHash: hash });
       if (state.folderPath && state.mode === "project") rememberConversationFolder(hash, state.folderPath);
+      if (state.copy && state.mode === "project") void copyBelongs(state.copy, hash);
       rememberLastConversation({ hash, agentKey, aiId: ai.id, title });
     }
     const seq = props.chatState.messageSequence;
@@ -532,6 +539,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
     if (!bubble.content && !(bubble.agentLog ?? []).length) return;
     const seq = props.chatState.messageSequence;
     props.chatState.messageSequence = seq + 1;
+    // At once: the person may change a file themselves a moment later.
+    const changes = bubble.agentSurface !== "tools" && state.mode === "project" ? await turnChanged(bubble.agentLog ?? [], ai.aiConfig?.foundingKey ?? agentKey, ai.label) : undefined;
     const tokens = bubble.tokens;
     // Persist the working log WITHOUT step outputs (labels, statuses,
     // receipts, thoughts, counts are the audit trail; raw outputs are
@@ -676,7 +685,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
         // drawer as a plain reply with "Answer again with tools" - 09-25),
         // and the record says which surface it ran on.
         agentLog: items.length || bubble.permissionLedger || bubble.agentTurn
-          ? { items, stats: bubble.agentStats, permissions: bubble.permissionLedger, surface: bubble.agentSurface }
+          ? { items, stats: bubble.agentStats, permissions: bubble.permissionLedger, surface: bubble.agentSurface, ...(changes ? { changes } : {}) }
           : undefined,
         folderPath: state.folderPath ?? undefined,
       },
@@ -970,6 +979,127 @@ export function useAgentSession(props: UseAgentSessionProps) {
     }
   });
 
+  /** Opens the project, in the copy of it that the conversation on screen
+   *  works in when it has one. `made`: the copy just made for it. */
+  const openFolder$ = $(async (path: string, made?: WorkCopy) => {
+    // Replacing a live session? The outgoing folder's memory revision
+    // happens first (fire-and-forget on ITS folder path).
+    const outgoing = state.folderPath;
+    if (outgoing && sessionTurns.value > 0) {
+      reviseMemory$(outgoing).catch(() => {});
+    }
+    // A conversation without its record yet keeps the copy it was given.
+    const conversation = props.chatState.conversationHash ?? null;
+    const unnamed = !conversation && state.folderPath === path && props.chatState.messages.length ? state.copy : null;
+    state.copy = made ?? (conversation ? await copyPlace(path, conversation, "opening").then((p) => p.copy, () => null) : unnamed);
+    state.folderPath = path;
+    state.mode = "project";
+    // The session is started for THIS AI (its model, its tools). Recorded
+    // so a later switch of AI reopens the session for the new one instead
+    // of sending the new AI's turns through the old AI's session (field,
+    // 09-23: Teresa's turn ran in Veebo's session with Obsidian).
+    state.sessionAiId = props.selectedAi.value.aiConfig?.id ?? null;
+    state.status = "starting";
+    state.statusNote = "Starting the agent...";
+    state.touchedFiles = [];
+    // This folder's permission mode (its own choice, else the Settings
+    // default; off unless the user turned it on) - the session opens with it.
+    // An old harness (< v0.2.0) cannot honor our Auto semantics (folder
+    // boundary, decision records): force Ask and disable the toggle.
+    try {
+      const st = (await invokeTauri("build_install_status")) as {
+        installed: boolean;
+        installed_version: string | null;
+      };
+      state.autoPermissionsSupported =
+        !st.installed || buildSupportsAutoPermissions(st.installed_version);
+    } catch {
+      state.autoPermissionsSupported = true;
+    }
+    state.permissionMode = state.autoPermissionsSupported
+      ? await permissionModeForFolder(path)
+      : "ask";
+    recordRecentFolder(path);
+    try {
+      await invokeTauri("start_build_agent", {
+        binary: resolveBinaryPath(),
+        cwd: path,
+        model: aiModelSlug(props.selectedAi.value),
+        // The raw model setting + eagerness let the bridge resolve which
+        // model will actually SERVE agent turns, and write that model's
+        // true context window into the agent's config.
+        aiModel: props.selectedAi.value.aiConfig?.model ?? null,
+        eagerness: localStorage.getItem("routingOnlineShare") || "frontier",
+        // Identity for the project-memory MCP server: notes the agent
+        // saves deliberately are written to THIS AI's chain, labeled.
+        agentKey: props.selectedAi.value.aiConfig?.agentPubKey ?? null,
+        aiLabel: props.selectedAi.value.label ?? null,
+        permissionMode: state.permissionMode,
+        // Tools this AI carries (Add-ons > Tools) - the bridge resolves them.
+        mcpNames: activeTools(props.selectedAi.value.aiConfig),
+        // This AI's web switch (Edit AI > Web access): on unless turned off.
+        webAccess: props.selectedAi.value.aiConfig?.webAccess ?? true,
+        // The session shrinks its own context as it fills, unless the
+        // person turned that off under the composer.
+        autoCompact: autoCompactOn(),
+        copy: state.copy?.id ?? null,
+      });
+      // Warm the embedding model now, while the person types: the
+      // documents search that rides with the first prompt paid the
+      // model's cold start at send (~2 s of nothing on screen, 09-23).
+      import("../utils/embeddings")
+        .then(({ embedTexts }) => embedTexts(["warm up"]).catch(() => {}))
+        .catch(() => {});
+    } catch (err) {
+      state.status = "idle";
+      state.folderPath = null;
+      state.copy = null;
+      props.chatState.error = JSON.stringify({
+        code: "AGENT_START_FAILED",
+        message: String(err),
+      });
+    }
+  });
+
+  /** A message of a conversation that should have a copy and has none, in
+   *  a project that asks for one: make it and open the session in it. False: that did not
+   *  work, it is said, and nothing is sent. The person asked for their own
+   *  files to be left alone, so the work never goes on in them by itself. */
+  const giveItsCopy = $(async (): Promise<boolean> => {
+    const folder = state.folderPath;
+    if (!folder || state.mode !== "project" || state.copy) return true;
+    let why = "";
+    try {
+      const place = await copyPlace(folder, props.chatState.conversationHash ?? null, isFirstMessage(props.chatState.messages) ? "first" : "later");
+      if (!place.copy && !place.whyNot) return true;
+      if (place.copy) {
+        state.liveStatus = "Making a copy to work on..";
+        await openFolder$(folder, place.copy);
+        const hash = props.chatState.conversationHash;
+        if (hash) void copyBelongs(place.copy, hash);
+        if (state.folderPath) return true;
+      } else {
+        why = place.whyNot ?? "";
+      }
+    } catch (err) {
+      why = String(err);
+    }
+    const id = turnId.value;
+    turnId.value = null;
+    props.chatState.isLoading = false;
+    state.liveStatus = "";
+    if (id) dropTurn(id);
+    props.chatState.messages = props.chatState.messages.filter((m) => m.id !== id);
+    // A session that did not open has said so itself.
+    if (why) {
+      props.chatState.error = JSON.stringify({
+        code: "COPY_NOT_MADE",
+        message: `No copy of this project could be made, so nothing was sent. ${why} To work in the project itself, turn off "Work on a copy" in its settings.`,
+      });
+    }
+    return false;
+  });
+
   /** User prompt entry point while a folder is open. */
   /** Send a prompt. `extra.context` (attached documents' extracted text)
    *  rides on the WIRE ahead of the prompt but never into the bubble - the
@@ -1014,6 +1144,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
     } else {
       await startTurnBubble(text, extra?.files, extra?.library);
     }
+    if (!(await giveItsCopy())) return;
     if (state.status === "ready") {
       await dispatchPrompt(wire);
     } else {
@@ -1193,80 +1324,6 @@ export function useAgentSession(props: UseAgentSessionProps) {
     cleanup(() => clearInterval(timer));
   });
 
-  const openFolder$ = $(async (path: string) => {
-    // Replacing a live session? The outgoing folder's memory revision
-    // happens first (fire-and-forget on ITS folder path).
-    const outgoing = state.folderPath;
-    if (outgoing && sessionTurns.value > 0) {
-      reviseMemory$(outgoing).catch(() => {});
-    }
-    state.folderPath = path;
-    state.mode = "project";
-    // The session is started for THIS AI (its model, its tools). Recorded
-    // so a later switch of AI reopens the session for the new one instead
-    // of sending the new AI's turns through the old AI's session (field,
-    // 09-23: Teresa's turn ran in Veebo's session with Obsidian).
-    state.sessionAiId = props.selectedAi.value.aiConfig?.id ?? null;
-    state.status = "starting";
-    state.statusNote = "Starting the agent...";
-    state.touchedFiles = [];
-    // This folder's permission mode (its own choice, else the Settings
-    // default; off unless the user turned it on) - the session opens with it.
-    // An old harness (< v0.2.0) cannot honor our Auto semantics (folder
-    // boundary, decision records): force Ask and disable the toggle.
-    try {
-      const st = (await invokeTauri("build_install_status")) as {
-        installed: boolean;
-        installed_version: string | null;
-      };
-      state.autoPermissionsSupported =
-        !st.installed || buildSupportsAutoPermissions(st.installed_version);
-    } catch {
-      state.autoPermissionsSupported = true;
-    }
-    state.permissionMode = state.autoPermissionsSupported
-      ? await permissionModeForFolder(path)
-      : "ask";
-    recordRecentFolder(path);
-    try {
-      await invokeTauri("start_build_agent", {
-        binary: resolveBinaryPath(),
-        cwd: path,
-        model: aiModelSlug(props.selectedAi.value),
-        // The raw model setting + eagerness let the bridge resolve which
-        // model will actually SERVE agent turns, and write that model's
-        // true context window into the agent's config.
-        aiModel: props.selectedAi.value.aiConfig?.model ?? null,
-        eagerness: localStorage.getItem("routingOnlineShare") || "frontier",
-        // Identity for the project-memory MCP server: notes the agent
-        // saves deliberately are written to THIS AI's chain, labeled.
-        agentKey: props.selectedAi.value.aiConfig?.agentPubKey ?? null,
-        aiLabel: props.selectedAi.value.label ?? null,
-        permissionMode: state.permissionMode,
-        // Tools this AI carries (Add-ons > Tools) - the bridge resolves them.
-        mcpNames: activeTools(props.selectedAi.value.aiConfig),
-        // This AI's web switch (Edit AI > Web access): on unless turned off.
-        webAccess: props.selectedAi.value.aiConfig?.webAccess ?? true,
-        // The session shrinks its own context as it fills, unless the
-        // person turned that off under the composer.
-        autoCompact: autoCompactOn(),
-      });
-      // Warm the embedding model now, while the person types: the
-      // documents search that rides with the first prompt paid the
-      // model's cold start at send (~2 s of nothing on screen, 09-23).
-      import("../utils/embeddings")
-        .then(({ embedTexts }) => embedTexts(["warm up"]).catch(() => {}))
-        .catch(() => {});
-    } catch (err) {
-      state.status = "idle";
-      state.folderPath = null;
-      props.chatState.error = JSON.stringify({
-        code: "AGENT_START_FAILED",
-        message: String(err),
-      });
-    }
-  });
-
   /**
    * Tools in chat: the agent harness behind an ordinary conversation. The AI
    * carries MCP tools, so its turns run through a session in a per-AI
@@ -1303,6 +1360,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       reviseMemory$(state.folderPath).catch(() => {});
     }
     state.folderPath = path;
+    state.copy = null;
     state.mode = "tools";
     state.sessionAiId = aiId;
     state.sessionTools = names.join(",");
@@ -1366,6 +1424,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       reviseMemory$(closing).catch(() => {});
     }
     state.folderPath = null;
+    state.copy = null;
     state.mode = null;
     state.sessionAiId = null;
     state.lastFinishedAt = null;
@@ -1385,6 +1444,22 @@ export function useAgentSession(props: UseAgentSessionProps) {
       await invokeTauri("stop_build_agent");
     } catch {
       // Already gone is fine.
+    }
+  });
+
+  /** The copy this conversation works in goes, with what was not brought
+   *  in. Its session ends first: it works in there. The project opens
+   *  again, and the next message makes a new copy. */
+  const discardCopy$ = $(async () => {
+    const copy = state.copy;
+    const folder = state.folderPath;
+    if (!copy || !folder || state.status === "working") return;
+    await invokeTauri("stop_build_agent").catch(() => {});
+    try {
+      await invokeTauri("project_copy_discard", { id: copy.id });
+      state.copy = null;
+    } finally {
+      await openFolder$(folder);
     }
   });
 
@@ -2912,7 +2987,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
         uiLog("[rail] finishTurn skipped: loading already false");
         return;
       }
-      void stampChecks(turnId.value, state.folderPath);
+      void stampChecks(turnId.value, state.copy?.folder ?? state.folderPath);
       notifyIfAway(turnId.value, !!errorText);
       mutateTurn((m) => {
         for (const i of m.agentLog ?? []) {
@@ -3102,7 +3177,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
     const watchCheck = setInterval(async () => {
       if (state.mode !== "project" || state.status !== "working" || !state.folderPath) return;
       if (state.liveStatus !== "Thinking.." && state.liveStatus !== checking) return;
-      const r = (await invokeTauri("project_checks_last", { folder: state.folderPath }).catch(() => null)) as { status: string; at: number } | null;
+      const r = (await invokeTauri("project_checks_last", { folder: state.copy?.folder ?? state.folderPath }).catch(() => null)) as { status: string; at: number } | null;
       const on = r?.status === "running" && Date.now() / 1000 - r.at < 700;
       if (on && state.liveStatus === "Thinking..") state.liveStatus = checking;
       else if (!on && state.liveStatus === checking) state.liveStatus = "Thinking..";
@@ -3338,6 +3413,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
     }
     try {
       const n = Number(await invokeTauri("agent_undo_turn", { promptIndex: m.promptIndex })) || 0;
+      window.dispatchEvent(new Event(COPY_CHANGED_EVENT));
       props.chatState.messages = props.chatState.messages.map((x) =>
         x.id === messageId
           ? {
@@ -3363,6 +3439,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
     openToolsSession$,
     undoTurn$,
     openFolder$,
+    discardCopy$,
     closeFolder$,
     sendPrompt$,
     prepareTurn$,

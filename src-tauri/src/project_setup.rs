@@ -191,6 +191,8 @@ pub struct ProjectSetup {
     level: Option<String>,
     /// The check the app finds in the folder by itself.
     check_found: Option<String>,
+    /// Why no copy of it can be made to work on, when that is so.
+    copy_why_not: Option<&'static str>,
 }
 
 /// Everything chosen for the project in `folder`. `fresh` also asks the
@@ -199,7 +201,12 @@ pub struct ProjectSetup {
 #[tauri::command]
 pub async fn project_setup(app: tauri::AppHandle, folder: String, fresh: bool) -> Result<ProjectSetup, String> {
     let at = folder.clone();
-    let id = tokio::task::spawn_blocking(move || crate::project_identity::project_identity(Path::new(&at))).await.map_err(|e| e.to_string())?;
+    let (id, copy_why_not) = tokio::task::spawn_blocking(move || {
+        let at = Path::new(&at);
+        (crate::project_identity::project_identity(at), crate::project_copy::why_not(at))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     let (path, key) = here_at(&app)?;
     let rows = if fresh { crate::memory_rows::read_scope(&app, SCOPE).await? } else { crate::memory_rows::read_cache(&app, &key, SCOPE) };
     Ok(ProjectSetup {
@@ -209,6 +216,7 @@ pub async fn project_setup(app: tauri::AppHandle, folder: String, fresh: bool) -
         choices: choices_of(&rows).remove(&id).unwrap_or_default(),
         level: read_here(&path, &key)?.remove(&folder_key(&folder)).and_then(|h| h.level),
         check_found: crate::checks::found_in(Path::new(&folder)),
+        copy_why_not,
         id,
     })
 }
@@ -224,7 +232,8 @@ pub async fn set_project_choice(app: tauri::AppHandle, project: String, choice: 
     // The open session goes by it from its next turn.
     if choice == "check" {
         use tauri::Manager;
-        let open = app.state::<crate::agent_bridge::AgentBridgeState>().open_folder().await;
+        // In a copy of the project the check runs in the copy.
+        let open = app.state::<crate::agent_bridge::AgentBridgeState>().work_folder().await;
         if let Some(folder) = open.filter(|f| crate::project_identity::identity_without_writing(Path::new(f)) == project) {
             hand_over_check(&app, &folder).await;
         }
@@ -234,7 +243,7 @@ pub async fn set_project_choice(app: tauri::AppHandle, project: String, choice: 
         let state = app.state::<crate::agent_bridge::AgentBridgeState>();
         let open = state.open_folder().await;
         if let Some(folder) = open.filter(|f| crate::project_identity::identity_without_writing(Path::new(f)) == project) {
-            if let Err(e) = hand_over_asks(&app, &state.helper_binary().await, &folder).await {
+            if let Err(e) = hand_over_asks(&app, &state.helper_binary().await, &folder, state.copy_folder().await.as_deref()).await {
                 log::warn!("[projects] the open session was not told what to always ask about: {e}");
                 return Ok(false);
             }
@@ -250,10 +259,11 @@ pub(crate) fn chosen(app: &tauri::AppHandle, project: &str, choice: &str) -> Opt
     choices_of(&crate::memory_rows::read_cache(app, &key, SCOPE)).remove(project)?.remove(choice)
 }
 
-/// Tell the helper what to always ask about in this folder.
-pub(crate) async fn hand_over_asks(app: &tauri::AppHandle, binary: &str, folder: &str) -> Result<(), String> {
+/// Tell the helper what to always ask about in this folder, and in the
+/// copy of it the session works in.
+pub(crate) async fn hand_over_asks(app: &tauri::AppHandle, binary: &str, folder: &str, copy: Option<&str>) -> Result<(), String> {
     let id = crate::project_identity::identity_without_writing(Path::new(folder));
-    crate::project_asks::hand_over(app, binary, folder, chosen(app, &id, "ask")).await
+    crate::project_asks::hand_over(app, binary, folder, copy, chosen(app, &id, "ask")).await
 }
 
 /// Tell the helper's check what this project's is.

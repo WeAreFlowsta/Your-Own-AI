@@ -11,14 +11,21 @@ export interface CheckChoice {
   command?: string;
 }
 
+/** "Work on a copy", for conversations that begin from now on. */
+export interface CopyChoice {
+  on: boolean;
+}
+
 export interface ProjectSetup {
   id: string;
   name: string;
   git: boolean;
-  choices: { check?: CheckChoice; ask?: AskChoice };
+  choices: { check?: CheckChoice; ask?: AskChoice; copy?: CopyChoice };
   level: string | null;
   /** The check the app finds in the folder by itself. */
   check_found: string | null;
+  /** Why no copy of it can be made to work on, when that is so. */
+  copy_why_not: string | null;
 }
 
 /** `fresh` also asks the records for what another device saved. */

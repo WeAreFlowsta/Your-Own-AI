@@ -138,7 +138,8 @@ describe("the project in the header and its menu", () => {
     expect(await text("project-menu-status")).toBe("Ready");
     const all = (await text("project-menu")) ?? "";
     expect(all).toContain("Open folder");
-    expect(all).toContain("Project memory");
+    expect(all).toContain("Memory");
+    expect(all).toContain("Changes");
     expect(all).toContain("Close project");
     expect(all).not.toContain("Permissions");
     expect(all).not.toContain("Everything");

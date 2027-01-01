@@ -7,8 +7,11 @@ mod memory_rows;          // typed, dated, sealed memory rows at scope anchors (
 #[cfg(test)]
 mod spawn_guard;          // no program start without the no-window flag (Windows consoles)
 mod project_identity;     // a folder's project id: git root commit / id file / path hash
-#[allow(dead_code)] // until a session opens in one
 mod project_copy; // a conversation works in a copy, and its changes are brought in
+mod project_copies; // which conversation has one, and when one is made
+mod project_look; // what a project's files are at one moment, as fingerprints
+mod project_turn; // the change record of a project turn
+mod project_changes; // what was changed in a project and who did it, read back from the records
 mod project_told; // What an open session was told of the instructions
 mod project_setup; // What a person chose for one project
 mod project_asks; // What is always asked about in a project, and what was allowed for good
@@ -904,6 +907,21 @@ pub fn run() {
             llm::helper_step_aside,
             llm::stop_utility_server,
             agent_bridge::start_build_agent,
+            project_turn::project_turn_changed,
+            project_changes::project_changes,
+            project_changes::project_changes_fill,
+            project_changes::project_change,
+            project_copies::project_copy_place,
+            project_copies::project_copy_belongs,
+            project_copies::project_copy_now,
+            project_copies::project_copy_bring_in,
+            project_copies::project_copy_undo,
+            project_copies::project_copy_put_together,
+            project_copies::project_copy_choose,
+            project_copies::project_copy_discard,
+            project_copies::project_copies,
+            project_copies::project_copies_of,
+            project_copies::project_copy_conversation_deleted,
             agent_bridge::send_agent_prompt,
             agent_bridge::cancel_agent_turn,
             agent_bridge::respond_agent_permission,
@@ -962,6 +980,7 @@ pub fn run() {
             commands_holochain::record_transcript_entry,
             commands_holochain::record_grounding_annotation,
             commands_holochain::record_review,
+            commands_holochain::record_brought,
             commands_holochain::holochain_ready,
             commands_holochain::get_my_transcript_turns,
             commands_holochain::get_conversations,

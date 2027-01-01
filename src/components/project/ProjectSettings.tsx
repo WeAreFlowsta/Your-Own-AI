@@ -5,6 +5,7 @@ import { useNavigate } from "@builder.io/qwik-city";
 import { invoke } from "@tauri-apps/api/core";
 import LiquidMetalButton from "../LiquidMetalButton";
 import { BestModelRow } from "./BestModelRow";
+import { CopyRow } from "./CopyRow";
 import { CheckRow } from "./CheckRow";
 import { PermissionsRow } from "./PermissionsRow";
 import { SettingRow } from "./SettingRow";
@@ -13,7 +14,7 @@ import { said } from "../../utils/said";
 import { resolveBinaryPath } from "../../utils/helperBinary";
 import { askAgain, readAllowed, type Allowed, type AskChoice, type Kept } from "../../utils/projectAsks";
 import { choosePageProject, instructionsLine, readInstructions } from "../../utils/projectInstructions";
-import { checkShown, readProjectSetup, saveProjectChoice, type CheckChoice, type ProjectSetup } from "../../utils/projectSetup";
+import { checkShown, readProjectSetup, saveProjectChoice, type CheckChoice, type CopyChoice, type ProjectSetup } from "../../utils/projectSetup";
 
 interface State {
   instructions: string;
@@ -49,7 +50,7 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
     if (fresh && props.folder === folder && !s.chose) s.setup = fresh;
   });
 
-  const choose = $(async (what: "check" | "ask", value: CheckChoice | AskChoice) => {
+  const choose = $(async (what: "check" | "ask" | "copy", value: CheckChoice | AskChoice | CopyChoice) => {
     const was = s.setup;
     if (!was) return;
     s.chose = true;
@@ -78,6 +79,11 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
   const openInstructions = $(async () => {
     choosePageProject(props.folder);
     await nav("/project-instructions/");
+  });
+
+  const openChanges = $(async () => {
+    choosePageProject(props.folder);
+    await nav("/project-changes/");
   });
 
   const setLevel = $(async (level: AgentPermissionMode) => {
@@ -118,6 +124,14 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
         onAskAgain$={again}
       />
       <BestModelRow />
+      {s.setup?.git && (
+        <CopyRow on={!!s.setup.choices.copy?.on} whyNot={s.setup.copy_why_not} onFlip$={$((on: boolean) => choose("copy", on ? { on } : {}))} />
+      )}
+      <SettingRow title="Changes" says="What your AIs changed here, file by file, and who did it." testId="project-row-changes">
+        <LiquidMetalButton q:slot="control" variant="secondary" class="shrink-0 px-4 py-2 text-sm" testId="project-open-changes" onClick$={openChanges}>
+          Open
+        </LiquidMetalButton>
+      </SettingRow>
       {s.trouble && <p role="alert" class="text-sm text-red-500" data-testid="project-settings-trouble">{s.trouble}</p>}
     </div>
   );

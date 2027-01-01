@@ -169,6 +169,9 @@ pub struct AgentBridgeState {
     permission_mode: Mutex<String>,
     /// The helper this session runs on.
     binary: Mutex<String>,
+    /// The copy of the project the session works in. `folder` stays the
+    /// project's own: memory, settings and permissions are the project's.
+    copy: Mutex<Option<crate::project_copy::WorkCopy>>,
 }
 
 impl AgentBridgeState {
@@ -181,6 +184,23 @@ impl AgentBridgeState {
 
     pub(crate) async fn helper_binary(&self) -> String {
         self.binary.lock().await.clone()
+    }
+
+    /// The copy of the project the session works in, when it works in one.
+    pub(crate) async fn copy_folder(&self) -> Option<String> {
+        self.copy.lock().await.as_ref().map(|c| c.folder().to_string_lossy().into_owned())
+    }
+
+    pub(crate) async fn copy_id(&self) -> Option<String> {
+        self.copy.lock().await.as_ref().map(|c| c.id.clone())
+    }
+
+    /// The folder the session works in: the copy, else the project's own.
+    pub(crate) async fn work_folder(&self) -> Option<String> {
+        match self.copy_folder().await {
+            Some(copy) => Some(copy),
+            None => self.open_folder().await,
+        }
     }
 
     pub async fn has_open_folder(&self) -> bool {
@@ -211,6 +231,7 @@ impl AgentBridgeState {
             session_id: Mutex::new(None),
             gate_id: Mutex::new(String::new()),
             folder: Mutex::new(None),
+            copy: Mutex::new(None),
             next_id: AtomicU64::new(1),
             pending: Mutex::new(std::collections::HashMap::new()),
             download_asks: Mutex::new(std::collections::HashMap::new()),
@@ -356,6 +377,9 @@ pub(crate) fn session_refused_text(msg: &Value) -> String {
 const HELPER_DIR: &str = ".your-own-ai-build";
 /// The variable that tells the helper where its own folder is.
 pub(crate) const HELPER_HOME_VAR: &str = "YOUR_OWN_AI_BUILD_HOME";
+/// Names the project to a helper that works in a copy of it: what is allowed
+/// without asking is the project's.
+pub(crate) const COPY_OF_VAR: &str = "YOUR_OWN_AI_BUILD_COPY_OF";
 
 /// The helper's own folder (its settings, sessions, skills, tool list):
 /// the one named in `YOUR_OWN_AI_BUILD_HOME` when that is set, else
@@ -881,6 +905,8 @@ pub async fn start_build_agent(
     // Whether the session shrinks its own context as it fills (on unless
     // the person turned it off under the composer).
     auto_compact: Option<bool>,
+    // The copy of the project this conversation works in (project_copies.rs).
+    copy: Option<String>,
 ) -> Result<(), String> {
     // One agent at a time: replace any previous instance. Bumping the
     // generation FIRST makes the old process's reader stand down - its
@@ -910,6 +936,13 @@ pub async fn start_build_agent(
         }
     }
 
+    let copy = match copy {
+        Some(id) => Some(crate::project_copies::to_open(&app_handle, &id)?),
+        None => None,
+    };
+    // Where the helper works: the copy, else the folder itself.
+    let work = copy.as_ref().map_or_else(|| cwd.clone(), |c| c.folder().to_string_lossy().into_owned());
+
     // Checks after edits ride on the agent's Stop hook - keep its files
     // current before the process reads them.
     if let Err(e) = crate::checks::install_check_hooks(&app_handle) {
@@ -917,9 +950,9 @@ pub async fn start_build_agent(
     }
     if !is_app_workspace(&app_handle, &cwd) {
         *state.binary.lock().await = binary.clone();
-        crate::project_setup::hand_over_check(&app_handle, &cwd).await;
+        crate::project_setup::hand_over_check(&app_handle, &work).await;
         // A helper that cannot hold "Always ask me before" asks about everything instead.
-        if let Err(e) = crate::project_setup::hand_over_asks(&app_handle, &binary, &cwd).await {
+        if let Err(e) = crate::project_setup::hand_over_asks(&app_handle, &binary, &cwd, copy.as_ref().map(|_| work.as_str())).await {
             log::warn!("[projects] what to always ask about was not handed over, so this session asks every time: {e}");
             *state.permission_mode.lock().await = "ask".to_string();
         }
@@ -1210,7 +1243,10 @@ pub async fn start_build_agent(
         .args(["--disallowed-tools", &disallowed, "agent", "stdio"])
         // The helper reads its settings where the app wrote them.
         .env(HELPER_HOME_VAR, helper_home(&app_handle)?)
-        .current_dir(std::path::PathBuf::from(&cwd));
+        .current_dir(std::path::PathBuf::from(&work));
+    if copy.is_some() {
+        command = command.env(COPY_OF_VAR, &cwd);
+    }
     if let Some(cap) = tool_result_cap {
         // The harness's env tier for its MCP inline cap (above the user
         // config file, below a repo's own requirements) - per session, so
@@ -1228,6 +1264,8 @@ pub async fn start_build_agent(
     *state.child.lock().await = Some(child);
     *state.started_at.lock().unwrap() = Some(std::time::Instant::now());
     *state.folder.lock().await = Some(cwd.clone());
+    *state.copy.lock().await = copy;
+    crate::project_copies::tidy_soon(&app_handle);
     state.next_id.store(4, Ordering::SeqCst); // 1..=3 = handshake requests
     {
         // A fresh gate per session; the old session's allow-set goes with it.
@@ -1592,12 +1630,13 @@ async fn handle_agent_message(
             }
             log::info!("[agent] initialized in {}ms - creating session", startup_ms(app));
             let auto_mode = state.permission_mode.lock().await.as_str() == "auto";
+            let work = state.copy_folder().await.unwrap_or_else(|| workspace.to_string());
             let request = json!({
                 "jsonrpc": "2.0",
                 "id": SESSION_NEW_ID,
                 "method": "session/new",
                 "params": {
-                    "cwd": workspace,
+                    "cwd": work,
                     "mcpServers": mcp_servers,
                     // autoMode = this session's permission mode. The harness
                     // reads it on session/new; false is explicit so a config
@@ -1717,7 +1756,12 @@ async fn note_project_files(app: &AppHandle, state: &AgentBridgeState) {
     let tools = crate::profile::root(app).map(|d| d.join("tool-sessions"));
     let folder = folder.filter(|f| !tools.is_ok_and(|t| std::path::Path::new(f).starts_with(t)));
     let project = folder.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || crate::project_told::session_began(folder.as_deref())).await;
+    let copy = state.copy.lock().await.as_ref().map(|c| c.folder());
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        crate::project_turn::session_began(copy.as_deref().or(folder.as_deref().map(std::path::Path::new)));
+        crate::project_told::session_began(folder.as_deref(), copy.as_deref())
+    })
+    .await;
     if let Some(folder) = project {
         tauri::async_runtime::spawn(crate::project_setup::note_name(app.clone(), folder.clone()));
         tauri::async_runtime::spawn(crate::project_seen::share(app.clone(), folder));
@@ -1753,6 +1797,7 @@ pub async fn send_agent_prompt(
         }
     }
     crate::checks::turn_began(&app);
+    crate::project_turn::turn_began().await;
     // Project instructions changed since this session was told of them go in
     // front; a command for the helper itself goes alone.
     let news = if text.trim() == "/compact" { None } else { tauri::async_runtime::spawn_blocking(crate::project_told::news).await.ok().flatten() };
@@ -2032,6 +2077,9 @@ pub async fn stop_build_agent(app: AppHandle, state: State<'_, AgentBridgeState>
         *serving = None;
     }
     *state.folder.lock().await = None;
+    *state.copy.lock().await = None;
+    crate::project_turn::session_began(None);
+    crate::project_copies::tidy_soon(&app);
     // The workspace is the override's scope - closing it ends the session
     // pick a user accepted from an overload offer.
     crate::router::clear_agent_online_override();
@@ -2068,7 +2116,7 @@ pub async fn read_agent_task_logs(
     state: State<'_, AgentBridgeState>,
     tool_call_ids: Vec<String>,
 ) -> Result<std::collections::HashMap<String, String>, String> {
-    let folder = state.folder.lock().await.clone();
+    let folder = state.work_folder().await;
     let session = state.session_id.lock().await.clone();
     let (Some(folder), Some(session)) = (folder, session) else {
         return Ok(Default::default());
@@ -2144,7 +2192,8 @@ pub async fn build_agent_status(app: AppHandle, state: State<'_, AgentBridgeStat
     // The level the session works with now: a page that comes back to it
     // shows that one.
     let level = state.permission_mode.lock().await.clone();
-    Ok(json!({ "running": running, "sessionId": session, "folder": folder, "tools": tools, "permissionMode": level }))
+    let copy = state.copy.lock().await.as_ref().map(crate::project_copies::shown);
+    Ok(json!({ "running": running, "sessionId": session, "folder": folder, "copy": copy, "tools": tools, "permissionMode": level }))
 }
 
 /// Kill the agent on app exit (called from the RunEvent::ExitRequested handler).

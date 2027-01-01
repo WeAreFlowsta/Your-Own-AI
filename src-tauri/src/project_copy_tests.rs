@@ -158,8 +158,10 @@ fn a_file_changed_in_both_stops_all_of_it_until_it_is_settled() {
     let marked = read(&copy.files(), "src/theme.txt");
     assert!(marked.contains("green") && marked.contains("blue") && marked.contains("changed in the copy"), "{marked}");
     assert_eq!(read(&w.project, "src/theme.txt"), "green\n");
-    write(&copy.files(), "src/theme.txt", "blue green\n");
     copy.choose("photo.bin", true).unwrap();
+    assert_eq!(copy.bring_in().unwrap(), Brought::Unfinished { files: vec!["src/theme.txt".into()] });
+    assert_eq!(read(&w.project, "src/theme.txt"), "green\n", "both versions never come in, marked");
+    write(&copy.files(), "src/theme.txt", "blue green\n");
     assert!(copy.choose("src/search.txt", true).is_err());
     assert_eq!(copy.bring_in().unwrap(), Brought::Done { files: 2 });
     assert_eq!(read(&w.project, "src/theme.txt"), "blue green\n");

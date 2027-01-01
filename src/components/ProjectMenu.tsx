@@ -9,7 +9,7 @@
  */
 import { component$, useSignal, useVisibleTask$, $, type QRL } from "@builder.io/qwik";
 import { useLocation, useNavigate } from "@builder.io/qwik-city";
-import { LuFolderOpen, LuRotateCw, LuBrain, LuSettings2, LuX } from "@qwikest/icons/lucide";
+import { LuFolderOpen, LuRotateCw, LuBrain, LuHistory, LuSettings2, LuX } from "@qwikest/icons/lucide";
 import LiquidMetalButton from "./LiquidMetalButton";
 import { choosePageProject } from "../utils/projectInstructions";
 import { useAiData } from "../contexts/AiDataContext";
@@ -87,6 +87,12 @@ export default component$<ProjectMenuProps>(({ folderPath, status, skills, rules
     await nav("/project-settings/");
   });
 
+  const openChanges = $(async () => {
+    onDone$();
+    choosePageProject(folderPath);
+    await nav("/project-changes/");
+  });
+
   const o = overview.value;
   // The face of each AI, by the key its conversations carry.
   const pictures: Record<string, string> = {};
@@ -108,7 +114,7 @@ export default component$<ProjectMenuProps>(({ folderPath, status, skills, rules
   return (
     <span
       data-testid="project-menu"
-      class="absolute right-0 top-full mt-2 w-[35rem] max-w-[94vw] rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] shadow-xl z-50 overflow-hidden block cursor-default text-left"
+      class="absolute right-0 top-full mt-2 w-[38rem] max-w-[94vw] rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] shadow-xl z-50 overflow-hidden block cursor-default text-left"
       onClick$={(e) => e.stopPropagation()}
     >
       {/* The project. */}
@@ -224,9 +230,13 @@ export default component$<ProjectMenuProps>(({ folderPath, status, skills, rules
           <span />
         )}
         <span class="flex items-center gap-3">
+          <LiquidMetalButton variant="secondary" class="flex items-center gap-2 px-4 py-2 text-sm" testId="open-project-changes" onClick$={openChanges}>
+            <LuHistory class="h-4 w-4" />
+            Changes
+          </LiquidMetalButton>
           <LiquidMetalButton variant="secondary" class="flex items-center gap-2 px-4 py-2 text-sm" testId="open-project-memory" title={memoryLine(o) || undefined} onClick$={openMemory}>
             <LuBrain class="h-4 w-4" />
-            Project memory
+            Memory
           </LiquidMetalButton>
           <LiquidMetalButton class="flex items-center gap-2 px-4 py-2 text-sm" testId="open-project-settings" onClick$={openSettings}>
             <LuSettings2 class="h-4 w-4" />

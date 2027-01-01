@@ -9,6 +9,7 @@
 // e2e/shots/projects-timings.json, so a run is a measurement as well as a
 // pass. The agent legs need the Build helper on this machine (skipped
 // otherwise); the memory legs need only the records.
+import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -83,6 +84,8 @@ describe("projects: memory saves and reads in seconds, one memory conversation p
 
   before(async () => {
     mkdirSync(FOLDER, { recursive: true });
+    // A git project of its own: the profile it lies in is ignored by this repo, and a file git ignores is not given to the AI.
+    execFileSync("git", ["init", "-q", FOLDER]);
     writeFileSync(resolve(FOLDER, "README.md"), "# Test project\n\nA folder for the project-memory tests.\n");
     await waitForChat();
     await waitFor("no AI was provisioned", 180_000, async () => (await writers()).length > 0);

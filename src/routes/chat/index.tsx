@@ -19,6 +19,7 @@ import { useChat, MAX_IMAGES_PER_MESSAGE } from "../../hooks/useChat";
 import { useAgentSession, readRecentFolders, resolveBinaryPath } from "../../hooks/useAgentSession";
 import { instructionsGiven, projectName } from "../../utils/projectInstructions";
 import { chooseProjectFolder, conversationProject } from "../../utils/projectFolder";
+import { copyPlace, type BroughtNote, type WorkCopy } from "../../utils/projectCopy";
 import { REVIEW_ASK_EVENT, REVIEW_FIX_EVENT, startReview } from "../../utils/review";
 import { permissionModeForTools, setPermissionModeForTools, type AgentPermissionMode } from "../../utils/agentPermissions";
 import { ConversationsDrawer } from "../../components/ConversationsDrawer";
@@ -251,6 +252,7 @@ export default component$(() => {
   const {
     agentState,
     openFolder$,
+    discardCopy$,
     openToolsSession$,
     closeFolder$,
     sendPrompt$: sendAgentPrompt$,
@@ -399,7 +401,7 @@ export default component$(() => {
     // The bridge owns the workspace: after navigating away and back (the
     // route remounts), pick the open folder back up from its status.
     if (!agentState.folderPath) {
-      invoke<{ running: boolean; sessionId: string | null; folder: string | null; tools?: boolean; permissionMode?: AgentPermissionMode }>(
+      invoke<{ running: boolean; sessionId: string | null; folder: string | null; copy?: WorkCopy | null; tools?: boolean; permissionMode?: AgentPermissionMode }>(
         "build_agent_status",
       )
         .then((status) => {
@@ -412,6 +414,7 @@ export default component$(() => {
               return;
             }
             agentState.folderPath = status.folder;
+            agentState.copy = status.copy ?? null;
             agentState.mode = isTools ? "tools" : "project";
             agentState.sessionAiId = selectedAi.value.aiConfig?.id ?? null;
             // The level the session works with, which may have been changed
@@ -535,6 +538,11 @@ export default component$(() => {
   // the helper is in place, so there is no second trip to the door.
   const BROWSE = "\u0000browse";
   const pendingProject = useSignal<string | null>(null);
+
+  /** The copy's card asks the AI for something, as a message of its own. */
+  const askInCopy$ = $((text: string) => {
+    sendAgentPrompt$(text);
+  });
 
   const openFolderGuarded = $(async (path: string) => {
     if (!buildInstalled.value) {
@@ -1157,7 +1165,11 @@ export default component$(() => {
         }).catch(() => null);
         if (found) folder = found;
       }
-      if (folder && !folder.includes("tool-sessions") && folder !== agentState.folderPath && resumeGeneration.value === gen) {
+      // The same project, but this conversation works in a copy of its own
+      // (or in the project itself, after one that works in a copy).
+      const copy = folder && folder === agentState.folderPath ? await copyPlace(folder, target.hash, "opening").then((p) => p.copy, () => null) : null;
+      const elsewhere = folder !== agentState.folderPath || copy?.id !== agentState.copy?.id;
+      if (folder && !folder.includes("tool-sessions") && elsewhere && resumeGeneration.value === gen) {
         if (await here(folder)) {
           // Opening a conversation is the person saying which project they
           // want: it opens at once. The one time it asks first is while
@@ -2419,6 +2431,20 @@ export default component$(() => {
     }
   });
 
+  // What came into the project from this conversation's copy of it is kept
+  // with the newest reply, once that reply has its record.
+  const keepBrought$ = $(async (brought: BroughtNote) => {
+    const agentKey = selectedAi.value.aiConfig?.agentPubKey;
+    const conversation = chatState.conversationHash;
+    const last = [...chatState.messages].reverse().find((m) => m.role === "assistant");
+    if (!agentKey || !conversation || !last) return;
+    const reply = () => chatState.messages.find((m) => m.id === last.id)?.transcriptHash ?? getTurn(last.id)?.assistant.transcriptHash ?? last.transcriptHash;
+    for (let i = 0; i < 40 && !reply(); i++) await new Promise((r) => setTimeout(r, 250));
+    const target = reply();
+    if (!target) return uiLog("[copy] what came in is not in the record: the reply has none");
+    await invoke("record_brought", { agentKey, conversationHash: conversation, targetHash: target, brought }).catch((e) => uiLog(`[copy] what came in could not be recorded: ${e}`));
+  });
+
   // "Review changes" under a reply, and "Fix these" on what it found.
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(({ cleanup }) => {
@@ -2547,7 +2573,7 @@ export default component$(() => {
       }
       await invoke("open_in_terminal", {
         command,
-        cwd: agentState.folderPath ?? null,
+        cwd: agentState.copy?.folder ?? agentState.folderPath ?? null,
         immediate,
       });
     } catch (err) {
@@ -2858,6 +2884,11 @@ export default component$(() => {
                       onSetPermissionMode$: setPermissionMode$,
                       autoPermissionsSupported: agentState.autoPermissionsSupported,
                     }
+                  : undefined
+              }
+              workCopy={
+                agentState.mode === "project" && agentState.copy
+                  ? { copy: agentState.copy, busy: chatState.isLoading, onDiscard$: discardCopy$, onAsk$: askInCopy$, onBrought$: keepBrought$ }
                   : undefined
               }
               earlierBeingRead={earlier.reading && earlier.hash === chatState.conversationHash}

@@ -762,6 +762,11 @@ pub(crate) fn read_now(folder: &str, path: Option<&str>) -> Result<Instructions,
     load(Path::new(folder), home_dir().as_deref(), path)
 }
 
+/// How many single instructions a text holds.
+pub(crate) fn count_in(text: &str) -> usize {
+    read_groups(text).iter().map(|g| g.pieces.len()).sum()
+}
+
 /// Put a whole text into the file that is open.
 pub(crate) fn write_whole(open: &OpenedFile, text: &str) -> Result<(), String> {
     if !open.editable {

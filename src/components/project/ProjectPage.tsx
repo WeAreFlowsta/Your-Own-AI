@@ -14,9 +14,11 @@ interface ProjectPageProps {
   folder: string | null;
   ws: ReturnType<typeof useHeaderWorkspace>;
   testId: string;
+  /** In place of the project's name and folder. */
+  under?: string;
 }
 
-export const ProjectPage = component$<ProjectPageProps>(({ title, folder, ws, testId }) => {
+export const ProjectPage = component$<ProjectPageProps>(({ title, folder, ws, testId, under }) => {
   const nav = useNavigate();
   // The project it was about was closed here: there is nothing left to show.
   const close = $(async () => {
@@ -45,7 +47,9 @@ export const ProjectPage = component$<ProjectPageProps>(({ title, folder, ws, te
             <BackButton />
             <div class="min-w-0">
               <h1 class="text-2xl font-bold text-[var(--text-primary)] font-varela">{title}</h1>
-              {folder && (
+              {under ? (
+                <p class="break-all font-mono text-[13px] text-[var(--text-secondary)]" data-testid="project-page-under">{under}</p>
+              ) : folder && (
                 <p class="truncate text-sm text-[var(--text-secondary)]" title={folder} data-testid="project-page-name">
                   {projectName(folder)}
                   <span class="ml-2 font-mono text-xs text-[var(--text-muted)]">{displayPath(folder)}</span>

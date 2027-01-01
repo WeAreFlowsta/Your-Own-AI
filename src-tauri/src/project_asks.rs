@@ -144,7 +144,7 @@ struct Answer {
 
 /// Ask the helper about a folder's permissions. An error when this helper
 /// does not know the question yet.
-fn helper(app: &AppHandle, binary: &str, folder: &str, what: &[&str]) -> Result<Answer, String> {
+fn helper(app: &AppHandle, binary: &str, folder: &str, copy_of: Option<&str>, what: &[&str]) -> Result<Answer, String> {
     if binary.is_empty() {
         return Err("the projects helper is not installed".into());
     }
@@ -154,6 +154,9 @@ fn helper(app: &AppHandle, binary: &str, folder: &str, what: &[&str]) -> Result<
         .args(what)
         .env(crate::agent_bridge::HELPER_HOME_VAR, crate::agent_bridge::helper_home(app)?)
         .stdin(std::process::Stdio::null());
+    if let Some(project) = copy_of {
+        command.env(crate::agent_bridge::COPY_OF_VAR, project);
+    }
     let out = crate::mcp::quiet(&mut command).output().map_err(|e| format!("the projects helper did not start: {e}"))?;
     if !out.status.success() {
         return Err("this projects helper cannot list permissions".into());
@@ -163,14 +166,17 @@ fn helper(app: &AppHandle, binary: &str, folder: &str, what: &[&str]) -> Result<
     serde_json::from_str(last).map_err(|e| format!("the projects helper's answer could not be read: {e}"))
 }
 
-async fn ask_helper(app: &AppHandle, binary: &str, folder: &str, what: Vec<String>) -> Result<Answer, String> {
-    let (app, binary, folder) = (app.clone(), binary.to_string(), folder.to_string());
-    tokio::task::spawn_blocking(move || helper(&app, &binary, &folder, &what.iter().map(String::as_str).collect::<Vec<_>>())).await.map_err(|e| e.to_string())?
+async fn ask_helper(app: &AppHandle, binary: &str, folder: &str, copy_of: Option<&str>, what: Vec<String>) -> Result<Answer, String> {
+    let (app, binary, folder, copy_of) = (app.clone(), binary.to_string(), folder.to_string(), copy_of.map(String::from));
+    tokio::task::spawn_blocking(move || helper(&app, &binary, &folder, copy_of.as_deref(), &what.iter().map(String::as_str).collect::<Vec<_>>())).await.map_err(|e| e.to_string())?
 }
 
 /// Tell the helper what to always ask about in this folder. Nothing chosen
-/// is told too: another device may have taken the last one off.
-pub(crate) async fn hand_over(app: &AppHandle, binary: &str, folder: &str, choice: Option<Value>) -> Result<(), String> {
+/// is told too: another device may have taken the last one off. `copy`: the
+/// copy of the project the session works in. It is named with the project,
+/// so a helper that keeps one list for both and one that keeps a list per
+/// folder both ask in it.
+pub(crate) async fn hand_over(app: &AppHandle, binary: &str, folder: &str, copy: Option<&str>, choice: Option<Value>) -> Result<(), String> {
     let commands = commands_of(choice.as_ref());
     // Every download asks now, so a site allowed before is taken back with it.
     if commands.iter().any(|c| c == "curl") {
@@ -181,7 +187,7 @@ pub(crate) async fn hand_over(app: &AppHandle, binary: &str, folder: &str, choic
     }
     let (n, mut what) = (commands.len(), vec!["ask-first".to_string(), "--".to_string()]);
     what.extend(commands);
-    match ask_helper(app, binary, folder, what).await {
+    match ask_helper(app, binary, copy.unwrap_or(folder), copy.map(|_| folder), what).await {
         Ok(_) => Ok(()),
         // A helper from before this has nothing to take off.
         Err(_) if n == 0 => Ok(()),
@@ -215,7 +221,7 @@ async fn all(app: &AppHandle, folder: &str, answer: Result<Answer, String>) -> R
 /// What is allowed without asking in a project's folder.
 #[tauri::command]
 pub async fn project_allowed(app: AppHandle, binary: String, folder: String) -> Result<Allowed, String> {
-    let answer = ask_helper(&app, &binary, &folder, vec!["list".into()]).await;
+    let answer = ask_helper(&app, &binary, &folder, None, vec!["list".into()]).await;
     all(&app, &folder, answer).await
 }
 
@@ -224,9 +230,9 @@ pub async fn project_allowed(app: AppHandle, binary: String, folder: String) -> 
 pub async fn project_ask_again(app: AppHandle, binary: String, folder: String, kept: Kept) -> Result<Allowed, String> {
     let answer = if kept.kind == "download" {
         crate::download_grant::forget(&crate::profile::root(&app)?, &folder, &kept.value)?;
-        ask_helper(&app, &binary, &folder, vec!["list".into()]).await
+        ask_helper(&app, &binary, &folder, None, vec!["list".into()]).await
     } else {
-        Ok(ask_helper(&app, &binary, &folder, vec!["take-back".into(), format!("--kind={}", kept.kind), format!("--value={}", kept.value)]).await?)
+        Ok(ask_helper(&app, &binary, &folder, None, vec!["take-back".into(), format!("--kind={}", kept.kind), format!("--value={}", kept.value)]).await?)
     };
     log::info!("[projects] one {} is asked about again in this project", kept.kind);
     all(&app, &folder, answer).await

@@ -19,6 +19,8 @@ use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
 
+/// The project's version in a file that holds both.
+const THEIRS: &str = "changed in the project";
 /// Folders of installed packages: linked, since a check needs them and a
 /// copy would take minutes and gigabytes.
 const LINKED: [&str; 4] = ["node_modules", ".venv", "venv", "vendor"];
@@ -35,6 +37,9 @@ pub(crate) struct WorkCopy {
     pub inside: PathBuf,
     /// What is a link into the project, from the top folder on.
     links: Vec<String>,
+    /// The conversation that works in it, once that has its record.
+    #[serde(default)]
+    pub conversation: Option<String>,
     /// Where the copy is kept, with what belongs to it.
     #[serde(skip)]
     place: PathBuf,
@@ -64,6 +69,8 @@ pub(crate) enum Brought {
     Done { files: usize },
     /// Nothing was written. These were changed in both places.
     Both { files: Vec<String>, ready: usize },
+    /// Nothing was written. These still hold both versions, marked.
+    Unfinished { files: Vec<String> },
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -258,7 +265,7 @@ impl WorkCopy {
         let _ = std::fs::remove_file(&index);
         made
     }
-    fn save(&self) -> Result<(), String> {
+    pub fn save(&self) -> Result<(), String> {
         let text = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
         std::fs::write(self.place.join("copy.json"), text).map_err(|e| e.to_string())
     }
@@ -284,7 +291,7 @@ impl WorkCopy {
             return Err("There is a copy with this id already.".into());
         }
         std::fs::create_dir_all(&place).map_err(|e| format!("The copy could not be made: {e}"))?;
-        let mut copy = WorkCopy { id: id.into(), project, inside: PathBuf::from(inside.trim_end_matches('/')), links: Vec::new(), place };
+        let mut copy = WorkCopy { id: id.into(), project, inside: PathBuf::from(inside.trim_end_matches('/')), links: Vec::new(), conversation: None, place };
         match copy.fill() {
             Ok(()) => Ok(copy),
             Err(why) => {
@@ -390,11 +397,19 @@ impl WorkCopy {
         if !both.is_empty() {
             return Ok(Brought::Both { ready: changes.len() - both.len(), files: both });
         }
+        let unfinished: Vec<String> = changes.iter().filter(|c| self.has_marks(&c.path)).map(|c| c.path.clone()).collect();
+        if !unfinished.is_empty() {
+            return Ok(Brought::Unfinished { files: unfinished });
+        }
         let now: Entries = self.work()?.into_iter().map(|(path, _, now)| (path, now)).collect();
         let mut wanted: Vec<(&Change, Option<Entry>)> = changes.iter().filter_map(|c| Some((c, now.get(&c.path)?.clone()))).collect();
         // A file can have taken the place of a folder: what goes, goes first.
         wanted.sort_by_key(|(_, entry)| entry.is_some());
 
+        if wanted.is_empty() {
+            // What came in before this can still be undone.
+            return Ok(Brought::Done { files: 0 });
+        }
         let kept = self.place.join("before");
         let _ = std::fs::remove_dir_all(&kept);
         std::fs::create_dir_all(&kept).map_err(|e| format!("The changes could not be brought in: {e}"))?;
@@ -451,6 +466,18 @@ impl WorkCopy {
         self.place.join("before/before.json").exists()
     }
 
+    /// How many files came in last, while that can be undone.
+    pub fn came_in(&self) -> Option<usize> {
+        let before: Before = serde_json::from_slice(&std::fs::read(self.place.join("before/before.json")).ok()?).ok()?;
+        Some(before.files.len())
+    }
+
+    /// The files that came in last, each with its fingerprint in the project.
+    pub fn prints_in_project(&self) -> Vec<(String, Option<String>)> {
+        let before: Option<Before> = std::fs::read(self.place.join("before/before.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        before.into_iter().flat_map(|b| b.files).map(|f| (f.path.clone(), crate::project_look::print_now(&self.project, &f.path))).collect()
+    }
+
     /// The project's files as they were before the changes came in.
     pub fn undo(&self) -> Result<Undone, String> {
         let kept = self.place.join("before");
@@ -485,7 +512,7 @@ impl WorkCopy {
         let base = Git::at(&self.files()).run(&["cat-file", "--filters", &format!("{}:{path}", self.holds())]).unwrap_or_default();
         std::fs::write(&was, base).map_err(|e| e.to_string())?;
         let out = Git::at(&self.project).output(&[
-            "merge-file", "-p", "-L", "changed in the project", "-L", "before", "-L", "changed in the copy",
+            "merge-file", "-p", "-L", THEIRS, "-L", "before", "-L", "changed in the copy",
             &there.to_string_lossy(), &was.to_string_lossy(), &here.to_string_lossy(),
         ]);
         let _ = std::fs::remove_file(&was);
@@ -495,6 +522,13 @@ impl WorkCopy {
             Some(1..=127) if marked => Some(out.stdout),
             _ => None,
         })
+    }
+
+    /// Does the copy's file still hold both versions, as `put_together`
+    /// left them? Looked for by our own words, not by any `<<<<<<<`.
+    fn has_marks(&self, path: &str) -> bool {
+        let mark = format!("<<<<<<< {THEIRS}");
+        std::fs::read(self.files().join(path)).is_ok_and(|text| text.split(|b| *b == b'\n').any(|line| line.starts_with(mark.as_bytes())))
     }
 
     /// The project's version of a file is taken note of: it is the new
@@ -555,7 +589,15 @@ impl WorkCopy {
             let _ = Git::at(&self.project).run(&["worktree", "remove", "--force", "--force", &files.to_string_lossy()]);
         }
         if self.place.exists() {
-            std::fs::remove_dir_all(&self.place).map_err(|e| format!("The copy could not be removed: {e}"))?;
+            // On Windows a program that just ended can hold the folder a moment longer.
+            let mut tries = 0;
+            while let Err(e) = std::fs::remove_dir_all(&self.place) {
+                tries += 1;
+                if tries == 10 || !self.place.exists() {
+                    return Err(format!("The copy could not be removed: {e}"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
         }
         if self.project.is_dir() {
             let _ = Git::at(&self.project).run(&["worktree", "prune"]);

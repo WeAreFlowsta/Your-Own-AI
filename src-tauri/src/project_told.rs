@@ -47,10 +47,21 @@ fn lines_in(files: &Texts) -> HashSet<String> {
     files.values().flat_map(|f| crate::project_instructions::read_groups(&f.text)).flat_map(|g| g.pieces).map(|p| crate::project_instructions::plain(&p.text)).collect()
 }
 
-/// A session started in `folder`; none: one that is not a project's.
-pub(crate) fn session_began(folder: Option<&str>) {
+/// The files of a copy of the project, named as the project's own: what the
+/// person changes in the project after the copy was made is news to it.
+fn read_copy(copy: &Path, project: &str) -> Texts {
+    let named = |f: GivenFile| {
+        let inside = Path::new(&f.path).strip_prefix(copy).ok().map(|rest| Path::new(project).join(rest).to_string_lossy().into_owned());
+        GivenFile { path: inside.unwrap_or(f.path), ..f }
+    };
+    read(&copy.to_string_lossy()).into_values().map(named).map(|f| (f.path.clone(), f)).collect()
+}
+
+/// A session started in `folder`, or in a copy of it; none: one that is
+/// not a project's.
+pub(crate) fn session_began(folder: Option<&str>, copy: Option<&Path>) {
     let next = folder.map(|folder| {
-        let start = read(folder);
+        let start = copy.map_or_else(|| read(folder), |copy| read_copy(copy, folder));
         Session { folder: folder.to_string(), project: crate::project_identity::identity_without_writing(Path::new(folder)), lines: lines_in(&start), last: start.clone(), start, condensed: false }
     });
     *open() = next;
@@ -85,6 +96,11 @@ pub(crate) fn told(news: News) {
         s.last = news.now;
         s.condensed = false;
     }
+}
+
+/// The instruction files the open session was last told of: name and text.
+pub(crate) fn given() -> Vec<(String, String)> {
+    open().as_ref().map(|s| s.last.values().map(|f| (f.name.clone(), f.text.clone())).collect()).unwrap_or_default()
 }
 
 /// Is this rule one of the instructions the open session is given from a
@@ -150,6 +166,24 @@ mod tests {
         assert!(note.contains("Read it again before you go on: /p/AGENTS.md") && note.len() < 600, "{note}");
     }
 
+    /// The same story in a copy: what counts is the project's own file, and
+    /// a copy made before the last change is told of it at its first prompt.
+    #[test]
+    fn a_session_in_a_copy_is_told_what_the_project_says_now() {
+        let d = std::env::temp_dir().join(format!("yoai-told-{}", rand::random::<u64>()));
+        let (project, copy) = (d.join("project"), d.join("copy"));
+        for (at, text) in [(&project, "- Use spaces.\n"), (&copy, "- Use tabs.\n")] {
+            std::fs::create_dir_all(at).unwrap();
+            std::fs::write(at.join("AGENTS.md"), text).unwrap();
+        }
+        let named = read_copy(&copy, &project.to_string_lossy());
+        let note = note_of(&named, &read(&project.to_string_lossy())).unwrap();
+        assert!(note.contains("AGENTS.md now says:\n\n- Use spaces.") && !note.contains("not there any more"), "{note}");
+        std::fs::write(copy.join("AGENTS.md"), "- Use spaces.\n").unwrap();
+        assert!(note_of(&read_copy(&copy, &project.to_string_lossy()), &read(&project.to_string_lossy())).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// One session through its whole life, on a real folder.
     #[test]
     fn a_session_is_told_once_and_again_after_it_condenses() {
@@ -158,7 +192,7 @@ mod tests {
         let file = d.join("AGENTS.md");
         std::fs::write(&file, "- Use tabs.\n").unwrap();
         let folder = d.to_string_lossy().into_owned();
-        session_began(Some(&folder));
+        session_began(Some(&folder), None);
         let project = crate::project_identity::identity_without_writing(&d);
         assert!(news().unwrap().note.is_none(), "the helper read this itself");
         assert!(in_a_file(&project, "use  tabs") && !in_a_file("another", "Use tabs."));
@@ -186,7 +220,7 @@ mod tests {
         session_condensed();
         assert!(news().unwrap().note.is_none());
 
-        session_began(None);
+        session_began(None, None);
         assert!(news().is_none() && !in_a_file(&project, "Use tabs."));
         let _ = std::fs::remove_dir_all(&d);
     }

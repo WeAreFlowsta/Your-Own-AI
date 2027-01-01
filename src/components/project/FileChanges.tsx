@@ -1,0 +1,162 @@
+/** One file: each change to it, who did it, for whom, and what was asked,
+ *  given, allowed and checked. */
+import { $, component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
+import { useNavigate } from "@builder.io/qwik-city";
+import { LuChevronDown, LuInfo } from "@qwikest/icons/lucide";
+import { choosePageProject } from "../../utils/projectInstructions";
+import { formatModelDisplayName } from "../../utils/modelNameFormatter";
+import { keptReview, reviewTitle } from "../../utils/review";
+import {
+  allowedBy, changesSeen, checkAfter, instructionsGivenLine, readChanges, readTurn, stateLine, whenDone, workedBy,
+  type FileChanged, type FileHistory, type TurnShown,
+} from "../../utils/projectHistory";
+
+
+export const FileChanges = component$<{ folder: string; path: string }>(({ folder, path }) => {
+  const nav = useNavigate();
+  const file = useSignal<FileHistory | null>(null);
+  const looked = useSignal(false);
+  /** The one that is open, by its reply. */
+  const open = useSignal("");
+  const turns = useSignal<Record<string, TurnShown | null>>({});
+
+  const show = $(async (c: FileChanged) => {
+    open.value = open.value === c.reply ? "" : c.reply;
+    if (c.reply in turns.value) return;
+    const turn = await readTurn(c).catch((e) => {
+      console.warn("[changes] the turn could not be read:", e);
+      return null;
+    });
+    turns.value = { ...turns.value, [c.reply]: turn };
+  });
+
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(
+    async ({ track }) => {
+      const [at, name] = [track(() => folder), track(() => path)];
+      const take = (all: FileHistory[] | null) => {
+        file.value = all?.find((f) => f.path === name) ?? null;
+        const newest = file.value?.changes[0];
+        if (newest && !open.value) void show(newest);
+      };
+      take(changesSeen(at));
+      take(await readChanges(at).catch(() => changesSeen(at)));
+      looked.value = true;
+    },
+    { strategy: "document-ready" },
+  );
+
+  const openConversation = $(async (c: FileChanged) => {
+    sessionStorage.setItem("resume-conversation", JSON.stringify({ hash: c.conversation, agentKey: c.agentKey, seq: c.seq }));
+    await nav("/chat/");
+  });
+  const openInstructions = $(async () => {
+    choosePageProject(folder);
+    await nav("/project-instructions/");
+  });
+
+  const f = file.value;
+  if (!f) return looked.value ? <p class="text-sm text-[var(--text-secondary)]" data-testid="file-changes-none">No change to this file is known here.</p> : null;
+  const line = stateLine(f);
+  return (
+    <div class="flex flex-col gap-3.5">
+      {line && (
+        <p class={`flex items-center gap-3 text-sm ${f.state === "undone" ? "text-[var(--text-secondary)]" : "text-amber-700 dark:text-amber-400"}`} data-testid="file-changes-state">
+          <LuInfo class="h-4 w-4 shrink-0" />
+          {line}
+        </p>
+      )}
+      {f.changes.map((c) => {
+        const isOpen = open.value === c.reply;
+        const turn = turns.value[c.reply];
+        const allowed = turn ? allowedBy(turn, path) : "";
+        const check = turn ? checkAfter(turn.steps) : null;
+        const review = turn ? keptReview(turn.review) : undefined;
+        const given = turn ? instructionsGivenLine(turn.record) : "";
+        const aside = c.undone ? "Undone" : c.fromBefore ? "From before changes were recorded one by one" : (turn?.asked ?? "").split("\n")[0];
+        const row = "flex gap-3.5 py-1.5 text-sm";
+        const name = "w-36 shrink-0 text-[var(--text-secondary)]";
+        const value = "min-w-0 flex-1 break-words text-[var(--text-primary)]";
+        const link = "shrink-0 font-medium text-[var(--highlight-solid)] hover:underline";
+        return (
+          <section key={c.reply} class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-5 py-4" data-testid="file-change" data-open={isOpen}>
+            <button type="button" aria-expanded={isOpen} class="flex w-full items-center gap-3.5 text-left" onClick$={() => show(c)} data-testid="file-change-head">
+              <h2 class="shrink-0 text-base font-semibold text-[var(--text-primary)]">
+                {c.aiName}, {whenDone(c.at)}
+              </h2>
+              <span class="min-w-0 flex-1 truncate text-right text-sm text-[var(--text-secondary)]">{!isOpen || c.undone || c.fromBefore ? aside : ""}</span>
+              <LuChevronDown class={`h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform ${isOpen ? "rotate-180" : ""}`} />
+            </button>
+            {isOpen && turn && (
+              <div class="mt-2.5" data-testid="file-change-facts">
+                <div class={row}>
+                  <span class={name}>{c.mine ? "You asked" : "Asked by another person"}</span>
+                  <span class={`${value} line-clamp-3 whitespace-pre-line`} data-testid="change-asked">{turn.asked || "Not known"}</span>
+                  <button type="button" class={link} onClick$={() => openConversation(c)} data-testid="change-open-conversation">
+                    Open
+                  </button>
+                </div>
+                <div class={row}>
+                  <span class={name}>What changed</span>
+                  <span class={value} data-testid="change-what">
+                    {c.how === "during" ? (
+                      c.copy ? `By a command ${c.aiName} ran` : `It changed while ${c.aiName} worked, by a command or by someone else`
+                    ) : c.lines ? (
+                      <>
+                        <span class="text-green-700 dark:text-green-400">+{c.lines[0]}</span> <span class="text-red-600 dark:text-red-400">-{c.lines[1]}</span> lines
+                      </>
+                    ) : !c.fromBefore && !c.now ? (
+                      "The file was deleted"
+                    ) : (
+                      "The file was written"
+                    )}
+                    {c.copy ? ". Done in a copy, then brought in" : ""}
+                  </span>
+                </div>
+                {allowed && (
+                  <div class={row}>
+                    <span class={name}>Allowed by</span>
+                    <span class={value} data-testid="change-allowed">{allowed}</span>
+                  </div>
+                )}
+                {given && (
+                  <div class={row}>
+                    <span class={name}>Instructions given</span>
+                    <span class={value} data-testid="change-instructions">{given}</span>
+                    {!!turn.record?.instructions?.length && (
+                      <button type="button" class={link} onClick$={openInstructions} data-testid="change-open-instructions">
+                        Open
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div class={row}>
+                  <span class={name}>The work was done by</span>
+                  <span class={value} data-testid="change-model">{workedBy(turn.model, formatModelDisplayName)}</span>
+                </div>
+                {check && (
+                  <div class={row}>
+                    <span class={name}>Check afterward</span>
+                    <span class={value} data-testid="change-check">
+                      <code class="font-mono text-[13px]">{check.command}</code> {check.passed ? "passed" : "did not pass"}
+                    </span>
+                  </div>
+                )}
+                {review && (
+                  <div class={row}>
+                    <span class={name}>Review</span>
+                    <span class={value} data-testid="change-review">
+                      {reviewTitle(review.review)}, by {review.review.by.name ?? formatModelDisplayName(review.review.by.model)}
+                    </span>
+                  </div>
+                )}
+                {c.newer && <p class="mt-1.5 text-sm text-[var(--text-muted)]">Recorded by a newer version of the app, so some of it may not be shown.</p>}
+              </div>
+            )}
+            {isOpen && turn === null && <p class="mt-2.5 text-sm text-[var(--text-secondary)]">This one could not be read just now.</p>}
+          </section>
+        );
+      })}
+    </div>
+  );
+});

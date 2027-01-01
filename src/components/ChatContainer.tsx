@@ -1,6 +1,7 @@
 import type { NextTime } from "../utils/projectAsks";
 import { component$, useSignal, useVisibleTask$, type Signal, type QRL, $, useTask$ } from '@builder.io/qwik';
 import ProjectControls, { type ProjectControlsProps } from "./ProjectControls";
+import { CopyCard, type CopyCardProps } from "./project/CopyCard";
 import { anchorTop, atRest, moveList, restingTop } from "../utils/viewFollow";
 import type { AgentPermissionMode } from '../utils/agentPermissions';
 import type { UserDefinedAI, AgentPermission } from '../types';
@@ -94,6 +95,8 @@ interface ChatContainerProps {
   earlierBeingRead?: boolean;
   /** A project is open: the controls shown under the composer. */
   projectControls?: ProjectControlsProps;
+  /** The copy of the project this conversation works in. */
+  workCopy?: CopyCardProps;
   onOpenPartial$?: QRL<() => void>;
   onContinueLast$?: QRL<() => void>;
 }
@@ -354,6 +357,7 @@ export default component$<ChatContainerProps>((props) => {
             />
           </div>
         )}
+        {props.workCopy && <CopyCard key={props.workCopy.copy.id} {...props.workCopy} />}
         <ChatInputBar
           carry={props.carry}
           onCarryChanged$={props.onCarryChanged$}

@@ -111,6 +111,9 @@ pub struct TranscriptEntryInfo {
     pub given_line: Option<crate::memory_quotes::ReplyLine>,
     pub agent_log: Option<serde_json::Value>,
     pub folder_path: Option<String>,
+    /// What was kept with it later, each on its own (not for the page).
+    #[serde(skip)]
+    pub kept: Vec<KeptWithReply>,
 }
 
 /// `start_conversation` since coordinator 9: the conversation is listed at
@@ -292,7 +295,26 @@ struct GroundingAnnotationPlain {
     /// and the move between lines carry it as they carry the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review: Option<serde_json::Value>,
+    /// What came into the project from the copy this conversation works in,
+    /// or was taken back out (project_changes.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    brought: Option<crate::project_changes::Brought>,
     timestamp: i64,
+}
+
+/// What was kept with a reply after it was recorded, for a project's changes.
+#[derive(Clone, Debug)]
+pub(crate) struct KeptWithReply {
+    pub about: String,
+    pub at: i64,
+    pub review: Option<serde_json::Value>,
+    pub brought: Option<crate::project_changes::Brought>,
+}
+
+impl GroundingAnnotationPlain {
+    fn kept(&self) -> KeptWithReply {
+        KeptWithReply { about: self.target_hash.clone(), at: self.timestamp, review: self.review.clone(), brought: self.brought.clone() }
+    }
 }
 
 /// Runtime provenance — which build/mode produced the generation.
@@ -664,8 +686,9 @@ fn shrink_to_budget(plain: &mut MessagePlain) {
     if size(plain) <= PLAIN_BUDGET {
         return;
     }
-    // Rung 4: the log goes entirely before the words do.
-    plain.agent_log = None;
+    // Rung 4: the log goes entirely before the words do. What the turn
+    // changed in the project is small and stays.
+    plain.agent_log = plain.agent_log.as_ref().filter(|log| !log["changes"].is_null()).map(|log| serde_json::json!({ "items": [], "surface": log["surface"], "changes": log["changes"] }));
     if size(plain) <= PLAIN_BUDGET {
         return;
     }
@@ -814,6 +837,10 @@ pub async fn record_transcript_entry(
     crate::conversation_cache::touch(&app, &conversation_hash, at);
     // Search sees the turn now, without a rebuild.
     crate::transcript_search::note_recorded(&app, &conversation_hash, seq_for_search, &role_for_search, &content_for_search, at, given_for_search, from_memory_for_search, stopped_for_search, health == Some(true));
+    // A project's changes list it now too.
+    if let Some(folder) = folder_for_keeping.as_deref() {
+        crate::project_changes::note_recorded(&app, &agent_key, &conversation_hash, folder, &entry_info(id.clone(), plain));
+    }
     // Memory's index reads it on its next pass, which this starts.
     if !is_memory_write {
         crate::memory_reading::note_recorded_here(&app, &conversation_hash);
@@ -865,7 +892,7 @@ pub async fn record_grounding_annotation(
     grounded: Vec<GroundedSource>,
     hc_state: State<'_, Arc<HolochainState>>,
 ) -> Result<String, String> {
-    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: Some(grounded), review: None, timestamp: now_micros() };
+    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: Some(grounded), review: None, brought: None, timestamp: now_micros() };
     record_annotation(app, agent_key, conversation_hash, plain, hc_state).await
 }
 
@@ -879,7 +906,23 @@ pub async fn record_review(
     review: serde_json::Value,
     hc_state: State<'_, Arc<HolochainState>>,
 ) -> Result<String, String> {
-    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: None, review: Some(review), timestamp: now_micros() };
+    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: None, review: Some(review), brought: None, timestamp: now_micros() };
+    record_annotation(app, agent_key, conversation_hash, plain, hc_state).await
+}
+
+/// Keep with the newest reply what was brought into the project from the
+/// conversation's copy of it, or that it was undone: a project's changes
+/// name what was done in a copy once it is in the project.
+#[tauri::command]
+pub async fn record_brought(
+    app: tauri::AppHandle,
+    agent_key: String,
+    conversation_hash: String,
+    target_hash: String,
+    brought: crate::project_changes::Brought,
+    hc_state: State<'_, Arc<HolochainState>>,
+) -> Result<String, String> {
+    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: None, review: None, brought: Some(brought), timestamp: now_micros() };
     record_annotation(app, agent_key, conversation_hash, plain, hc_state).await
 }
 
@@ -929,6 +972,10 @@ async fn record_annotation(
     };
 
     crate::vault_escrow::schedule_full_backup_for(&app, &agent_key);
+    let kept = plain.kept();
+    if kept.review.is_some() || kept.brought.is_some() {
+        crate::project_changes::note_kept(&app, &conversation_hash, kept);
+    }
     Ok(id)
 }
 
@@ -1985,6 +2032,9 @@ pub async fn delete_conversation(
 fn fold_annotations(entries: &mut [TranscriptEntryInfo], annotations: Vec<GroundingAnnotationPlain>) {
     for a in annotations {
         let Some(e) = entries.iter_mut().find(|e| e.hash == a.target_hash) else { continue };
+        if a.review.is_some() || a.brought.is_some() {
+            e.kept.push(a.kept());
+        }
         if a.grounded.is_some() {
             e.grounded = a.grounded;
         }
@@ -2024,6 +2074,7 @@ fn entry_info(hash: String, e: MessagePlain) -> TranscriptEntryInfo {
         health: e.health,
         agent_log: e.agent_log,
         folder_path: e.folder_path,
+        kept: Vec::new(),
     }
 }
 
@@ -2259,6 +2310,8 @@ pub(crate) struct TranscriptPage {
     pub last_written: Option<i64>,
     pub next: Option<i64>,
     pub listed: u32,
+    /// Kept with replies later; the reply may be on another page.
+    pub kept: Vec<KeptWithReply>,
 }
 
 pub(crate) async fn transcript_page_07(
@@ -2276,11 +2329,13 @@ pub(crate) async fn transcript_page_07(
         .unwrap_or_else(|_| Err("no answer within 60 s".to_string()))?;
     let mut entries = Vec::with_capacity(page.items.len());
     let mut last_written = None;
+    let mut kept = Vec::new();
     for (view, _key) in page.items.iter() {
         last_written = last_written.max(Some(view.timestamp_us));
         let Ok(ee) = view.entry_as::<EncryptedEntryRaw>() else { continue };
         let Ok(plain) = crate::transcript_crypto::decrypt(data_key, &ee.nonce, &ee.cipher) else { continue };
-        if serde_json::from_slice::<GroundingAnnotationPlain>(&plain).is_ok_and(|a| a.annotation == "grounding") {
+        if let Some(a) = serde_json::from_slice::<GroundingAnnotationPlain>(&plain).ok().filter(|a| a.annotation == "grounding") {
+            kept.push(a.kept());
             continue;
         }
         let Ok(e) = serde_json::from_slice::<MessagePlain>(&plain) else { continue };
@@ -2290,7 +2345,7 @@ pub(crate) async fn transcript_page_07(
             .unwrap_or_else(|| hex::encode(&view.action_hash));
         entries.push(entry_info(id, e));
     }
-    Ok(TranscriptPage { entries, last_written, next: page.next.map(|t| t.as_micros()), listed: page.total })
+    Ok(TranscriptPage { entries, last_written, next: page.next.map(|t| t.as_micros()), listed: page.total, kept })
 }
 
 #[tauri::command]
@@ -2764,19 +2819,22 @@ mod size_guard_tests {
     }
 }
 
+/// A message with nothing in it, for tests.
+#[cfg(test)]
+pub(crate) fn test_entry(hash: &str, sequence: u32, timestamp: i64) -> TranscriptEntryInfo {
+    TranscriptEntryInfo {
+        hash: hash.into(), role: "user".into(), content: String::new(), sequence, timestamp,
+        model: String::new(), model_hash: None, provider_fingerprint: None, thinking: None, tokens: None,
+        sources: None, system_prompt: None, mode: None, attachments: None, images: None, grounded: None, review: None,
+        library: None, runtime: None, routing_reason: None, routing_task: None, stopped: None, given: None, given_line: None, health: None,
+        agent_log: None, folder_path: None, kept: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod order_tests {
     use super::*;
-
-    fn e(hash: &str, seq: u32, ts: i64) -> TranscriptEntryInfo {
-        TranscriptEntryInfo {
-            hash: hash.into(), role: "user".into(), content: String::new(), sequence: seq, timestamp: ts,
-            model: String::new(), model_hash: None, provider_fingerprint: None, thinking: None, tokens: None,
-            sources: None, system_prompt: None, mode: None, attachments: None, images: None, grounded: None, review: None,
-            library: None, runtime: None, routing_reason: None, routing_task: None, stopped: None, given: None, given_line: None, health: None,
-            agent_log: None, folder_path: None,
-        }
-    }
+    use super::test_entry as e;
 
     #[test]
     fn two_devices_that_took_the_same_sequence_order_by_time_then_hash_everywhere() {
@@ -2792,7 +2850,7 @@ mod order_tests {
 
     #[test]
     fn a_review_stays_with_its_reply_and_an_older_app_passes_over_it() {
-        let note = |target: &str, review: serde_json::Value| GroundingAnnotationPlain { annotation: "grounding".into(), target_hash: target.into(), grounded: None, review: Some(review), timestamp: 1 };
+        let note = |target: &str, review: serde_json::Value| GroundingAnnotationPlain { annotation: "grounding".into(), target_hash: target.into(), grounded: None, review: Some(review), brought: None, timestamp: 1 };
         let mut all = vec![e("a", 1, 1), e("b", 2, 2)];
         fold_annotations(&mut all, vec![note("b", serde_json::json!(1)), note("gone", serde_json::json!(9)), note("b", serde_json::json!(2))]);
         assert_eq!((all[0].review.clone(), all[1].review.clone()), (None, Some(serde_json::json!(2))), "the later one, on its own reply");
