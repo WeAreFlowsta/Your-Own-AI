@@ -1067,7 +1067,7 @@ const ActionRow = component$<ActionRowProps>(({ action: a, open, onToggle$, work
               {a.diff.removed > 0 && <span class="text-red-500 dark:text-red-400"> -{a.diff.removed}</span>}
             </span>
           ) : a.outputLines && !failed ? (
-            <span class="shrink-0 text-xs text-[var(--text-muted)]">{a.outputLines} lines</span>
+            <span class="shrink-0 text-xs text-[var(--text-muted)]">{a.outputLines} {a.outputLines === 1 ? "line" : "lines"}</span>
           ) : null}
           {!failed && a.exitCode !== undefined && (
             <span class="shrink-0 text-xs text-amber-600 dark:text-amber-400" title="The last command in this step exited with this code; what it printed is above it" data-testid="step-exit-code">exit {a.exitCode}</span>
