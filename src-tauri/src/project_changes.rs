@@ -96,6 +96,9 @@ struct Note {
     at: i64,
     review: Option<Value>,
     brought: Option<Brought>,
+    /// The person pressed Undo on the reply's changes.
+    #[serde(default)]
+    undone: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -174,7 +177,7 @@ fn turn_of(e: &TranscriptEntryInfo, asked: &str) -> Option<Turn> {
 fn keep(cache: &Connection, key: &[u8; 32], k: &str, row: &Row) -> Result<(), String> {
     let id = match row {
         Row::Turn(t) => t.reply.clone(),
-        Row::Note(n) => format!("{}/{}/{}", n.about, n.at, if n.brought.is_some() { "brought" } else { "review" }),
+        Row::Note(n) => format!("{}/{}/{}", n.about, n.at, if n.brought.is_some() { "brought" } else if n.undone { "undone" } else { "review" }),
     };
     let blob = enc(key, &serde_json::to_vec(row).map_err(|e| e.to_string())?)?;
     cache.execute("INSERT OR REPLACE INTO change_rows (k, id, blob_enc) VALUES (?1, ?2, ?3)", params![k, keyed(key, &id), blob]).map(|_| ()).map_err(|e| e.to_string())
@@ -273,12 +276,16 @@ pub(crate) fn note_recorded(app: &AppHandle, agent_key: &str, conversation: &str
     }
 }
 
+fn note_row(n: &KeptWithReply) -> Row {
+    Row::Note(Note { about: n.about.clone(), at: n.at, review: n.review.clone(), brought: n.brought.clone(), undone: n.undone })
+}
+
 /// Something was kept with a reply: its review, or that it was brought in.
 pub(crate) fn note_kept(app: &AppHandle, conversation: &str, kept: KeptWithReply) {
     let (Ok(key), Ok(cache)) = (data_key(app), open(app)) else { return };
     let k = keyed(&key, conversation);
     if place_of(&cache, &k).is_some() {
-        let _ = keep(&cache, &key, &k, &Row::Note(Note { about: kept.about, at: kept.at, review: kept.review, brought: kept.brought }));
+        let _ = keep(&cache, &key, &k, &note_row(&kept));
     }
 }
 
@@ -289,9 +296,6 @@ static FILLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// computer said there was more: once is enough.
 static AGAIN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-fn notes_of(notes: &[KeptWithReply]) -> impl Iterator<Item = Row> + '_ {
-    notes.iter().filter(|n| n.review.is_some() || n.brought.is_some()).map(|n| Row::Note(Note { about: n.about.clone(), at: n.at, review: n.review.clone(), brought: n.brought.clone() }))
-}
 
 /// One stretch of a conversation into what is kept.
 fn keep_stretch(cache: &mut Connection, key: &[u8; 32], conv: &Conv, entries: &mut [TranscriptEntryInfo], notes: Vec<Row>, asked: &mut String, first: bool, mut place: Place) -> Result<Place, String> {
@@ -323,7 +327,7 @@ async fn read_one(app: &AppHandle, key: &[u8; 32], c: &ConversationInfo, conv: &
     let mut asked = String::new();
     if !reads_by_page(app, &c.agent_key).await {
         let mut all = crate::commands_holochain::get_conversation_transcript(c.agent_key.clone(), c.hash.clone(), app.state()).await?;
-        let notes = all.iter().flat_map(|e| notes_of(&e.kept)).collect();
+        let notes = all.iter().flat_map(|e| &e.kept).map(note_row).collect();
         keep_stretch(&mut open(app)?, key, conv, &mut all, notes, &mut asked, true, Place { after: None, whole: true, touched, seen: 0 })?;
         return Ok(());
     }
@@ -332,7 +336,7 @@ async fn read_one(app: &AppHandle, key: &[u8; 32], c: &ConversationInfo, conv: &
         let mut page = crate::commands_holochain::transcript_page_07(key, &c.agent_key, &c.hash, place.after, 500).await?;
         let end = page.next.is_none();
         let next = Place { after: page.next.or(page.last_written).or(place.after), whole: end, touched: if end { touched } else { 0 }, seen: place.seen };
-        let notes = notes_of(&page.kept).collect();
+        let notes = page.kept.iter().map(note_row).collect();
         place = keep_stretch(&mut open(app)?, key, conv, &mut page.entries, notes, &mut asked, first, next)?;
         first = false;
         if end {
@@ -448,7 +452,7 @@ pub struct Change {
     copy: bool,
     /// Recorded by a newer version of the app.
     newer: bool,
-    /// The file came back to what it was before this.
+    /// The person undid it, and the file was as before after that.
     undone: bool,
 }
 
@@ -532,7 +536,7 @@ fn histories(all: &[(Conv, Vec<Row>)], me: Option<&str>, top: &str, now: impl Fn
                 from_before: true,
                 copy: false,
                 newer: false,
-                undone: false,
+                undone: notes.iter().any(|n| n.undone && n.about == t.reply),
             };
             let Some(r) = &t.record else {
                 let mut by_path: BTreeMap<String, Option<(u32, u32)>> = BTreeMap::new();
@@ -585,13 +589,14 @@ fn histories(all: &[(Conv, Vec<Row>)], me: Option<&str>, top: &str, now: impl Fn
             let here = now(&path);
             for i in 0..seen.len() {
                 // What the file was when the next change began, or is now.
-                // One done in a copy began in the copy.
+                // One done in a copy began in the copy. Undo leaves a file
+                // alone that was changed since, so its word is not enough.
                 let next = match seen.get(i + 1) {
                     Some(n) => (n.started && !n.change.copy).then(|| n.change.was.clone()),
                     None => Some(here.clone()),
                 };
                 let s = &mut seen[i];
-                s.change.undone = s.started && !s.change.copy && s.change.was != s.change.now && next == Some(s.change.was.clone());
+                s.change.undone &= s.started && !s.change.copy && s.change.was != s.change.now && next == Some(s.change.was.clone());
             }
             let state = match seen.last() {
                 Some(s) if s.change.undone => State::Undone,

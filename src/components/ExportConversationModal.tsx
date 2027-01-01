@@ -1,7 +1,7 @@
 import { component$, useStore, useSignal, useTask$, $, type QRL } from '@builder.io/qwik';
-import { invoke } from '@tauri-apps/api/core';
 import { LuX, LuCheck } from '@qwikest/icons/lucide';
 import LiquidMetalButton from './LiquidMetalButton';
+import { SignItChoice } from './SignItChoice';
 import type { ExportOptions } from '../utils/exportConversation';
 
 const ALWAYS_INCLUDED = [
@@ -36,12 +36,8 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
     format: 'md',
   });
   const signWithSignIt = useSignal(false);
-  /** null = still checking; the checkbox enables only on a running, unlocked Vault. */
-  const vaultReady = useSignal<boolean | null>(null);
 
-
-  // Reset to the safe defaults whenever the dialog opens, and probe the Vault
-  // (isOpen only turns true in the browser, so the invoke never runs in SSG).
+  // Reset to the safe defaults whenever the dialog opens.
   useTask$(({ track }) => {
     if (track(() => props.isOpen)) {
       opts.includeSystemPrompt = false;
@@ -49,11 +45,6 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
       opts.includeThinking = false;
       opts.format = 'md';
       signWithSignIt.value = false;
-      vaultReady.value = null;
-      invoke<{ installed: boolean; unlocked: boolean }>('flowsta_vault_status')
-        .then((s) => (vaultReady.value = !!s.unlocked))
-        .catch(() => (vaultReady.value = false));
-
     }
   });
 
@@ -159,34 +150,7 @@ export const ExportConversationModal = component$<ExportConversationModalProps>(
           </label>
         </div>
 
-        <p class="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)] mb-1">
-          Sign It
-        </p>
-        <div class="mb-6">
-          <label
-            class={`flex items-start gap-3 text-sm text-[var(--text-secondary)] ${
-              vaultReady.value ? 'cursor-pointer' : 'opacity-60'
-            }`}
-          >
-            <input
-              type="checkbox"
-              class="mt-0.5"
-              checked={signWithSignIt.value}
-              disabled={!vaultReady.value}
-              onChange$={(_, el) => (signWithSignIt.value = el.checked)}
-            />
-            <span>
-              Sign with your Flowsta identity. The signature is published to the Sign It
-              network, so anyone can verify this exact file at flowsta.com. Uses 1
-              signature from your plan.
-            </span>
-          </label>
-          {vaultReady.value === false && (
-            <p class="text-xs text-[var(--text-muted)] mt-1.5 ml-7">
-              Needs your Flowsta Vault running and unlocked.
-            </p>
-          )}
-        </div>
+        <SignItChoice checked={signWithSignIt.value} onChange$={$((sign: boolean) => { signWithSignIt.value = sign; })} />
 
         <div class="flex justify-end items-center gap-3">
           <LiquidMetalButton

@@ -61,8 +61,8 @@ export const ChangesList = component$<{ folder: string }>(({ folder }) => {
               const last = f.changes[0];
               const word = stateWord(f.state);
               return (
-                <li key={f.path} class="border-t border-[var(--border-subtle)]">
-                  <Link href={filePage(f.path)} class="flex items-center gap-3.5 py-3 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]" data-testid="changes-file" data-path={f.path} data-state={f.state}>
+                <li key={f.path} class="border-t border-[var(--border-subtle)]" data-testid="changes-file" data-path={f.path} data-state={f.state}>
+                  <Link href={filePage(f.path)} class="flex items-center gap-3.5 py-3 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
                     <span class="min-w-0 flex-1 break-all font-mono text-[13px] text-[var(--text-primary)]">{f.path}</span>
                     <span class={`shrink-0 ${word ? (TONE[f.state] ?? "") : ""}`}>{word || last.aiName}</span>
                     <span class="w-24 shrink-0 text-right">{whenDone(last.at, true)}</span>

@@ -125,7 +125,7 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
       />
       <BestModelRow />
       {s.setup?.git && (
-        <CopyRow on={!!s.setup.choices.copy?.on} whyNot={s.setup.copy_why_not} onFlip$={$((on: boolean) => choose("copy", on ? { on } : {}))} />
+        <CopyRow folder={props.folder} on={!!s.setup.choices.copy?.on} whyNot={s.setup.copy_why_not} onFlip$={$((on: boolean) => choose("copy", on ? { on } : {}))} />
       )}
       <SettingRow title="Changes" says="What your AIs changed here, file by file, and who did it." testId="project-row-changes">
         <LiquidMetalButton q:slot="control" variant="secondary" class="shrink-0 px-4 py-2 text-sm" testId="project-open-changes" onClick$={openChanges}>

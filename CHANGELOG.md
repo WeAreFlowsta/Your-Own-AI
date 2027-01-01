@@ -13,6 +13,11 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   instruction at a time, and your AI can draft the first version. (Projects)
 - **Review changes.** One button has the work on a finished reply checked
   against your instructions. (Projects)
+- **Changes: what changed, and who did it.** Every file your AIs changed in
+  a project, with who did it, what you asked, who allowed it and which
+  instructions they were given. (Projects)
+- **Work on a copy.** Your files stay as they are until you bring the
+  changes in. (Projects)
 - **Projects keep to what you asked on a small context.** When a long
   session fills a 16k or 32k context, its working notes now keep your
   request in your own words. (Projects)
@@ -37,6 +42,20 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   project instructions one by one, and lists what was not followed and any
   mistakes, with "Fix these". Work done entirely on your own hardware is
   reviewed there too, unless you choose an online model for it.
+- **Changes**, in the project's menu. Each file says which AI changed it last
+  and when, or that it was changed since, deleted or undone. One file shows
+  all its changes, newest first: what you asked, with the way back to that
+  place in the conversation, the lines, who allowed it, the instructions and
+  the model, the check afterward and the review. It sees what a command
+  changed too. "Export this record" makes a file you can hand to somebody,
+  signed with Sign It if you like. The record is kept with your
+  conversations, sealed, and follows you to your other devices.
+- **Work on a copy**, a switch in Project settings for projects that use git.
+  New conversations work in a copy of the project, and nothing in your own
+  files, branches or history changes. When the work is done you bring it in
+  with one press, all of it or nothing, and Undo takes it back out. A file
+  you changed meanwhile is never written over: your AI can put the two
+  versions together, and you see the result first.
 - **What you allowed for good can be seen and taken back.** Project settings
   lists each one with "Ask again". "Don't allow" now always means this once.
 - **A suggested model for project work** that fits your computer.

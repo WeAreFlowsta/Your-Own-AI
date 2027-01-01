@@ -3414,6 +3414,12 @@ export function useAgentSession(props: UseAgentSessionProps) {
     try {
       const n = Number(await invokeTauri("agent_undo_turn", { promptIndex: m.promptIndex })) || 0;
       window.dispatchEvent(new Event(COPY_CHANGED_EVENT));
+      // The project's changes say it was undone, also on another device.
+      const agentKey = props.selectedAi.value.aiConfig?.agentPubKey;
+      const conversation = props.chatState.conversationHash;
+      if (agentKey && conversation && m.transcriptHash) {
+        void invokeTauri("record_undone", { agentKey, conversationHash: conversation, targetHash: m.transcriptHash }).catch((e) => uiLog(`[changes] the undo is not in the record: ${e}`));
+      }
       props.chatState.messages = props.chatState.messages.map((x) =>
         x.id === messageId
           ? {

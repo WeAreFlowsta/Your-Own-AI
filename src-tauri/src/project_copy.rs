@@ -176,6 +176,16 @@ fn snapshot(top: &Path, scratch: &Path, leave_out: &[String]) -> Result<String, 
     let own = if own.is_absolute() { own } else { top.join(own) };
     if std::fs::copy(&own, &index).is_err() {
         Git::at(top).index(&index).run(&["read-tree", "HEAD"])?;
+    } else {
+        // git reads a file again when it is as new as the index: one
+        // changed within the second it was written in looks unchanged by
+        // its time and size. A copy of the index with a time of its own would
+        // put an end to that, and the change would be missed.
+        let same_time = || -> std::io::Result<()> {
+            let time = own.metadata()?.modified()?;
+            std::fs::File::options().write(true).open(&index)?.set_modified(time)
+        };
+        same_time().map_err(|e| format!("The project's index could not be read: {e}"))?;
     }
     let left_out: Vec<String> = leave_out.iter().map(|l| format!(":(top,exclude,literal){l}")).collect();
     let mut add = vec!["add", "-A", "--", ":/"];

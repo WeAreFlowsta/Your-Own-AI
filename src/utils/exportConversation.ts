@@ -14,11 +14,11 @@
  * Deterministic by design so it can later be signed via Sign It and verified on
  * the Sign It network.
  */
-import { markdownToPlainText } from "./plainText";
-import { keptReview, reviewLines } from "./review";
+import { markdownToPlainText } from "./plainText.ts";
+import { keptReview, reviewLines } from "./review.ts";
 import { invoke } from "@tauri-apps/api/core";
 import type { HolochainConversation, HolochainTranscriptEntry } from "../types";
-import { memoryLines, keptFromConversation, type KeptFrom } from "./exportMemoryLines";
+import { memoryLines, keptFromConversation, type KeptFrom } from "./exportMemoryLines.ts";
 
 /** What to disclose. All default OFF — safe to share. */
 export interface ExportOptions {
@@ -36,7 +36,7 @@ function fmt(ts: number): string {
   return new Date(ms).toLocaleString();
 }
 
-function slug(s: string, max = 40): string {
+export function slug(s: string, max = 40): string {
   return (
     s
       .toLowerCase()
@@ -267,24 +267,27 @@ export async function exportConversation(
     return txt ? markdownToPlainText(md) : md;
   };
 
-  if (sign) {
-    const md = file(true);
+  return saveExport(filename, file, sign ? `Your Own AI conversation receipt - ${aiName}` : null);
+}
+
+/** Save an export to Downloads, signed first when `comment` is given (what
+ *  the signature says it is). `file` writes it for either case. */
+export async function saveExport(filename: string, file: (signed?: boolean) => string, comment: string | null): Promise<ExportResult> {
+  if (comment !== null) {
+    const content = file(true);
     try {
       const res = await invoke<{ action_hash?: string | null }>("vault_sign_document", {
-        fileHashHex: await sha256Hex(md),
+        fileHashHex: await sha256Hex(content),
         label: filename,
-        comment: `Your Own AI conversation receipt - ${aiName}`,
+        comment,
       });
-      const path = await invoke<string>("save_text_download", { filename, content: md });
+      const path = await invoke<string>("save_text_download", { filename, content });
       return { path, signed: true, actionHash: res?.action_hash ?? undefined };
     } catch (e) {
-      const unsigned = file(false);
-      const path = await invoke<string>("save_text_download", { filename, content: unsigned });
+      const path = await invoke<string>("save_text_download", { filename, content: file(false) });
       return { path, signed: false, signError: String(e) };
     }
   }
-
-  const md = file();
-  const path = await invoke<string>("save_text_download", { filename, content: md });
+  const path = await invoke<string>("save_text_download", { filename, content: file() });
   return { path, signed: false };
 }

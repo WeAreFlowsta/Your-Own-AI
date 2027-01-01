@@ -22,7 +22,11 @@ fn file(path: &str, was: Option<&str>, now: Option<&str>) -> Value {
 
 fn brought(at: i64, copy: &str, files: &[(&str, &str)], undone: bool) -> Row {
     let files = files.iter().map(|(p, n)| (p.to_string(), Some(n.to_string()))).collect();
-    Row::Note(Note { about: "r".into(), at, review: None, brought: Some(Brought { copy: copy.into(), files, undone }) })
+    Row::Note(Note { about: "r".into(), at, review: None, brought: Some(Brought { copy: copy.into(), files, undone }), undone: false })
+}
+
+fn undo(about: &str, at: i64) -> Row {
+    Row::Note(Note { about: about.into(), at, review: None, brought: None, undone: true })
 }
 
 /// Path, state, and each change's reply with whether it was undone.
@@ -39,12 +43,14 @@ fn each_file_says_how_it_stands_against_its_last_change() {
     let all = [
         (conv("c1"), vec![
             turn("r1", 1, Some(record(json!([file("same.txt", Some("a"), Some("b")), file("since.txt", None, Some("x")), file("old.jpg", Some("p"), None), file("back.txt", Some("1"), Some("2"))])))),
-            turn("r2", 2, Some(record(json!([file("same.txt", Some("b"), Some("c")), file("taken.txt", Some("t"), Some("u"))])))),
+            turn("r2", 2, Some(record(json!([file("same.txt", Some("b"), Some("c")), file("taken.txt", Some("t"), Some("u")), file("left.txt", None, Some("l"))])))),
+            undo("r1", 3),
         ]),
     ];
     let here = |p: &str| match p { "same.txt" => Some("c".to_string()), "since.txt" => Some("y".into()), "back.txt" => Some("1".into()), _ => None };
     let got = histories(&all, Some("me"), "/p", here);
     assert_eq!(short(&got), [
+        row("left.txt", State::Gone, &[("r2", false)]),
         row("same.txt", State::Same, &[("r2", false), ("r1", false)]),
         row("taken.txt", State::Gone, &[("r2", false)]),
         row("back.txt", State::Undone, &[("r1", true)]),
@@ -58,10 +64,13 @@ fn each_file_says_how_it_stands_against_its_last_change() {
 fn a_change_that_was_undone_before_the_next_one_says_so() {
     let all = [(conv("c"), vec![
         turn("r1", 1, Some(record(json!([file("a", Some("1"), Some("2"))])))),
-        // Undone: the next one starts from where the first did.
+        undo("r1", 2),
         turn("r2", 2, Some(record(json!([file("a", Some("1"), Some("3"))])))),
     ])];
     assert_eq!(short(&histories(&all, None, "/p", |_| Some("3".into()))), [row("a", State::Same, &[("r2", false), ("r1", true)])]);
+    // The same by hand: nobody pressed Undo, so it is not said.
+    let by_hand = [(conv("c"), vec![turn("r1", 1, Some(record(json!([file("a", None, Some("2"))]))))])];
+    assert_eq!(short(&histories(&by_hand, None, "/p", |_| None)), [row("a", State::Gone, &[("r1", false)])]);
     // How the file was before the turn is not known: nothing is said of it.
     let mut unknown = record(json!([file("a", None, Some("2"))]));
     unknown["start"] = false.into();

@@ -37,7 +37,15 @@ export interface CopyWaiting {
   /** The project's folder name. */
   project: string;
   changes: number;
+  /** Its conversation, where this computer knows it. */
+  title: string | null;
+  aiName: string | null;
+  agentKey: string | null;
 }
+
+/** The copies of a project that wait for the person. */
+export const copiesLeft = (folder: string) => invoke<CopyWaiting[]>("project_copies", { folder });
+export const discardCopy = (id: string) => invoke("project_copy_discard", { id });
 
 /** What goes with these conversations when they are deleted, as one
  *  sentence with a space after it, or nothing. */

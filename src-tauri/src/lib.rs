@@ -981,6 +981,7 @@ pub fn run() {
             commands_holochain::record_grounding_annotation,
             commands_holochain::record_review,
             commands_holochain::record_brought,
+            commands_holochain::record_undone,
             commands_holochain::holochain_ready,
             commands_holochain::get_my_transcript_turns,
             commands_holochain::get_conversations,

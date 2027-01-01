@@ -77,7 +77,7 @@ describe("a turn's file changes are put back", () => {
     expect(await browser.execute(() => document.body.innerText)).toMatch(/Undone: \d+ changes? from this turn put back/);
     expect(read("mine.txt")).toBe("my own note, written after the turn\n");
     // The project's changes list both, and say they were undone.
-    const files = await invoke<{ path: string; state: string }[]>("project_changes", { folder: FOLDER });
-    expect(files.filter((f) => f.path !== "mine.txt").map((f) => `${f.path} ${f.state}`).sort()).toEqual(["fruit.txt undone", "list.txt undone"]);
+    const listed = async () => (await invoke<{ path: string; state: string }[]>("project_changes", { folder: FOLDER })).map((f) => `${f.path} ${f.state}`).sort().join();
+    await browser.waitUntil(async () => (await listed()) === "fruit.txt undone,list.txt undone", { timeout: 20_000, timeoutMsg: `the project's changes do not say undone: ${await listed()}` });
   });
 });

@@ -293,3 +293,24 @@ fn where_a_copy_cannot_be_made_it_says_why() {
     assert!(WorkCopy::make(&w.project, &w.copies, "b4").is_err());
     assert!(!w.copies.join("b4").exists());
 }
+
+#[test]
+fn a_change_within_the_same_second_is_seen() {
+    let w = world();
+    // By its time and size a file will look as it was: what is left to tell
+    // by is that it is as new as the index.
+    sh(&w.project, &["config", "core.trustctime", "false"]);
+    let copy = WorkCopy::make(&w.project, &w.copies, "a1").unwrap();
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+    let at_then = |file: &Path| std::fs::File::options().write(true).open(file).unwrap().set_modified(then).unwrap();
+    for (top, text) in [(copy.files(), "new\n"), (w.project.clone(), "own\n")] {
+        let file = top.join("old.txt");
+        at_then(&file);
+        sh(&top, &["update-index", "-q", "--refresh"]);
+        at_then(&top.join(sh(&top, &["rev-parse", "--git-path", "index"])));
+        std::fs::write(&file, text).unwrap();
+        at_then(&file);
+    }
+    assert!(copy.theirs().unwrap().contains_key("old.txt"), "in the project");
+    assert_eq!(copy.changes().unwrap().iter().map(|c| (c.path.as_str(), c.both)).collect::<Vec<_>>(), [("old.txt", true)], "in the copy");
+}

@@ -234,13 +234,18 @@ pub struct Waiting {
     /// The project's folder name.
     project: String,
     changes: usize,
+    /// Its conversation, where this computer knows it: what to call it, and
+    /// whose it is, to open it.
+    title: Option<String>,
+    ai_name: Option<String>,
+    agent_key: Option<String>,
 }
 
 fn waiting(copies: &Path, of: impl Fn(&WorkCopy) -> bool) -> Vec<Waiting> {
     let of_it = |w: WorkCopy| {
         // One that cannot be read is shown too: it is the person's work.
         let changes = w.changes().map_or(1, |c| c.len());
-        (changes > 0).then(|| Waiting { project: w.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), id: w.id, conversation: w.conversation, changes })
+        (changes > 0).then(|| Waiting { project: w.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), id: w.id, conversation: w.conversation, changes, title: None, ai_name: None, agent_key: None })
     };
     every(copies).into_iter().filter(|w| of(w)).filter_map(of_it).collect()
 }
@@ -248,9 +253,22 @@ fn waiting(copies: &Path, of: impl Fn(&WorkCopy) -> bool) -> Vec<Waiting> {
 /// The copies of this project with something in them, for its page.
 #[tauri::command]
 pub async fn project_copies(app: tauri::AppHandle, folder: String) -> Result<Vec<Waiting>, String> {
-    work(app, move |_, copies| {
+    use tauri::Manager;
+    // The first turn of a conversation is still being made in this one.
+    let in_use = app.state::<crate::agent_bridge::AgentBridgeState>().copy_id().await;
+    work(app, move |app, copies| {
         let at = Path::new(&folder).canonicalize().map_err(|e| e.to_string())?;
-        Ok(waiting(copies, |w| at.starts_with(&w.project) && at.ends_with(&w.inside)))
+        let mut all = waiting(copies, |w| at.starts_with(&w.project) && at.ends_with(&w.inside));
+        all.retain(|w| w.conversation.is_some() || in_use.as_ref() != Some(&w.id));
+        if !all.is_empty() {
+            let known = crate::transcript_search::cached_conversations(app).unwrap_or_default();
+            for w in &mut all {
+                if let Some(c) = known.iter().find(|c| Some(&c.hash) == w.conversation.as_ref()) {
+                    (w.title, w.ai_name, w.agent_key) = (c.title.clone(), Some(c.ai_name.clone()), Some(c.agent_key.clone()));
+                }
+            }
+        }
+        Ok(all)
     })
     .await
 }
@@ -353,7 +371,7 @@ mod tests {
         assert_eq!((tidy(&copies, Some(&second.id), now), tidy(&copies, None, SETTLED)), (0, 0));
         assert_eq!(tidy(&copies, None, now), 1);
         let left = waiting(&copies, |_| true);
-        assert_eq!(left, [Waiting { id: first.id.clone(), conversation: Some("talk".into()), project: "project".into(), changes: 1 }]);
+        assert_eq!(left, [Waiting { id: first.id.clone(), conversation: Some("talk".into()), project: "project".into(), changes: 1, title: None, ai_name: None, agent_key: None }]);
 
         // Its conversation never ends up in the project itself: opening
         // makes nothing, the next message makes a new copy.

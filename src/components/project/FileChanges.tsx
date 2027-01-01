@@ -3,7 +3,11 @@
 import { $, component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
 import { useNavigate } from "@builder.io/qwik-city";
 import { LuChevronDown, LuInfo } from "@qwikest/icons/lucide";
-import { choosePageProject } from "../../utils/projectInstructions";
+import LiquidMetalButton from "../LiquidMetalButton";
+import { ExportChangeModal } from "./ExportChangeModal";
+import { exportChange, type ChangeExport } from "../../utils/exportChange";
+import { describeSignError } from "../../utils/exportConversation";
+import { choosePageProject, projectName } from "../../utils/projectInstructions";
 import { formatModelDisplayName } from "../../utils/modelNameFormatter";
 import { keptReview, reviewTitle } from "../../utils/review";
 import {
@@ -19,6 +23,9 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
   /** The one that is open, by its reply. */
   const open = useSignal("");
   const turns = useSignal<Record<string, TurnShown | null>>({});
+  /** The one whose export is being chosen, and what came of the last. */
+  const exporting = useSignal<FileChanged | null>(null);
+  const exported = useSignal<{ reply: string; says: string } | null>(null);
 
   const show = $(async (c: FileChanged) => {
     open.value = open.value === c.reply ? "" : c.reply;
@@ -53,6 +60,19 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
   const openInstructions = $(async () => {
     choosePageProject(folder);
     await nav("/project-instructions/");
+  });
+
+  const save = $(async (options: ChangeExport, sign: boolean) => {
+    const c = exporting.value;
+    const turn = c && turns.value[c.reply];
+    exporting.value = null;
+    if (!c || !turn) return;
+    exported.value = { reply: c.reply, says: sign ? "Waiting for your Vault" : "Saving" };
+    const says = await exportChange(c, turn, projectName(folder), formatModelDisplayName, options, sign).then(
+      (res) => (res.signed ? `Signed and saved to ${res.path}` : res.signError ? `Saved to ${res.path}, not signed. ${describeSignError(res.signError)}` : `Saved to ${res.path}`),
+      (e) => `It could not be saved. ${String(e)}`,
+    );
+    exported.value = { reply: c.reply, says };
   });
 
   const f = file.value;
@@ -150,6 +170,14 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
                     </span>
                   </div>
                 )}
+                {turn.record && (
+                  <div class="mt-3 flex items-center justify-end gap-4">
+                    {exported.value?.reply === c.reply && <p role="status" class="min-w-0 flex-1 break-words text-sm text-[var(--text-secondary)]" data-testid="change-exported">{exported.value.says}</p>}
+                    <LiquidMetalButton variant="secondary" class="shrink-0 px-4 py-2 text-sm" testId="change-export" onClick$={() => (exporting.value = c)}>
+                      Export this record
+                    </LiquidMetalButton>
+                  </div>
+                )}
                 {c.newer && <p class="mt-1.5 text-sm text-[var(--text-muted)]">Recorded by a newer version of the app, so some of it may not be shown.</p>}
               </div>
             )}
@@ -157,6 +185,15 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
           </section>
         );
       })}
+      {exporting.value && (
+        <ExportChangeModal
+          files={turns.value[exporting.value.reply]?.record?.files.length ?? 1}
+          onClose$={$(() => {
+            exporting.value = null;
+          })}
+          onExport$={save}
+        />
+      )}
     </div>
   );
 });

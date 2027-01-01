@@ -299,6 +299,9 @@ struct GroundingAnnotationPlain {
     /// or was taken back out (project_changes.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     brought: Option<crate::project_changes::Brought>,
+    /// The person pressed Undo on that reply's changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    undone: bool,
     timestamp: i64,
 }
 
@@ -309,11 +312,14 @@ pub(crate) struct KeptWithReply {
     pub at: i64,
     pub review: Option<serde_json::Value>,
     pub brought: Option<crate::project_changes::Brought>,
+    pub undone: bool,
 }
 
 impl GroundingAnnotationPlain {
-    fn kept(&self) -> KeptWithReply {
-        KeptWithReply { about: self.target_hash.clone(), at: self.timestamp, review: self.review.clone(), brought: self.brought.clone() }
+    /// What a project's changes read of it, if anything.
+    fn kept(&self) -> Option<KeptWithReply> {
+        (self.review.is_some() || self.brought.is_some() || self.undone)
+            .then(|| KeptWithReply { about: self.target_hash.clone(), at: self.timestamp, review: self.review.clone(), brought: self.brought.clone(), undone: self.undone })
     }
 }
 
@@ -892,7 +898,7 @@ pub async fn record_grounding_annotation(
     grounded: Vec<GroundedSource>,
     hc_state: State<'_, Arc<HolochainState>>,
 ) -> Result<String, String> {
-    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: Some(grounded), review: None, brought: None, timestamp: now_micros() };
+    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: Some(grounded), review: None, brought: None, undone: false, timestamp: now_micros() };
     record_annotation(app, agent_key, conversation_hash, plain, hc_state).await
 }
 
@@ -906,7 +912,7 @@ pub async fn record_review(
     review: serde_json::Value,
     hc_state: State<'_, Arc<HolochainState>>,
 ) -> Result<String, String> {
-    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: None, review: Some(review), brought: None, timestamp: now_micros() };
+    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: None, review: Some(review), brought: None, undone: false, timestamp: now_micros() };
     record_annotation(app, agent_key, conversation_hash, plain, hc_state).await
 }
 
@@ -922,7 +928,14 @@ pub async fn record_brought(
     brought: crate::project_changes::Brought,
     hc_state: State<'_, Arc<HolochainState>>,
 ) -> Result<String, String> {
-    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: None, review: None, brought: Some(brought), timestamp: now_micros() };
+    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: None, review: None, brought: Some(brought), undone: false, timestamp: now_micros() };
+    record_annotation(app, agent_key, conversation_hash, plain, hc_state).await
+}
+
+/// Keep with a reply that its changes were undone.
+#[tauri::command]
+pub async fn record_undone(app: tauri::AppHandle, agent_key: String, conversation_hash: String, target_hash: String, hc_state: State<'_, Arc<HolochainState>>) -> Result<String, String> {
+    let plain = GroundingAnnotationPlain { annotation: "grounding".to_string(), target_hash, grounded: None, review: None, brought: None, undone: true, timestamp: now_micros() };
     record_annotation(app, agent_key, conversation_hash, plain, hc_state).await
 }
 
@@ -972,8 +985,7 @@ async fn record_annotation(
     };
 
     crate::vault_escrow::schedule_full_backup_for(&app, &agent_key);
-    let kept = plain.kept();
-    if kept.review.is_some() || kept.brought.is_some() {
+    if let Some(kept) = plain.kept() {
         crate::project_changes::note_kept(&app, &conversation_hash, kept);
     }
     Ok(id)
@@ -2032,9 +2044,7 @@ pub async fn delete_conversation(
 fn fold_annotations(entries: &mut [TranscriptEntryInfo], annotations: Vec<GroundingAnnotationPlain>) {
     for a in annotations {
         let Some(e) = entries.iter_mut().find(|e| e.hash == a.target_hash) else { continue };
-        if a.review.is_some() || a.brought.is_some() {
-            e.kept.push(a.kept());
-        }
+        e.kept.extend(a.kept());
         if a.grounded.is_some() {
             e.grounded = a.grounded;
         }
@@ -2335,7 +2345,7 @@ pub(crate) async fn transcript_page_07(
         let Ok(ee) = view.entry_as::<EncryptedEntryRaw>() else { continue };
         let Ok(plain) = crate::transcript_crypto::decrypt(data_key, &ee.nonce, &ee.cipher) else { continue };
         if let Some(a) = serde_json::from_slice::<GroundingAnnotationPlain>(&plain).ok().filter(|a| a.annotation == "grounding") {
-            kept.push(a.kept());
+            kept.extend(a.kept());
             continue;
         }
         let Ok(e) = serde_json::from_slice::<MessagePlain>(&plain) else { continue };
@@ -2850,7 +2860,7 @@ mod order_tests {
 
     #[test]
     fn a_review_stays_with_its_reply_and_an_older_app_passes_over_it() {
-        let note = |target: &str, review: serde_json::Value| GroundingAnnotationPlain { annotation: "grounding".into(), target_hash: target.into(), grounded: None, review: Some(review), brought: None, timestamp: 1 };
+        let note = |target: &str, review: serde_json::Value| GroundingAnnotationPlain { annotation: "grounding".into(), target_hash: target.into(), grounded: None, review: Some(review), brought: None, undone: false, timestamp: 1 };
         let mut all = vec![e("a", 1, 1), e("b", 2, 2)];
         fold_annotations(&mut all, vec![note("b", serde_json::json!(1)), note("gone", serde_json::json!(9)), note("b", serde_json::json!(2))]);
         assert_eq!((all[0].review.clone(), all[1].review.clone()), (None, Some(serde_json::json!(2))), "the later one, on its own reply");

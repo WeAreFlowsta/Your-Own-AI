@@ -114,7 +114,7 @@ export default component$<ProjectMenuProps>(({ folderPath, status, skills, rules
   return (
     <span
       data-testid="project-menu"
-      class="absolute right-0 top-full mt-2 w-[38rem] max-w-[94vw] rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] shadow-xl z-50 overflow-hidden block cursor-default text-left"
+      class="absolute right-0 top-full mt-2 w-[40rem] max-w-[94vw] rounded-2xl bg-[var(--bg-dropdown)] border border-[var(--border-subtle)] shadow-xl z-50 overflow-hidden block cursor-default text-left"
       onClick$={(e) => e.stopPropagation()}
     >
       {/* The project. */}

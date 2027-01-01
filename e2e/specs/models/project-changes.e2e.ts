@@ -106,7 +106,7 @@ describe("what changed in a project, and who did it", () => {
   it("says of one file what was asked and how it was done, and leads back to the conversation", async function () {
     if (!ready) this.skip();
     this.timeout(180_000);
-    await (await $('[data-path="fruit.txt"]')).click();
+    await (await $('[data-path="fruit.txt"] a')).click();
     await (await $('[data-testid="file-change-facts"]')).waitForDisplayed({ timeout: 20_000 });
     const facts = await says("file-change-facts");
     console.log(`e2e: one file | ${JSON.stringify(facts)}`);
@@ -116,6 +116,22 @@ describe("what changed in a project, and who did it", () => {
     expect(await says("change-model")).toContain(", offline");
     expect(await says("change-allowed")).toBeTruthy();
     await shot("file-changes");
+    // The export says what goes in before it is saved.
+    await click("change-export");
+    await (await $('[data-testid="export-change"]')).waitForDisplayed({ timeout: 10_000 });
+    expect(await says("export-change")).toContain("all 2 files of this change");
+    await shot("file-changes-export");
+    await click("export-change-cancel");
+    const theme = (t: "dark" | "light") => browser.execute((t) => {
+      for (const el of [document.documentElement, document.body]) {
+        el.classList.remove("theme-light", "theme-dark");
+        el.classList.add(`theme-${t}`);
+        el.classList.toggle("dark", t === "dark");
+      }
+    }, t);
+    await theme("dark");
+    await shot("file-changes-dark");
+    await theme("light");
     await click("change-open-conversation");
     await browser.waitUntil(async () => ((await browser.execute(() => document.body.innerText)) as string).includes("cp fruit.txt copied.txt"), { timeout: 60_000, timeoutMsg: "the conversation did not open" });
   });
