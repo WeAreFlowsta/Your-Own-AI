@@ -10,6 +10,7 @@ mod project_identity;     // a folder's project id: git root commit / id file / 
 mod project_copy; // a conversation works in a copy, and its changes are brought in
 mod project_copies; // which conversation has one, and when one is made
 mod project_look; // what a project's files are at one moment, as fingerprints
+mod request_look; // what the disk knows about a permission request, for the card's sentence
 mod project_turn; // the change record of a project turn
 mod project_changes; // what was changed in a project and who did it, read back from the records
 mod project_told; // What an open session was told of the instructions
@@ -803,6 +804,7 @@ pub fn run() {
             project_brings::set_project_brings,
             project_asks::project_ask_again,
             project_asks::project_next_time,
+            request_look::request_look,
             project_instructions::project_instructions,
             project_instructions::change_project_instructions,
             project_instructions::add_project_rule,

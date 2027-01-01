@@ -81,6 +81,7 @@ import { autoCompactOn, isProgramCommand } from "../utils/projectContext";
 import { resolveBinaryPath } from "../utils/helperBinary";
 import { condensingLabel } from "../utils/condensingLabel";
 import type { NextTime } from "../utils/projectAsks";
+import { asText, reasonOf, sayCommand, sayPage } from "../utils/requestWords";
 import { turnChanged } from "../utils/projectChanges";
 import { turnFilesOf, undoneWords, type AfterUndo } from "../utils/turnUndo";
 import { COPY_CHANGED_EVENT, copyBelongs, copyPlace, isFirstMessage, type WorkCopy } from "../utils/projectCopy";
@@ -282,6 +283,11 @@ function humanizeMcpName(name: string): string {
  *  ("Edit src/invoice.js"): its detail is the tool's raw arguments.
  *  Receipts may shorten; the CARD never does. */
 function receiptSubject(p: AgentPermission): string {
+  // In the card's words, when they say all of it.
+  const said = p.command ? sayCommand(p.command) : p.page ? sayPage(p.page) : undefined;
+  const text = said?.read ? asText(said.does.slice(0, p.page ? 2 : undefined)).replace(/\.$/, "") : "";
+  // "The command below" stands on the card, not under a receipt.
+  if (text && !/\bbelow\b/.test(text)) return text.charAt(0).toLowerCase() + text.slice(1);
   const fileChange = (p.kind === "edit" || p.kind === "delete") && !!p.title;
   const s = p.command || (fileChange ? p.title.replace(/`/g, "") : p.detail || p.title);
   return s.length > 48 ? s.slice(0, 45) + "..." : s;
@@ -315,7 +321,8 @@ function extractDiff(content: unknown): AgentActionDiff | undefined {
   if (!Array.isArray(content)) return undefined;
   const d = content.find((c: any) => c?.type === "diff");
   if (!d || typeof d.newText !== "string") return undefined;
-  return diffOf(typeof d.path === "string" ? d.path : "", typeof d.oldText === "string" ? d.oldText : null, d.newText);
+  // No old text: what is given is the whole file, new or not.
+  return { ...diffOf(typeof d.path === "string" ? d.path : "", typeof d.oldText === "string" ? d.oldText : null, d.newText), ...(d.oldText ? {} : { whole: true }) };
 }
 
 /** A rendered diff of one file's old and new text. */
@@ -1622,7 +1629,9 @@ export function useAgentSession(props: UseAgentSessionProps) {
               ? ". What you chose for next time is saved, and starts when this project is opened again"
               : next === "ask"
                 ? ", and always asks from now on"
-                : ", and follows your permissions setting from now on",
+                : perm?.everything
+                  ? ", and no longer asks about it"
+                  : ", and it is off your \"Always ask me before\" list",
           (e) => {
             console.warn("[Agent] what to do next time could not be kept:", e);
             return ". What you chose for next time could not be saved";
@@ -2620,6 +2629,9 @@ export function useAgentSession(props: UseAgentSessionProps) {
         kind: tc.kind,
         command:
           typeof tc.rawInput?.command === "string" ? tc.rawInput.command : undefined,
+        // Only with a command: another tool's "description" is part of what it is given.
+        why: typeof tc.rawInput?.command === "string" ? reasonOf(tc.rawInput.description) : undefined,
+        page: tc.kind === "fetch" && typeof tc.rawInput?.url === "string" ? tc.rawInput.url : undefined,
         // The exact payload of a tool ask (the note being remembered, the
         // query being run..) - the card must show what is actually asked.
         detail: (() => {
@@ -2659,6 +2671,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
         askedFirst: typeof params._meta?.["flowsta/askedFirst"] === "string" ? params._meta["flowsta/askedFirst"] : undefined,
         coversMore: params._meta?.["flowsta/coversMore"] === true,
         inProject: state.mode !== "tools",
+        everything: state.permissionMode === "all",
       };
       state.pendingPermissionId = permission.requestId;
       state.pendingCardOffscreen = false;

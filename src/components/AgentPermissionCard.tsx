@@ -6,15 +6,18 @@ import {
   type QRL,
 } from "@builder.io/qwik";
 import {
+  LuAlertTriangle,
   LuCheck,
   LuX,
 } from "@qwikest/icons/lucide";
+import { invoke } from "@tauri-apps/api/core";
 import LiquidMetalButton from "./LiquidMetalButton";
 import { ActionIcon } from "./ActionIcon";
 import { AgentDiffBlock } from "./AgentDiffBlock";
 import type { AgentPermission } from "../types";
 import { alwaysTick } from "../utils/alwaysLabel";
 import { nextTimeOptions, wantsTo, type NextTime } from "../utils/projectAsks";
+import { notInProject, pathsOf, sayCommand, sayEdit, sayPage, visible, type Found, type Place, type Said } from "../utils/requestWords";
 import { NextTimeMenu } from "./NextTimeMenu";
 
 interface AgentPermissionCardProps {
@@ -24,25 +27,6 @@ interface AgentPermissionCardProps {
   onRespond$?: QRL<(decision: "allow" | "reject", next?: NextTime) => void>;
   /** Reports when the PENDING card scrolls out of view (drives the jump pill). */
   onOffscreenChange$?: QRL<(offscreen: boolean) => void>;
-}
-
-const DIFF_PREVIEW_LINES = 8;
-
-/** Why an ask reached the user while Auto permissions were on - the
- *  harness's prompt trigger, in the user's words. Undefined = no line. */
-function autoStopReason(reason?: string): string | undefined {
-  switch (reason) {
-    case "auto_classifier_block":
-      return "not on the routine list";
-    case "auto_outside_workspace":
-      return "reaches outside the project folder";
-    case "policy_ask":
-      return "your rules say ask";
-    // "needs_user" is the helper's reason for every ordinary request, with
-    // Ask on as well: it is no news about Auto, so it gets no line.
-    default:
-      return undefined;
-  }
 }
 
 function verbFor(kind?: string): string {
@@ -64,23 +48,77 @@ function verbFor(kind?: string): string {
   }
 }
 
+interface Looked {
+  folder?: string | null;
+  home?: string | null;
+  copy: boolean;
+  found: Record<string, Found>;
+}
+
+const placeOf = (l: Looked | null): Place => ({ folder: l?.folder ?? undefined, home: l?.home ?? undefined, copy: l?.copy, look: (p) => l?.found[p] });
+
+/** What it does, in plain words. Nothing for an add-on's tool, which shows
+ *  its name and exactly what it is given. */
+function said(p: AgentPermission, at: Place): Said | undefined {
+  const s = p.command
+    ? sayCommand(p.command, at, wantsTo(p.command, p.askedFirst))
+    : p.page
+      ? sayPage(p.page)
+      : p.kind === "edit" && (p.diff || p.locations?.length)
+        ? sayEdit(p.diff?.path || p.locations?.[0], p.diff, at, !!p.inProject)
+        : undefined;
+  if (!s) return undefined;
+  // The helper saw it reach outside where the words above did not.
+  const full = !s.warn && p.promptReason === "auto_outside_workspace" ? { ...s, warn: "It reaches outside this project." } : s;
+  return p.inProject ? full : notInProject(full);
+}
+
 /**
- * Inline permission card - the trust surface. Shows the EXACT thing the
- * agent asked to do (command never truncated, diff expandable), two buttons
- * plus "Next time", whose wording matches what is really kept. Never a modal; collapses to a one-line
- * receipt once answered. Typing a reply while pending also answers it
+ * Inline permission card - the trust surface. Says what will happen in the
+ * app's own words (requestWords.ts), then why in the AI's, and shows the
+ * EXACT thing asked (command and changed lines whole, scrolling when long).
+ * Two buttons plus "Next time", whose wording matches what is really kept.
+ * Never a modal; collapses to a one-line receipt once answered. Typing a reply while pending also answers it
  * (handled by the composer, not this card).
  */
 export const AgentPermissionCard = component$<AgentPermissionCardProps>(
   ({ permission, onRespond$, onOffscreenChange$ }) => {
     const picked = useSignal<NextTime | null>(null);
-    const showFullDiff = useSignal(false);
+    const looked = useSignal<Looked | null>(null);
     const rootRef = useSignal<HTMLDivElement>();
     // Optimistic answer: the card collapses to its receipt the INSTANT the
     // button is pressed - the async respond path (chunk load + event round
     // trip) must never be what the user's click waits on. The authoritative
     // receipt from the hook replaces the provisional wording moments later.
     const localAnswer = useSignal<"allow" | "reject" | null>(null);
+
+    // What only the disk knows: how many files a folder holds, and whether a
+    // link leads out of the project. The card shows once it is known, or
+    // says what it can without.
+    // eslint-disable-next-line qwik/no-use-visible-task
+    useVisibleTask$(async ({ track, cleanup }) => {
+      const id = track(() => permission.requestId);
+      let gone = false;
+      const without = setTimeout(() => (looked.value ??= { copy: false, found: {} }), 900);
+      cleanup(() => {
+        gone = true;
+        clearTimeout(without);
+      });
+      looked.value = null;
+      if (permission.state !== "pending") return;
+      const ask = (paths: string[]) => invoke<Looked>("request_look", { paths });
+      try {
+        const edits = permission.command ? [] : [permission.diff?.path || permission.locations?.[0]].filter((p): p is string => !!p);
+        const first = await ask(edits);
+        // Where a command's names start from depends on where it works.
+        const paths = permission.command ? pathsOf(permission.command, placeOf(first)) : [];
+        const all = paths.length ? await ask(paths) : first;
+        if (!gone && id === permission.requestId) looked.value = all;
+      } catch (e) {
+        console.warn("[Permission] the places it names could not be looked at:", e);
+        if (!gone) looked.value ??= { copy: false, found: {} };
+      }
+    }, { strategy: "document-ready" });
 
     // Jump-pill feed: watch our own visibility while pending.
     // eslint-disable-next-line qwik/no-use-visible-task
@@ -110,8 +148,8 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
     });
     const next = nextTimeOptions({
       always: (alwaysOption || site) && !tick.none ? tick.label : undefined,
-      listable: !!permission.command && !!permission.inProject,
       listed: !!permission.askedFirst,
+      everything: permission.everything,
     });
     const now = picked.value ?? next.now;
 
@@ -124,11 +162,8 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
       permission.command || permission.title
     }`;
     const diffLines = permission.diff?.lines ?? [];
-    const diffTruncated =
-      !showFullDiff.value && diffLines.length > DIFF_PREVIEW_LINES;
-    const shownDiff = diffTruncated
-      ? diffLines.slice(0, DIFF_PREVIEW_LINES)
-      : diffLines;
+    const tells = said(permission, placeOf(looked.value));
+    const box = "max-h-64 overflow-y-auto text-sm rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-3 whitespace-pre-wrap font-mono text-[var(--text-secondary)]";
 
     // Single return, ternary on state (Qwik early-return + changing state =
     // branch may never visually switch). Answered/expired = the one-line
@@ -143,7 +178,7 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
           ) : (
             <LuX class="h-4 w-4 shrink-0 text-red-500 dark:text-red-400" />
           )}
-          <span class="truncate">
+          <span class="truncate" title={permission.command}>
             {expired
               ? `This request expired - the agent stopped. (${permission.command || permission.title})`
               : permission.receipt || provisionalReceipt}
@@ -151,43 +186,42 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
         </div>
       </div>
     ) : (
-      <div class="max-w-4xl mx-auto w-full" ref={rootRef} data-agent-permission-card>
+      <div class={`max-w-4xl mx-auto w-full ${looked.value ? "" : "invisible"}`} ref={rootRef} data-agent-permission-card>
         <div class="rounded-xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4 space-y-3">
-          <div class="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
-            <ActionIcon kind={permission.kind} />
-            {wantsTo(permission.command, permission.askedFirst) ?? verbFor(permission.kind)}
-            {autoStopReason(permission.promptReason) && (
-              <span
-                class="ml-auto shrink-0 rounded-full border border-[var(--border-subtle)] px-2 py-0.5 text-xs font-normal text-[var(--text-muted)]"
-                title="Auto permissions are on for this project; this one still needs you"
-              >
-                Auto stopped here: {autoStopReason(permission.promptReason)}
-              </span>
-            )}
+          <div class="flex items-center gap-2 text-base font-semibold text-[var(--text-primary)]">
+            <ActionIcon kind={permission.kind} icon={tells?.icon} />
+            <span data-testid="permission-title">{tells?.title ?? verbFor(permission.kind)}</span>
           </div>
 
-          {/* The exact ask - a command (or tool payload) is NEVER
-              truncated. The title alone is only for asks with no payload. */}
-          {permission.command ? (
-            <pre class="text-sm rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-3 whitespace-pre-wrap break-all font-mono text-[var(--text-primary)]">
-              {permission.command}
-            </pre>
-          ) : permission.detail ? (
-            <>
-              {permission.title && (
-                <p class="text-sm text-[var(--text-secondary)]">{permission.title}</p>
+          {tells && (
+            <div class="space-y-1.5">
+              <p class="break-words text-[var(--text-primary)]" data-testid="permission-does">
+                {tells.does.map((part, i) => (typeof part === "string" ? <span key={i}>{part}</span> : <b key={i} class="font-semibold">{part.name}</b>))}
+              </p>
+              {tells.warn && (
+                <p class="flex items-start gap-2 font-semibold text-amber-700 dark:text-amber-400" data-testid="permission-warn">
+                  <LuAlertTriangle class="mt-1 h-4 w-4 shrink-0" />
+                  <span class="min-w-0 break-words">{tells.warn}</span>
+                </p>
               )}
-              <pre class="text-sm rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-3 whitespace-pre-wrap break-words font-mono text-[var(--text-primary)]">
-                {permission.detail}
-              </pre>
-            </>
-          ) : (
-            permission.title && (
-              <p class="text-sm text-[var(--text-secondary)]">{permission.title}</p>
-            )
+              {permission.why && (
+                <p class="break-words text-sm text-[var(--text-secondary)]" data-testid="permission-why">Why: “{permission.why}”</p>
+              )}
+            </div>
           )}
 
-          {permission.locations && permission.locations.length > 0 && (
+          {/* The exact ask, whole: a long one scrolls. The title alone is
+              only for asks with no payload. */}
+          {!tells && permission.title && !permission.command && (
+            <p class="text-sm text-[var(--text-secondary)]">{permission.title}</p>
+          )}
+          {(permission.command || permission.page || permission.detail) && (
+            <pre class={`${box} ${permission.command || permission.page ? "break-all" : "break-words"}`} data-testid="permission-exact">
+              {visible(permission.command || permission.page || permission.detail || "")}
+            </pre>
+          )}
+
+          {!tells && permission.locations && permission.locations.length > 0 && (
             <div class="text-xs text-[var(--text-muted)] space-y-0.5">
               {permission.locations.map((p) => (
                 <div key={p} class="font-mono truncate">
@@ -197,30 +231,9 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
             </div>
           )}
 
-          {permission.diff && diffLines.length > 0 && (
-            <div>
-              <div class="flex items-center gap-2 mb-1 font-mono text-xs text-[var(--text-muted)]">
-                <span class="truncate">{permission.diff.path.split("/").pop()}</span>
-                <span class="shrink-0 text-green-600 dark:text-green-400">
-                  +{permission.diff.added}
-                </span>
-                {permission.diff.removed > 0 && (
-                  <span class="shrink-0 text-red-500 dark:text-red-400">
-                    -{permission.diff.removed}
-                  </span>
-                )}
-              </div>
-              <div class="max-h-96 overflow-y-auto">
-                <AgentDiffBlock lines={shownDiff} />
-              </div>
-              {diffTruncated && (
-                <button
-                  onClick$={() => (showFullDiff.value = true)}
-                  class="mt-1 text-xs text-[var(--text-link)] hover:underline"
-                >
-                  Show all {diffLines.length} lines
-                </button>
-              )}
+          {diffLines.length > 0 && (
+            <div class="max-h-64 overflow-y-auto" data-testid="permission-lines">
+              <AgentDiffBlock lines={diffLines} />
             </div>
           )}
 

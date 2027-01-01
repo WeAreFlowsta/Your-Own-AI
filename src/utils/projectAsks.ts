@@ -97,17 +97,14 @@ export type NextTime = "follow" | "ask" | "always";
 export interface NextTimeOption {
   id: NextTime;
   label: string;
-  /** On the closed menu. */
-  short: string;
 }
 
 /** What a person can choose for the next time. `always`: the words of what
  *  would be allowed for good, when that is on offer (`alwaysLabel.ts`).
- *  `listable`: a command in a project. `listed`: it asked because it is on
- *  the "Always ask me before" list. */
-export function nextTimeOptions(p: { always?: string; listable: boolean; listed: boolean }): { options: NextTimeOption[]; now: NextTime } {
-  const options: NextTimeOption[] = [{ id: "follow", label: "Follow my permissions setting", short: "Follow my permissions setting" }];
-  if (p.listable) options.push({ id: "ask", label: "Always ask me, even with Everything", short: "Always ask me" });
-  if (p.always && !p.listed) options.push({ id: "always", label: p.always, short: p.always });
-  return { options, now: p.listed ? "ask" : "follow" };
+ *  `listed`: it asked because it is on the "Always ask me before" list;
+ *  `everything`: off that list, this project would not ask at all. */
+export function nextTimeOptions(p: { always?: string; listed: boolean; everything?: boolean }): { options: NextTimeOption[]; now: NextTime } {
+  const option = (id: NextTime, label: string): NextTimeOption => ({ id, label });
+  if (p.listed) return { options: [option("ask", "Always ask me"), option("follow", p.everything ? "Stop asking about this" : "Ask me again")], now: "ask" };
+  return { options: [option("follow", "Ask me again"), ...(p.always ? [option("always", p.always)] : [])], now: "follow" };
 }

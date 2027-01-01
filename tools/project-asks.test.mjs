@@ -33,20 +33,18 @@ test("the card says what the command does when a switch is about it", () => {
   assert.equal(wantsTo(undefined), undefined);
 });
 
-test("the next time: the three choices, and none that is not on offer", () => {
-  const ids = (p) => nextTimeOptions(p).options.map((o) => o.id);
-  assert.deepEqual(ids({ always: "Always allow this exact command in this project", listable: true, listed: false }), ["follow", "ask", "always"]);
-  // A script in a shape that cannot be read: nothing to allow for good.
-  assert.deepEqual(ids({ always: undefined, listable: true, listed: false }), ["follow", "ask"]);
-  // An edit: no command to list. A tool in chat: no project to keep it for.
-  assert.deepEqual(ids({ always: "Always allow edits this session", listable: false, listed: false }), ["follow", "always"]);
-  assert.deepEqual(ids({ always: undefined, listable: false, listed: false }), ["follow"]);
+test("the next time: two choices, and none that is not on offer", () => {
+  const labels = (p) => nextTimeOptions(p).options.map((o) => `${o.id}: ${o.label}`);
+  const always = "Always allow this command in this project";
+  assert.deepEqual(labels({ always, listed: false }), ["follow: Ask me again", `always: ${always}`]);
+  assert.equal(nextTimeOptions({ always, listed: false }).now, "follow");
+  // A script in a shape that cannot be read: nothing to allow for good, so nothing to choose.
+  assert.deepEqual(labels({ always: undefined, listed: false }), ["follow: Ask me again"]);
   // On the list: it stays on it unless the person says otherwise, and there is no allowing it for good.
-  const listed = nextTimeOptions({ always: "Always allow this exact command in this project", listable: true, listed: true });
-  assert.deepEqual(listed.options.map((o) => o.id), ["follow", "ask"]);
-  assert.equal(listed.now, "ask");
-  assert.equal(nextTimeOptions({ always: "x", listable: true, listed: false }).now, "follow");
-  assert.equal(nextTimeOptions({ always: "Always allow downloads from example.org in this project", listable: true, listed: false }).options[2].label, "Always allow downloads from example.org in this project");
+  assert.deepEqual(labels({ always, listed: true, everything: true }), ["ask: Always ask me", "follow: Stop asking about this"]);
+  // Off the list, this project still asks.
+  assert.deepEqual(labels({ always, listed: true }), ["ask: Always ask me", "follow: Ask me again"]);
+  assert.equal(nextTimeOptions({ always, listed: true }).now, "ask");
 });
 
 test("what was allowed for good is named in plain words, a command by itself", () => {

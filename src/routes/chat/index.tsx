@@ -2841,7 +2841,7 @@ export default component$(() => {
               isLoading={chatState.isLoading || !!(attached.value && isLive(attached.value))}
               aiSwitchLocked={!!(agentState.folderPath && chatState.isLoading)}
               stopChat$={handleStop}
-              currentPlaceholder={firstModelPlaceholder.value ?? `Ask ${selectedAi.value.label} ${
+              currentPlaceholder={pendingPermission.value ? `Not sure? Ask ${selectedAi.value.label} about it here..` : firstModelPlaceholder.value ?? `Ask ${selectedAi.value.label} ${
                 selectedAi.value.aiConfig?.askBlurb &&
                 selectedAi.value.aiConfig.askBlurb.trim() !== ""
                   ? selectedAi.value.aiConfig.askBlurb
