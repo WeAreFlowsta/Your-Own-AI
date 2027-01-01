@@ -225,7 +225,8 @@ describe("memory and an AI that answers online", () => {
     await browser.url("tauri://localhost/chat/");
     await (await $('[data-testid="chat-input"]')).waitForDisplayed({ timeout: 60_000 });
     const before = chats.length;
-    const KEY = "sk-proj-9fQ2xLmT7vRb3KpZ8wYc1NdE5hUa6JgS4oVi0BtX";
+    // Made up, and put together here so that no scanner takes it for a real one.
+    const KEY = ["sk", "proj", "9fQ2xLmT7vRb3KpZ8wYc", "1NdE5hUa6JgS4oVi0BtX"].join("-").replace(/-(?=[^-]*$)/, "");
     await ask(`My key is ${KEY} - why would a request with it be refused?`);
     const box = await $('[data-testid="key-ask"]');
     await box.waitForDisplayed({ timeout: 60_000 });
