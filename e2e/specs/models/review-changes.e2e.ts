@@ -124,7 +124,7 @@ describe("another model checks what a turn changed", () => {
     await browser.waitUntil(async () => (await text("review-folded")).includes(title), { timeout: 10_000, timeoutMsg: "closing it left no line" });
     await shot("review-folded");
     await click("review-folded");
-    expect(await text("review-title")).toBe(title);
+    await browser.waitUntil(async () => (await text("review-title")) === title, { timeout: 10_000, timeoutMsg: "the line did not open the result" });
     await browser.pause(3_000);
     await browser.url("tauri://localhost/conversations/");
     await (await q("conversations-open")).waitForClickable({ timeout: 60_000 });
@@ -132,6 +132,7 @@ describe("another model checks what a turn changed", () => {
     await click("conversation-open");
     await browser.waitUntil(async () => (await text("review-folded")).includes(title), { timeout: 120_000, interval: 1_000, timeoutMsg: "the result did not come back with the conversation" });
     await click("review-folded");
+    await (await q("review-by")).waitForDisplayed({ timeout: 10_000, timeoutMsg: "the line did not open the result" });
     expect(await text("review-by")).toMatch(/^Checked against AGENTS\.md by /);
     // The session that made the changes is gone: nothing that needs it is offered.
     expect(await (await q("turn-changes")).isExisting()).toBe(false);

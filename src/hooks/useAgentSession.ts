@@ -2941,8 +2941,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
       const { turnId: offerTurn, model, pinned, entitled } = pending;
       const pretty = (f: string) => f.replace(/\.gguf$/i, "").replace(/-Q\d[^-]*$/i, "");
       const online = entitled
-        ? " Your plan's online models do them in one go."
-        : " Online models do them in one go. They are an optional paid service, and everything offline stays free.";
+        ? " Your plan's online models do it in one go."
+        : " Online models do it in one go. They are an optional paid service, and everything offline stays free.";
       const say = (bigger?: string) => {
         const lead = state.smallCoderText
           ? state.smallCoderText.replace(/\s*A larger model.*$/s, "")
