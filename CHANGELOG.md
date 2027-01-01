@@ -56,6 +56,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   with one press, all of it or nothing, and Undo takes it back out. A file
   you changed meanwhile is never written over: your AI can put the two
   versions together, and you see the result first.
+- **A new conversation is always listed with its project.** One started after
+  a visit to another page could be missing from the project's menu.
 - **What you allowed for good can be seen and taken back.** Project settings
   lists each one with "Ask again". "Don't allow" now always means this once.
 - **A suggested model for project work** that fits your computer.
