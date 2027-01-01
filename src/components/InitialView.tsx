@@ -1,4 +1,5 @@
 import { UpdateLine } from "./memory/UpdateLine";
+import { FirstTime } from "./project/FirstTime";
 import { component$, useSignal, useVisibleTask$, type QRL, type Signal } from '@builder.io/qwik';
 import { LookalikeCard } from "./LookalikeCard";
 import CudaOfferCallout from './CudaOfferCallout';
@@ -28,6 +29,8 @@ interface InitialViewProps {
   onAttachFiles$: QRL<(paths: string[]) => void>;
   /** Open a folder for this conversation (Build agent). */
   onOpenFolder$?: QRL<(path: string) => void>;
+  /** The open project's folder, when one is open. */
+  projectFolder?: string;
   /** The tools-and-skills chip beside the model chip - same as in the chat. */
   carry?: { buildInstalled: boolean; installing?: boolean; installPercent?: number; permissionMode?: AgentPermissionMode; live?: boolean };
   onCarryChanged$?: QRL<(patch: Partial<UserDefinedAI>) => void>;
@@ -88,6 +91,7 @@ export default component$<InitialViewProps>((props) => {
         onToolsAction$={props.onToolsAction$}
         theme={props.theme}
       />
+      {props.projectFolder && !props.isLoading && <FirstTime folder={props.projectFolder} />}
       {/* The Continue line is the person's choice; the opening note is not:
           a conversation chosen from the drawer takes seconds to land, and
           with Continue off the view sat silent meanwhile (field, 2026-09-25). */}

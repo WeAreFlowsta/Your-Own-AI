@@ -1,5 +1,5 @@
-/** Above the message box in a project whose AIs have no instructions yet,
- *  before the first message: one quiet line. Asked once per project. */
+/** Under the message box of the opening screen, in a project whose AIs have
+ *  no instructions yet: one quiet line. Asked once per project. */
 import { $, component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
 import { useNavigate } from "@builder.io/qwik-city";
 import { choosePageProject, draftingAi, readInstructions } from "../../utils/projectInstructions";
@@ -33,7 +33,7 @@ export const FirstTime = component$<{ folder: string }>(({ folder }) => {
     if (answered().includes(at) || draftOf(at)) return;
     const [now, who] = await Promise.all([readInstructions(at).catch(() => null), draftingAi().catch(() => null)]);
     if (folder === at && now && who && !now.files.some((f) => f.main) && now.open.editable) ai.value = { id: who.id, name: who.name };
-  });
+  }, { strategy: "document-ready" }); // it shows nothing yet, so there is nothing to come into view
 
   const draft = $(async () => {
     if (!ai.value) return;
@@ -45,8 +45,8 @@ export const FirstTime = component$<{ folder: string }>(({ folder }) => {
 
   if (!ai.value) return null;
   return (
-    <div class="flex flex-wrap items-center gap-x-5 gap-y-1 px-5 pb-2 text-sm text-[var(--text-secondary)]" data-testid="project-first-time">
-      <span class="min-w-0 flex-1">No project instructions here yet.</span>
+    <div class="mt-3 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-[var(--text-secondary)]" data-testid="project-first-time">
+      <span>No project instructions here yet.</span>
       <button type="button" class="cursor-pointer font-medium text-[var(--text-link)] hover:underline" data-testid="project-first-time-draft" onClick$={draft}>
         Draft them for me
       </button>

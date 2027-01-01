@@ -1,6 +1,5 @@
 import type { NextTime } from "../utils/projectAsks";
 import { component$, useSignal, useVisibleTask$, type Signal, type QRL, $, useTask$ } from '@builder.io/qwik';
-import { FirstTime } from "./project/FirstTime";
 import ProjectControls, { type ProjectControlsProps } from "./ProjectControls";
 import { anchorTop, atRest, moveList, restingTop } from "../utils/viewFollow";
 import type { AgentPermissionMode } from '../utils/agentPermissions';
@@ -270,6 +269,7 @@ export default component$<ChatContainerProps>((props) => {
           contextCeiling={props.contextCeiling}
           onAttachFiles$={props.onAttachFiles$}
           onOpenFolder$={props.onOpenFolder$}
+          projectFolder={props.projectControls?.folder ?? undefined}
           carry={props.carry}
           onCarryChanged$={props.onCarryChanged$}
           onToolsPermission$={props.onToolsPermission$}
@@ -352,11 +352,6 @@ export default component$<ChatContainerProps>((props) => {
                   props.onPermissionRespond$!(props.pendingPermission!.requestId, decision, next))
               }
             />
-          </div>
-        )}
-        {props.projectControls?.folder && !messages.length && !props.isLoading && (
-          <div class="mx-auto w-full max-w-4xl">
-            <FirstTime folder={props.projectControls.folder} />
           </div>
         )}
         <ChatInputBar
