@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ask, invoke, lastReply, resetAiModels, shot, waitForChat } from "./_helpers";
+import { ask, invoke, lastReply, resetAiModels, shot, shotDark, waitForChat } from "./_helpers";
 
 const LEAF = `fruit-list-${Date.now().toString(36)}`;
 const FOLDER = resolve(import.meta.dirname ?? ".", `../../profile/for-copies/${LEAF}`);
@@ -128,6 +128,7 @@ describe("work on a copy", () => {
     expect(await says("copy-says")).toBe("1 file changed here. Your own file is as it was.");
     expect(await says("copy-file")).toContain("fruit.txt");
     await shot("project-copy-card");
+    await shotDark("project-copy-card-dark");
     const made = readFileSync(resolve(copy.folder, "fruit.txt"), "utf8");
     await click("copy-bring-in");
     await browser.waitUntil(async () => readFileSync(at("fruit.txt"), "utf8") === made, { timeout: 20_000, timeoutMsg: "the change was not brought in" });
@@ -159,6 +160,7 @@ describe("work on a copy", () => {
     expect(await says("copy-file")).toContain("Changed in both");
     expect(readFileSync(at("fruit.txt"), "utf8")).toBe(mine);
     await shot("project-copy-both");
+    await shotDark("project-copy-both-dark");
     await click("copy-not-now");
     await stage("waiting");
     expect(readFileSync(at("fruit.txt"), "utf8")).toBe(mine);

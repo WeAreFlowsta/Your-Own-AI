@@ -2535,14 +2535,14 @@ export default component$(() => {
     end.scrollIntoView({ behavior, block: "end" });
   });
 
-  const handleNewQuestion = $(() => {
+  const handleNewQuestion = $(async () => {
     queuedMessage.value = null; // it belonged to the conversation being left
     // An open still reading its records (a slow read can take seconds) must
     // not finish onto the new page: New outranks it (10-22: a page that
     // mounted twice started two reads; the second landed after New and put
     // the conversation just left back on screen, its question doubled).
     resumeGeneration.value++;
-    resetChat();
+    const cleared = resetChat();
     input.value = "";
     selectedAction.value = null;
     sidePanelContent.value = null;
@@ -2552,6 +2552,9 @@ export default component$(() => {
     // fresh agent session in the same folder. (Process restart for now -
     // the generation guard makes it safe; session-in-place later.) A tools
     // session simply ends - the next tool-carrying turn starts a fresh one.
+    // AWAITED: the folder opens in the copy of the conversation on the page,
+    // so the one just left must be off it first.
+    await cleared;
     if (agentState.mode === "tools") closeFolder$();
     else if (agentState.folderPath) openFolder$(agentState.folderPath);
   });

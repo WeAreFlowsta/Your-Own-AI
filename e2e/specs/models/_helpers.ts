@@ -220,3 +220,19 @@ export async function askToRun(command: string, until: () => Promise<boolean>, a
   }
   return 0;
 }
+
+/** The same picture in the dark theme, once its fade is over. Back to light after. */
+export const shotDark = async (name: string) => {
+  const theme = (t: "dark" | "light") => browser.execute((t) => {
+    for (const el of [document.documentElement, document.body]) {
+      el.classList.remove("theme-light", "theme-dark");
+      el.classList.add(`theme-${t}`);
+      el.classList.toggle("dark", t === "dark");
+    }
+  }, t);
+  await theme("dark");
+  await browser.pause(400);
+  await shot(name);
+  await theme("light");
+  await browser.pause(400);
+};

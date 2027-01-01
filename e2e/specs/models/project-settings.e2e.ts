@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ask, invoke, lastReply, resetAiModels, waitForChat, shot } from "./_helpers";
+import { ask, invoke, lastReply, resetAiModels, waitForChat, shot, shotDark } from "./_helpers";
 
 const LEAF = `recipe-site-${Date.now().toString(36)}`;
 const FOLDER = resolve(import.meta.dirname ?? ".", `../../profile/for-settings/${LEAF}`);
@@ -219,6 +219,7 @@ describe("a project's settings and instructions", () => {
     await browser.waitUntil(async () => !(await browser.execute(() => document.body.innerText.includes("Loading your AIs"))), { timeout: 30_000, timeoutMsg: "the loading screen stayed" });
     await browser.execute(() => document.getElementById("settings-projects")?.scrollIntoView());
     await shot("settings-projects");
+    await shotDark("settings-projects-dark");
     await invoke("set_project_choice", { project, choice: "name", value: null });
     for (const row of await $$('[data-testid="settings-project"]')) {
       if ((await row.getText()).includes(LEAF)) {

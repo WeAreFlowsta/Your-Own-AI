@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ask, invoke, lastReply, resetAiModels, shot, waitForChat } from "./_helpers";
+import { ask, invoke, lastReply, resetAiModels, shot, shotDark, waitForChat } from "./_helpers";
 
 const FOLDER = resolve(import.meta.dirname ?? ".", `../../profile/changes-${Date.now().toString(36)}`);
 const HELPER = process.env.YOAI_E2E_HELPER || resolve(homedir(), ".local/share/com.solar.yourowai/build/your-own-ai-build");
@@ -126,17 +126,7 @@ describe("what changed in a project, and who did it", () => {
     expect(await says("export-change")).toContain("all 2 files of this change");
     await shot("file-changes-export");
     await click("export-change-cancel");
-    const theme = (t: "dark" | "light") => browser.execute((t) => {
-      for (const el of [document.documentElement, document.body]) {
-        el.classList.remove("theme-light", "theme-dark");
-        el.classList.add(`theme-${t}`);
-        el.classList.toggle("dark", t === "dark");
-      }
-    }, t);
-    await theme("dark");
-    await browser.pause(400);
-    await shot("file-changes-dark");
-    await theme("light");
+    await shotDark("file-changes-dark");
     await click("change-open-conversation");
     await browser.waitUntil(async () => ((await browser.execute(() => document.body.innerText)) as string).includes("cp fruit.txt copied.txt"), { timeout: 60_000, timeoutMsg: "the conversation did not open" });
   });
