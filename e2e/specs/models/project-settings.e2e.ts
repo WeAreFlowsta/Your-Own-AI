@@ -119,8 +119,16 @@ describe("a project's settings and instructions", () => {
     const command = await q("project-check-command");
     await command.waitForDisplayed({ timeout: 15_000, timeoutMsg: "no check row for a folder with a check script" });
     expect(await command.getValue()).toBe("npm run --silent check");
-    await command.setValue("echo checked >> checked.txt");
-    await browser.keys("Enter");
+    // Cleared and left, the one the app found is back; written over, the new one is kept.
+    const write = (words: string) => browser.execute((w: string) => {
+      const el = document.querySelector('[data-testid="project-check-command"]') as HTMLInputElement;
+      el.focus();
+      el.value = w;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }, words);
+    await write("");
+    await browser.waitUntil(async () => (await command.getValue()) === "npm run --silent check", { timeout: 10_000, timeoutMsg: "an emptied command did not come back" });
+    await write("echo checked >> checked.txt");
     const kept = () => invoke<{ choices: { check?: { on: boolean; command?: string } } }>("project_setup", { folder: FOLDER, fresh: false });
     await browser.waitUntil(async () => (await kept()).choices.check?.command === "echo checked >> checked.txt", { timeout: 60_000, timeoutMsg: "the command was not kept" });
     await shot("project-settings-check");

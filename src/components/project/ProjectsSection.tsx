@@ -40,7 +40,8 @@ export const ProjectsSection = component$<Props>(({ openFolder, level, onLevel$ 
     s.here = recent.filter((_, i) => there[i]);
     s.elsewhere = await projectsElsewhere(s.here);
     s.read = true;
-  });
+    // With the page, not when it is scrolled to: nothing moves under the eye.
+  }, { strategy: "document-ready" });
 
   const choose = $(async (p: ProjectElsewhere) => {
     s.trouble = "";
