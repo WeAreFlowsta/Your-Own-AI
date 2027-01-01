@@ -47,8 +47,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Review changes**, on a finished reply that changed files. A model reads
   the changes without being able to change anything, goes through your
   project instructions one by one, and lists what was not followed and any
-  mistakes, with "Fix these". Work done entirely on your own hardware is
-  reviewed there too, unless you choose an online model for it.
+  mistakes, with "Fix these". The check runs on your computer, also when an
+  online model did the work. It goes online only when you choose an online
+  model for it, or say yes when nothing on your computer can do it.
 - **Changes**, in the project's menu. Each file says which AI changed it last
   and when, or that it was changed since, deleted or undone. One file shows
   all its changes, newest first: what you asked, with the way back to that

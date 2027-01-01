@@ -20,7 +20,7 @@ import { useAgentSession, readRecentFolders, resolveBinaryPath } from "../../hoo
 import { instructionsGiven, projectName } from "../../utils/projectInstructions";
 import { chooseProjectFolder, conversationProject } from "../../utils/projectFolder";
 import { copyPlace, type BroughtNote, type WorkCopy } from "../../utils/projectCopy";
-import { REVIEW_ASK_EVENT, REVIEW_FIX_EVENT, startReview } from "../../utils/review";
+import { REVIEW_ASK_EVENT, REVIEW_FIX_EVENT, startReview, type ReviewAsk } from "../../utils/review";
 import { permissionModeForTools, setPermissionModeForTools, type AgentPermissionMode } from "../../utils/agentPermissions";
 import { ConversationsDrawer } from "../../components/ConversationsDrawer";
 import { useTurns } from "../../contexts/TurnsContext";
@@ -2455,7 +2455,8 @@ export default component$(() => {
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(({ cleanup }) => {
     const askFor = (e: Event) => {
-      const at = chatState.messages.findIndex((m) => m.id === (e as CustomEvent<string>).detail);
+      const { id, online } = (e as CustomEvent<ReviewAsk>).detail;
+      const at = chatState.messages.findIndex((m) => m.id === id);
       const m = chatState.messages[at];
       const folder = agentState.folderPath;
       const ai = selectedAi.value.aiConfig?.id;
@@ -2464,7 +2465,7 @@ export default component$(() => {
       uiLog(`[review] asked for on ${m.id.slice(0, 8)}, done by ${m.servedBy ?? "-"}`);
       const agentKey = selectedAi.value.aiConfig?.agentPubKey;
       const conversation = chatState.conversationHash;
-      void startReview(m.id, { folder, ai, promptIndex: m.promptIndex, asked: asked?.role === "user" ? asked.content : "", did: m.servedBy ?? "" }).then(async (review) => {
+      void startReview(m.id, { folder, ai, promptIndex: m.promptIndex, asked: asked?.role === "user" ? asked.content : "", did: m.servedBy ?? "", online }).then(async (review) => {
         // Kept with the reply, also when this page shows another conversation by now.
         const reply = chatState.messages.find((x) => x.id === m.id)?.transcriptHash ?? getTurn(m.id)?.assistant.transcriptHash ?? m.transcriptHash;
         if (!review || !agentKey || !conversation || !reply) return;

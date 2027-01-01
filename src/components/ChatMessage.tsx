@@ -1841,7 +1841,7 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                   onUndo$={props.onUndoTurn$ && typeof props.message.promptIndex === "number" ? $(() => props.onUndoTurn$!(props.message.id)) : undefined}
                   onReview$={
                     projectTurn && typeof props.message.promptIndex === "number"
-                      ? $(() => { window.dispatchEvent(new CustomEvent(REVIEW_ASK_EVENT, { detail: props.message.id })); })
+                      ? $(() => { window.dispatchEvent(new CustomEvent(REVIEW_ASK_EVENT, { detail: { id: props.message.id } })); })
                       : undefined
                   }
                 />
