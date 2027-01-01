@@ -204,6 +204,7 @@ export async function loadConversationMessages(
       servedBy: e.model || undefined,
       routingReason: e.routing_reason || undefined,
       stopped: e.stopped || undefined,
+      ranOut: e.ran_out || undefined,
       routingTask: e.routing_task || undefined,
       given: e.given || undefined,
       givenLine: e.given_line || undefined,

@@ -104,6 +104,8 @@ export async function recordMessage(
     provider_fingerprint?: string;
     /** The user stopped the reply; content is as far as it got. */
     stopped?: boolean;
+    /** The reply ran out of room before it was finished. */
+    ran_out?: boolean;
     /** What memory gave the reply (the search's report, pointers). */
     given?: Record<string, unknown>;
   },

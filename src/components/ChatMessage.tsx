@@ -1834,6 +1834,11 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                   Stopped here - kept in your records as far as it got.
                 </p>
               )}
+              {props.message.ranOut && !props.message.stopped && (
+                <p class="mt-1 pl-0 md:pl-10 lg:pl-10 text-xs text-[var(--text-muted)]" data-testid="reply-ran-out">
+                  This reply ran out of room before it was finished. Ask for the rest in smaller parts.
+                </p>
+              )}
               {props.message.agentTurn && !props.message.isLoading && (props.message.undone || props.isLast) && changedIn(props.message.agentLog ?? []).files > 0 && (
                 <TurnChanges
                   messageId={props.message.id}

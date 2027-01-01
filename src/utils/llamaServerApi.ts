@@ -34,6 +34,8 @@ export type StreamChunk =
   | { type: 'text'; content: string }
   | { type: 'usage'; data: StreamUsageData }
   | { type: 'sources'; data: StreamSource[] }
+  /** The reply reached its length limit, or the context is full. */
+  | { type: 'cut' }
   | { type: 'status'; content: string }
   /** Live web-search progress from a search model ("Searching the web (3)...",
    *  'Searched "..."') - status-line only, never touches loading state. */
@@ -194,6 +196,11 @@ export class LlamaServerAPI {
       chunks.push({ type: 'sources', data: event.payload as StreamSource[] });
     });
 
+    const unlistenCut = await listen(`chat-stream-cut-${requestId}`, () => {
+      chunks.push({ type: 'cut' });
+      trace('the reply reached its length limit');
+    });
+
     const unlistenSearch = await listen(`chat-stream-search-${requestId}`, (event: any) => {
       chunks.push({ type: 'search_status', content: event.payload.chunk });
     });
@@ -293,6 +300,7 @@ export class LlamaServerAPI {
       unlistenChunk();
       unlistenUsage();
       unlistenSources();
+      unlistenCut();
       unlistenSearch();
       unlistenError();
       _signal?.removeEventListener('abort', stopThisReply);

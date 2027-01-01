@@ -102,6 +102,8 @@ pub struct TranscriptEntryInfo {
     pub routing_task: Option<String>,
     /// The user stopped this reply; content is as far as it got.
     pub stopped: Option<bool>,
+    /// The reply ran out of room before it was finished.
+    pub ran_out: Option<bool>,
     /// What memory gave the reply (None for replies from before it was
     /// recorded, and for the person's own messages).
     pub given: Option<crate::memory_block::GivenRecord>,
@@ -367,6 +369,9 @@ pub struct Provenance {
     /// The user stopped this reply; content is as far as it got.
     #[serde(default)]
     pub stopped: Option<bool>,
+    /// The reply ran out of room before it was finished.
+    #[serde(default)]
+    pub ran_out: Option<bool>,
     /// What memory gave the reply: the search's report and pointers to the
     /// exchanges, never their text.
     #[serde(default)]
@@ -416,6 +421,9 @@ struct MessagePlain {
     /// The user stopped this reply; content is as far as it got.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<bool>,
+    /// The reply ran out of room before it was finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_out: Option<bool>,
     /// What memory gave the reply. Like the fields above it lives in the
     /// encrypted plaintext only: no DNA change, old entries read back None.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -783,6 +791,7 @@ pub async fn record_transcript_entry(
         routing_reason: prov.routing_reason,
         routing_task: prov.routing_task,
         stopped: prov.stopped,
+        ran_out: prov.ran_out,
         given: prov.given,
         health,
         agent_log,
@@ -2079,6 +2088,7 @@ fn entry_info(hash: String, e: MessagePlain) -> TranscriptEntryInfo {
         routing_reason: e.routing_reason,
         routing_task: e.routing_task,
         stopped: e.stopped,
+        ran_out: e.ran_out,
         given_line,
         given: e.given,
         health: e.health,
@@ -2734,6 +2744,7 @@ mod size_guard_tests {
             routing_reason: None,
             routing_task: None,
             stopped: None,
+            ran_out: None,
             given: None,
             health: None,
             agent_log: log,
@@ -2836,7 +2847,7 @@ pub(crate) fn test_entry(hash: &str, sequence: u32, timestamp: i64) -> Transcrip
         hash: hash.into(), role: "user".into(), content: String::new(), sequence, timestamp,
         model: String::new(), model_hash: None, provider_fingerprint: None, thinking: None, tokens: None,
         sources: None, system_prompt: None, mode: None, attachments: None, images: None, grounded: None, review: None,
-        library: None, runtime: None, routing_reason: None, routing_task: None, stopped: None, given: None, given_line: None, health: None,
+        library: None, runtime: None, routing_reason: None, routing_task: None, stopped: None, ran_out: None, given: None, given_line: None, health: None,
         agent_log: None, folder_path: None, kept: Vec::new(),
     }
 }
