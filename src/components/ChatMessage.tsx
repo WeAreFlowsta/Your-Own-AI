@@ -1838,7 +1838,7 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                 <TurnChanges
                   messageId={props.message.id}
                   undone={!!props.message.undone}
-                  onUndo$={props.onUndoTurn$ ? $(() => props.onUndoTurn$!(props.message.id)) : undefined}
+                  onUndo$={props.onUndoTurn$ && typeof props.message.promptIndex === "number" ? $(() => props.onUndoTurn$!(props.message.id)) : undefined}
                   onReview$={
                     projectTurn && typeof props.message.promptIndex === "number"
                       ? $(() => { window.dispatchEvent(new CustomEvent(REVIEW_ASK_EVENT, { detail: props.message.id })); })

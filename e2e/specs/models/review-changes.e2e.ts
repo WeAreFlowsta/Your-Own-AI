@@ -91,6 +91,11 @@ describe("another model checks what a turn changed", () => {
     console.log(`e2e: the review | ${card.replace(/\n+/g, " | ")}`);
     await browser.execute(() => document.querySelector('[data-testid="review-card"]')?.scrollIntoView({ block: "center" }));
     await shot("review-result");
+    console.log(`e2e: gap | ${await browser.execute(() => {
+      const say = (e: Element | null) => { if (!e) return "-"; const r = e.getBoundingClientRect(), c = getComputedStyle(e); return `${e.tagName} ${Math.round(r.top)}-${Math.round(r.bottom)} m ${c.marginTop} ${c.marginBottom} ${c.display} ${c.position}`; };
+      const card = document.querySelector('[data-testid="review-card"]');
+      return [say(document.querySelector('[data-testid="turn-changes"]')), say(card), say(card?.parentElement ?? null), (card?.parentElement?.className ?? "").slice(0, 120)].join(" | ");
+    })}`);
     const look = (to: string) =>
       browser.execute((t: string) => {
         for (const el of [document.documentElement, document.body]) {
@@ -127,7 +132,9 @@ describe("another model checks what a turn changed", () => {
     await click("conversation-open");
     await browser.waitUntil(async () => (await text("review-folded")).includes(title), { timeout: 120_000, interval: 1_000, timeoutMsg: "the result did not come back with the conversation" });
     await click("review-folded");
-    expect(await text("review-by")).toMatch(/^Checked by /);
+    expect(await text("review-by")).toMatch(/^Checked against AGENTS\.md by /);
+    // The session that made the changes is gone: nothing that needs it is offered.
+    expect(await (await q("turn-changes")).isExisting()).toBe(false);
     await shot("review-reopened");
   });
 });
