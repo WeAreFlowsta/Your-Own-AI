@@ -13,10 +13,13 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// Above this a file is known by its size and time alone.
+/// Above this a file is known by its size and by samples of it alone.
 const READ_AT_MOST: u64 = 50 * 1024 * 1024;
 /// Above this many the look says it is not complete.
 const FILES_AT_MOST: usize = 50_000;
+/// So many samples of a large file, each this long.
+const SAMPLES: u64 = 16;
+const SAMPLE: usize = 64 * 1024;
 /// A file changed this close to a look may change again within the same
 /// tick of a coarse clock: it is read again next time.
 const SAME_TICK: Duration = Duration::from_secs(2);
@@ -30,7 +33,9 @@ const OWN_FILE: &str = ".your-own-ai/project.json";
 struct Seen {
     size: u64,
     time: Option<SystemTime>,
-    /// SHA-256 of the bytes, as hex; `size:<n>` for one too large to read.
+    /// SHA-256 of the bytes, as hex; `size:<n>:<samples>` for one too large
+    /// to read whole. Its time is no part of it: a file that was only
+    /// copied or checked out again is not a changed one.
     print: String,
 }
 
@@ -110,7 +115,14 @@ fn print_of(at: &Path, meta: &std::fs::Metadata) -> std::io::Result<String> {
         return Ok(hex::encode(Sha256::digest(std::fs::read_link(at)?.to_string_lossy().as_bytes())));
     }
     if meta.len() > READ_AT_MOST {
-        return Ok(format!("size:{}", meta.len()));
+        use std::io::{Seek as _, SeekFrom};
+        let (mut file, mut sum, mut part) = (std::fs::File::open(at)?, Sha256::new(), vec![0u8; SAMPLE]);
+        for n in 0..SAMPLES {
+            file.seek(SeekFrom::Start((meta.len() - SAMPLE as u64) * n / (SAMPLES - 1)))?;
+            file.read_exact(&mut part)?;
+            sum.update(&part);
+        }
+        return Ok(format!("size:{}:{}", meta.len(), &hex::encode(sum.finalize())[..16]));
     }
     let (mut file, mut sum, mut part) = (std::fs::File::open(at)?, Sha256::new(), vec![0u8; 64 * 1024]);
     loop {
@@ -183,16 +195,34 @@ pub(crate) fn look(folder: &Path, known: Option<&Look>) -> Look {
     Look { top, files, complete, at }
 }
 
-/// What differs between two looks at the same project, by path.
+/// Does this file say what git leaves out?
+fn sets_what_is_ignored(path: &str) -> bool {
+    path.rsplit('/').next() == Some(".gitignore")
+}
+
+/// What differs between two looks at the same project, by path. A file that
+/// is only ignored by git from now on was not deleted, and one that is not
+/// ignored any more was not made.
 pub(crate) fn moved(before: &Look, after: &Look) -> Vec<Moved> {
     let print = |look: &Look, path: &str| look.files.get(path).map(|s| s.print.clone());
     let mut paths: Vec<&String> = before.files.keys().chain(after.files.keys()).collect();
     paths.sort();
     paths.dedup();
+    let other_rules = paths.iter().any(|p| sets_what_is_ignored(p) && print(before, p) != print(after, p));
+    let older = |path: &str| {
+        let made = after.top.join(path).symlink_metadata().and_then(|m| m.created());
+        made.is_ok_and(|t| t + SAME_TICK < before.at)
+    };
     paths
         .into_iter()
         .filter_map(|path| {
-            let (was, now) = (print(before, path), print(after, path));
+            let (was, mut now) = (print(before, path), print(after, path));
+            if now.is_none() {
+                now = print_now(&after.top, path);
+            }
+            if was.is_none() && other_rules && older(path) {
+                return None;
+            }
             (was != now).then(|| Moved { path: path.clone(), was, now })
         })
         .collect()
@@ -279,6 +309,49 @@ mod tests {
         f.write(".env", "KEY=2");
         f.write("docs/a b ü.md", "hello");
         assert_eq!(names(&moved(&before, &look(&f.0.join("app"), Some(&before)))), [("docs/a b ü.md", false, true)]);
+    }
+
+    #[test]
+    fn a_file_git_ignores_from_now_on_was_not_deleted_and_the_other_way_round() {
+        let f = Folder::new();
+        git(&f.0, &["init", "-q"]).unwrap();
+        f.write(".gitignore", "old.log\n");
+        f.write("old.log", "a");
+        f.write("new.log", "b");
+        f.write("both.log", "c");
+        let mut before = look(&f.0, None);
+        f.write(".gitignore", "new.log\nboth.log\n");
+        f.write("both.log", "d");
+        // As if the file had been there for long.
+        before.at = SystemTime::now() + Duration::from_secs(60);
+        let all = moved(&before, &look(&f.0, Some(&before)));
+        let can_tell = f.0.join("old.log").metadata().unwrap().created().is_ok();
+        let mut want = vec![(".gitignore", true, true), ("both.log", true, true)];
+        if !can_tell {
+            want.push(("old.log", false, true));
+        }
+        assert_eq!(names(&all), want);
+        // Really gone is gone, whatever the rules say.
+        std::fs::remove_file(f.0.join("new.log")).unwrap();
+        assert!(names(&moved(&before, &look(&f.0, Some(&before)))).contains(&("new.log", true, false)));
+    }
+
+    #[test]
+    fn a_large_file_is_known_by_size_and_samples_not_by_its_time() {
+        use std::io::{Seek as _, SeekFrom, Write as _};
+        let f = Folder::new();
+        f.write("film.bin", "");
+        let at = f.0.join("film.bin");
+        let file = std::fs::File::options().write(true).open(&at).unwrap();
+        file.set_len(READ_AT_MOST + 1).unwrap();
+        let first = print_now(&f.0, "film.bin").unwrap();
+        assert!(first.starts_with(&format!("size:{}:", READ_AT_MOST + 1)));
+        file.set_modified(SystemTime::now() - Duration::from_secs(900)).unwrap();
+        assert_eq!(print_now(&f.0, "film.bin").unwrap(), first);
+        let mut file = file;
+        file.seek(SeekFrom::End(-3)).unwrap();
+        file.write_all(b"end").unwrap();
+        assert_ne!(print_now(&f.0, "film.bin").unwrap(), first);
     }
 
     #[test]

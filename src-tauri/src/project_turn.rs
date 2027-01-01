@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +22,8 @@ struct Looks {
     folder: PathBuf,
     newest: Option<Arc<Look>>,
     start: Option<Arc<Look>>,
+    /// When the turn began.
+    began: SystemTime,
 }
 static LOOKS: Mutex<Option<Looks>> = Mutex::new(None);
 
@@ -42,7 +44,7 @@ fn look_again(folder: &Path) -> Arc<Look> {
 /// A session opened in this folder (the copy, when it works in one).
 /// `None`: one that is not a project's.
 pub(crate) fn session_began(folder: Option<&Path>) {
-    *looks() = folder.map(|f| Looks { folder: f.to_path_buf(), newest: None, start: None });
+    *looks() = folder.map(|f| Looks { folder: f.to_path_buf(), newest: None, start: None, began: SystemTime::now() });
     if let Some(folder) = folder.map(Path::to_path_buf) {
         std::thread::spawn(move || {
             let began = std::time::Instant::now();
@@ -55,7 +57,7 @@ pub(crate) fn session_began(folder: Option<&Path>) {
 /// A prompt is about to go out: how the files are now.
 pub(crate) async fn turn_began() {
     let Some(folder) = looks().as_mut().map(|l| {
-        l.start = None;
+        (l.start, l.began) = (None, SystemTime::now());
         l.folder.clone()
     }) else {
         return;
@@ -84,7 +86,9 @@ pub struct Edited {
 pub struct FileChange {
     #[serde(flatten)]
     file: Moved,
-    /// "edited": a step named it. "during": it changed while the AI worked.
+    /// "edited": a step named it as the one it edits. "command": a command
+    /// the AI ran names it. "during": it changed while the AI worked, and
+    /// nothing says by whom.
     how: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     lines: Option<(u32, u32)>,
@@ -96,6 +100,14 @@ pub struct Given {
     print: String,
     /// How many single instructions it holds.
     count: usize,
+}
+
+/// The project's own check, run after the work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Checked {
+    command: String,
+    /// "passed", "failed", or "slow": stopped at its time limit.
+    status: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -113,16 +125,63 @@ pub struct TurnRecord {
     /// False: how the files were before this turn is not known.
     start: bool,
     complete: bool,
+    /// The folder the paths start from, as this computer has it.
+    top: String,
     files: Vec<FileChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check: Option<Checked>,
     instructions: Vec<Given>,
 }
 
-fn record_files(start: Option<&Look>, now: &Look, edited: &[Edited]) -> (Vec<FileChange>, bool) {
-    let inside = |path: &str| -> Option<String> {
-        let at = Path::new(path);
-        let rest = if at.is_absolute() { at.strip_prefix(&now.top).ok()? } else { at };
-        Some(rest.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))
+/// A path a step or a command has, as one from the project's top on.
+/// `folder`: where the session works, which can be a folder inside the
+/// project, or a link to it.
+fn from_top(path: &Path, folder: &Path, top: &Path) -> Option<String> {
+    let whole = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let (real_folder, real_top) = (whole(folder), whole(top));
+    let below = |rest: &Path| real_folder.strip_prefix(&real_top).ok().map(|f| f.join(rest));
+    let rest = if path.is_absolute() {
+        match path.strip_prefix(folder).or_else(|_| path.strip_prefix(&real_folder)) {
+            Ok(rest) => below(rest)?,
+            Err(_) => path.strip_prefix(top).or_else(|_| path.strip_prefix(&real_top)).ok()?.to_path_buf(),
+        }
+    } else {
+        below(path)?
     };
+    let mut parts: Vec<String> = Vec::new();
+    for part in rest.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => _ = parts.pop()?,
+            part => parts.push(part.as_os_str().to_string_lossy().into_owned()),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The files among `changed` that a command names. A bare name counts for a
+/// file in a folder only when no other changed file has it.
+fn named_by<'a>(command: &str, changed: &[&'a str], folder: &Path, top: &Path) -> Vec<&'a str> {
+    let between = |c: char| c.is_whitespace() || "'\"`;|&<>()=,".contains(c);
+    let mut out = Vec::new();
+    for word in command.split(between).filter(|w| !w.is_empty() && !w.starts_with('-')) {
+        let word = word.replace('\\', "/");
+        let exact = from_top(Path::new(&word), folder, top);
+        if let Some(path) = changed.iter().find(|c| exact.as_deref() == Some(**c)) {
+            out.push(*path);
+            continue;
+        }
+        let tail = format!("/{}", word.trim_start_matches("./"));
+        let mut like = changed.iter().filter(|c| c.ends_with(&tail));
+        if let (Some(path), None) = (like.next(), like.next()) {
+            out.push(*path);
+        }
+    }
+    out
+}
+
+fn record_files(start: Option<&Look>, now: &Look, folder: &Path, edited: &[Edited], commands: &[String]) -> (Vec<FileChange>, bool) {
+    let inside = |path: &str| from_top(Path::new(path), folder, &now.top);
     let named: Vec<(String, &Edited)> = edited.iter().filter_map(|e| Some((inside(&e.path)?, e))).collect();
     let lines_of = |path: &str| {
         let mine = named.iter().filter(|(p, _)| p == path).map(|(_, e)| (e.added, e.removed));
@@ -142,11 +201,14 @@ fn record_files(start: Option<&Look>, now: &Look, edited: &[Edited]) -> (Vec<Fil
         }
     };
     let whole = all.len() <= FILES_IN_A_RECORD;
+    let changed: Vec<String> = all.iter().map(|m| m.path.clone()).collect();
+    let changed: Vec<&str> = changed.iter().map(String::as_str).collect();
+    let by_commands: std::collections::HashSet<&str> = commands.iter().flat_map(|c| named_by(c, &changed, folder, &now.top)).collect();
     let mut files: Vec<FileChange> = all
         .into_iter()
         .map(|file| {
             let by_a_step = named.iter().any(|(p, _)| *p == file.path);
-            FileChange { lines: lines_of(&file.path), how: if by_a_step { "edited" } else { "during" }, file }
+            FileChange { lines: lines_of(&file.path), how: if by_a_step { "edited" } else if by_commands.contains(file.path.as_str()) { "command" } else { "during" }, file }
         })
         .collect();
     // What a step named is kept first when not all of it is.
@@ -157,16 +219,41 @@ fn record_files(start: Option<&Look>, now: &Look, edited: &[Edited]) -> (Vec<Fil
     (files, whole)
 }
 
-/// The turn ended: what it changed, for its record. None: no project is open.
+/// The check counts for this turn when it ran in it, and after the last
+/// change to what the turn changed.
+fn check_after(last: crate::checks::ChecksResult, began: SystemTime, top: &Path, files: &[FileChange]) -> Option<Checked> {
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(last.at);
+    // Its time has whole seconds.
+    let ends = at + Duration::from_secs(1);
+    if !matches!(last.status.as_str(), "passed" | "failed" | "slow") || ends < began {
+        return None;
+    }
+    let changed_later = files.iter().filter_map(|f| top.join(&f.file.path).symlink_metadata().ok()?.modified().ok()).any(|t| t > ends);
+    (!changed_later).then_some(Checked { command: last.command, status: last.status })
+}
+
+/// The turn ended: what it changed, for its record. None: no project is
+/// open. `commands`: those the AI ran that can change a file.
 #[tauri::command]
-pub async fn project_turn_changed(app: tauri::AppHandle, edited: Vec<Edited>, ai: Option<String>, ai_name: String) -> Result<Option<TurnRecord>, String> {
+pub async fn project_turn_changed(app: tauri::AppHandle, edited: Vec<Edited>, commands: Vec<String>, ai: Option<String>, ai_name: String) -> Result<Option<TurnRecord>, String> {
     use tauri::Manager;
     let copy = app.state::<crate::agent_bridge::AgentBridgeState>().copy_id().await;
+    let at = looks().as_ref().map(|l| l.folder.to_string_lossy().into_owned());
+    let last = match at {
+        Some(folder) => crate::checks::project_checks_last(app.clone(), folder).await.ok().flatten(),
+        None => None,
+    };
     tokio::task::spawn_blocking(move || {
-        let Some((folder, start)) = looks().as_mut().map(|l| (l.folder.clone(), l.start.take())) else { return Ok(None) };
+        let Some((folder, start, turn_began)) = looks().as_mut().map(|l| (l.folder.clone(), l.start.take(), l.began)) else { return Ok(None) };
         let began = std::time::Instant::now();
         let now = look_again(&folder);
-        let (files, whole) = record_files(start.as_deref(), &now, &edited);
+        // A message sent while the AI works ends this record and not the
+        // work: what follows is compared with how the files are here.
+        if let Some(l) = looks().as_mut().filter(|l| l.folder == folder) {
+            (l.start, l.began) = (Some(now.clone()), SystemTime::now());
+        }
+        let (files, whole) = record_files(start.as_deref(), &now, &folder, &edited, &commands);
+        let check = last.and_then(|c| check_after(c, turn_began, &now.top, &files));
         log::info!("[changes] a turn: {} files, {} of them by a step; looked at in {} ms", files.len(), files.iter().filter(|f| f.how == "edited").count(), began.elapsed().as_millis());
         let instructions = crate::project_told::given().into_iter().map(|(name, text)| Given { print: crate::project_look::print_text(&text), count: crate::project_instructions::count_in(&text), name }).collect();
         Ok(Some(TurnRecord {
@@ -177,7 +264,9 @@ pub async fn project_turn_changed(app: tauri::AppHandle, edited: Vec<Edited>, ai
             copy,
             start: start.is_some(),
             complete: whole && now.complete && start.as_ref().is_none_or(|s| s.complete),
+            top: now.top.to_string_lossy().into_owned(),
             files,
+            check,
             instructions,
         }))
     })
@@ -208,20 +297,59 @@ mod tests {
         let home = top.join("src/home.txt").to_string_lossy().into_owned();
         // Edited twice, and one that was named and not changed in the end.
         let edited = [edit(home.clone(), Some((3, 1))), edit("src/home.txt".into(), Some((1, 0))), edit("src/same.txt".into(), None), edit("/elsewhere/x.txt".into(), None)];
-        let (files, whole) = record_files(Some(&start), &now, &edited);
+        let (files, whole) = record_files(Some(&start), &now, &top, &edited, &["rm old.txt".into()]);
         assert!(whole);
         let short: Vec<_> = files.iter().map(|f| (f.file.path.as_str(), f.how, f.lines, f.file.was.is_some(), f.file.now.is_some())).collect();
         assert_eq!(short, [
             ("made-by-command.txt", "during", None, false, true),
-            ("old.txt", "during", None, true, false),
+            ("old.txt", "command", None, true, false),
             ("src/home.txt", "edited", Some((4, 1)), true, true),
         ]);
         // The start is not known: only what a step named, as it is now.
-        let (files, _) = record_files(None, &now, &[edit(home, Some((3, 1)))]);
+        let (files, _) = record_files(None, &now, &top, &[edit(home, Some((3, 1)))], &[]);
         assert_eq!(files.len(), 1);
         assert!(files[0].file.was.is_none() && files[0].file.now.is_some());
         let kept = serde_json::to_value(&files[0]).unwrap();
         assert_eq!((kept["path"].as_str(), kept["how"].as_str()), (Some("src/home.txt"), Some("edited")));
+        // Opened in a folder inside the project, a step's own short path
+        // starts there, and the record's from the top.
+        let (files, _) = record_files(Some(&start), &now, &top.join("src"), &[edit("home.txt".into(), None)], &[]);
+        assert!(files.iter().any(|f| f.file.path == "src/home.txt" && f.how == "edited"));
+        let _ = std::fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_command_is_named_for_a_file_only_when_it_names_that_file() {
+        let (top, folder) = (Path::new("/p"), Path::new("/p"));
+        let changed = ["README.md", "docs/README.md", "src/app.css", "src/a.ts", "lib/a.ts"];
+        let by = |command: &str| named_by(command, &changed, folder, top);
+        assert_eq!(by("cp docs/README.md README.md"), ["docs/README.md", "README.md"]);
+        assert_eq!(by("sed -i 's/a/b/' ./README.md"), ["README.md"]);
+        assert_eq!(by("rm '/p/src/app.css'"), ["src/app.css"]);
+        assert_eq!(by("cd src && touch app.css"), ["src/app.css"]);
+        assert_eq!(by("echo hi >README.md"), ["README.md"]);
+        // Two files have that name: nothing says which.
+        assert_eq!(by("cd src && touch a.ts"), Vec::<&str>::new());
+        assert_eq!(by("npm run format"), Vec::<&str>::new());
+        assert_eq!(by("rm /elsewhere/README.md.bak ../README.md"), Vec::<&str>::new());
+        assert_eq!(named_by("touch app.css", &changed, Path::new("/p/src"), top), ["src/app.css"]);
+    }
+
+    #[test]
+    fn a_check_counts_only_when_it_ran_in_the_turn_and_after_its_last_change() {
+        let top = std::env::temp_dir().join(format!("yoai-check-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&top).unwrap();
+        std::fs::write(top.join("a.txt"), "x").unwrap();
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
+        let ran = |status: &str, at: u64| crate::checks::ChecksResult { folder: String::new(), status: status.into(), command: "npm test".into(), summary: String::new(), at };
+        let files = [FileChange { file: Moved { path: "a.txt".into(), was: None, now: Some("x".into()) }, how: "edited", lines: None }];
+        let began = SystemTime::now() - Duration::from_secs(60);
+        let says = |r| check_after(r, began, &top, &files).map(|c| c.status);
+        assert_eq!(says(ran("passed", now + 1)).as_deref(), Some("passed"));
+        assert_eq!(says(ran("slow", now + 1)).as_deref(), Some("slow"));
+        assert_eq!(says(ran("passed", now - 30)), None, "a file was changed after it");
+        assert_eq!(says(ran("passed", now - 300)), None, "an earlier turn's");
+        assert_eq!(says(ran("running", now + 1)), None);
         let _ = std::fs::remove_dir_all(&top);
     }
 }

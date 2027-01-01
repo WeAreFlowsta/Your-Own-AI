@@ -25,6 +25,8 @@ export const DeleteAllMemory = component$(() => {
   const typed = useSignal('');
   const busy = useSignal('');
   const said = useSignal('');
+  /** Work in copies of projects that goes with the conversations. */
+  const going = useSignal('');
 
   const show = $(async () => {
     typed.value = '';
@@ -32,7 +34,11 @@ export const DeleteAllMemory = component$(() => {
     withConversations.value = false;
     open.value = true;
     const { invoke } = await import('@tauri-apps/api/core');
+    going.value = '';
     preview.value = await invoke<Preview>('memory_delete_all_preview').catch(() => null);
+    const [{ getLocalCustomAis }, { conversationsOf, copiesGoingToo }] = await Promise.all([import('../../utils/localAiStorage'), import('../../utils/projectCopy')]);
+    const keys = (await getLocalCustomAis().catch(() => [])).map((a) => a.agentPubKey).filter((k): k is string => !!k);
+    going.value = await copiesGoingToo(await conversationsOf(keys));
   });
 
   const backUp = $(async () => {
@@ -59,11 +65,12 @@ export const DeleteAllMemory = component$(() => {
         // Every conversation of every AI, one by one, as deleting one does it.
         const [{ getLocalCustomAis }, { getConversationsCached, deleteConversation }] = await Promise.all([import('../../utils/localAiStorage'), import('../../utils/holochainTranscripts')]);
         const ais = await getLocalCustomAis().catch(() => []);
+        const { copiesDeleted } = await import('../../utils/projectCopy');
         let done = 0;
         for (const ai of ais) {
           if (!ai.agentPubKey) continue;
           for (const c of await getConversationsCached(ai.agentPubKey)) {
-            await deleteConversation((c as { agent_key?: string }).agent_key || ai.agentPubKey, c.hash).catch(() => undefined);
+            await deleteConversation((c as { agent_key?: string }).agent_key || ai.agentPubKey, c.hash).then(() => copiesDeleted(c.hash), () => undefined);
             done++;
             said.value = `Deleting conversations: ${done} so far.`;
           }
@@ -118,6 +125,10 @@ export const DeleteAllMemory = component$(() => {
               <li>In Vault backups made before today: still there. Restoring one of those would bring it back.</li>
               <li>What was already sent to an online AI cannot be taken back.</li>
             </ul>
+
+            {withConversations.value && going.value && (
+              <p class="mt-4 text-sm text-[var(--text-primary)]" data-testid="delete-all-copies">{going.value.trim()}</p>
+            )}
 
             <label class="mt-5 block text-sm text-[var(--text-primary)]" for="delete-all-word">
               Type DELETE to go on

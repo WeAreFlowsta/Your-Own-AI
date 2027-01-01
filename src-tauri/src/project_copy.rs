@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 
 /// The project's version in a file that holds both.
 const THEIRS: &str = "changed in the project";
+const BEFORE: &str = "before";
+const OURS: &str = "changed in the copy";
 /// Folders of installed packages: linked, since a check needs them and a
 /// copy would take minutes and gigabytes.
 const LINKED: [&str; 4] = ["node_modules", ".venv", "venv", "vendor"];
@@ -61,6 +63,8 @@ pub(crate) struct Change {
     pub lines: Option<(u32, u32)>,
     /// The person changed this file in the project too.
     pub both: bool,
+    /// And what they did was delete it.
+    pub gone: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -99,6 +103,12 @@ struct BeforeFile {
     /// What was brought in.
     after: Option<Entry>,
 }
+
+/// The files that are still to be put back as they were, because that did
+/// not work the first time.
+const OWED: &str = "owed.json";
+/// How many bare `=======` lines each file put together may hold.
+const TOGETHER: &str = "together.json";
 
 // ── git ────────────────────────────────────────────────────────────────────
 
@@ -389,6 +399,7 @@ impl WorkCopy {
                 },
                 lines: lines.get(path.as_str()).copied().flatten(),
                 both: theirs.contains_key(&path),
+                gone: theirs.get(&path) == Some(&None),
                 path,
             })
             .collect())
@@ -396,6 +407,7 @@ impl WorkCopy {
 
     /// Put the changes into the project: all of them, or nothing.
     pub fn bring_in(&self) -> Result<Brought, String> {
+        self.mend()?;
         // Changes in different places of one text go together by themselves.
         for change in self.changes()?.iter().filter(|c| c.both) {
             if let Some(text) = self.merged(&change.path, false)? {
@@ -420,6 +432,8 @@ impl WorkCopy {
             // What came in before this can still be undone.
             return Ok(Brought::Done { files: 0 });
         }
+        // The new starting point, before anything is written.
+        let next = self.base_with(&now)?;
         let kept = self.place.join("before");
         let _ = std::fs::remove_dir_all(&kept);
         std::fs::create_dir_all(&kept).map_err(|e| format!("The changes could not be brought in: {e}"))?;
@@ -446,34 +460,63 @@ impl WorkCopy {
             let done = step();
             before.files.push(BeforeFile { path: change.path.clone(), kept: was, after: entry.clone() });
             if let Err(e) = done {
-                for file in before.files.iter().rev() {
-                    self.put_back(file);
-                }
-                let _ = std::fs::remove_dir_all(&kept);
+                before.files.reverse();
+                self.put_all_back(before.files).map_err(|left| format!("{} could not be written ({e}). {left}", change.path))?;
                 return Err(format!("{} could not be written ({e}), so nothing was brought in.", change.path));
             }
         }
-        let text = serde_json::to_vec(&before).map_err(|e| e.to_string())?;
-        std::fs::write(kept.join("before.json"), text).map_err(|e| e.to_string())?;
-        self.set_base(&self.base_with(&now)?)?;
+        let noted = serde_json::to_vec(&before).map_err(|e| e.to_string()).and_then(|text| std::fs::write(kept.join("before.json"), text).map_err(|e| e.to_string()));
+        if let Err(e) = noted.and_then(|()| self.set_base(&next)) {
+            before.files.reverse();
+            self.put_all_back(before.files).map_err(|left| format!("{e} {left}"))?;
+            return Err(format!("The changes could not be brought in: {e}"));
+        }
+        let _ = std::fs::remove_file(self.place.join(TOGETHER));
         Ok(Brought::Done { files: wanted.len() })
     }
 
-    fn put_back(&self, file: &BeforeFile) {
+    /// These files as they were. What cannot be written now stays kept, and
+    /// is the first thing done the next time.
+    fn put_all_back(&self, files: Vec<BeforeFile>) -> Result<(), String> {
+        let kept = self.place.join("before");
+        let left: Vec<BeforeFile> = files.into_iter().filter(|f| self.put_back(f).is_err()).collect();
+        if left.is_empty() {
+            let _ = std::fs::remove_dir_all(&kept);
+            return Ok(());
+        }
+        let names = left.iter().map(|f| f.path.as_str()).collect::<Vec<_>>().join(", ");
+        let noted = serde_json::to_vec(&left).map_err(|e| e.to_string()).and_then(|t| std::fs::write(kept.join(OWED), t).map_err(|e| e.to_string()));
+        let _ = std::fs::remove_file(kept.join("before.json"));
+        if let Err(e) = noted {
+            log::error!("[copy] what is still to be put back could not be noted: {e}");
+        }
+        Err(format!("Your own version of this could not be put back either: {names}. It is kept in {}, and goes back when you try again.", kept.display()))
+    }
+
+    /// Finish putting back what could not be written the last time.
+    fn mend(&self) -> Result<(), String> {
+        let Ok(owed) = std::fs::read(self.place.join("before").join(OWED)) else { return Ok(()) };
+        self.put_all_back(serde_json::from_slice(&owed).map_err(|e| e.to_string())?)
+    }
+
+    fn put_back(&self, file: &BeforeFile) -> std::io::Result<()> {
         let to = self.project.join(&file.path);
-        let _ = match &file.kept {
+        match &file.kept {
             Some(kept) => {
                 let from = self.place.join("before").join(kept);
                 // Not kept means it was never touched.
-                if from.symlink_metadata().is_err() { Ok(()) } else { to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| put(&from, &to)) }
+                if from.symlink_metadata().is_err() || same(&from, &to) { Ok(()) } else { to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| put(&from, &to)) }
             }
             None => take_away(&to, &self.project),
-        };
+        }
     }
 
-    /// Is there something that was brought in and can be put back?
-    pub fn can_undo(&self) -> bool {
-        self.place.join("before/before.json").exists()
+    /// Is there something that was brought in this lately and can be put
+    /// back, or something that still has to be?
+    pub fn can_undo(&self, lately: std::time::Duration) -> bool {
+        let before = self.place.join("before");
+        let fresh = |t: std::time::SystemTime| t.elapsed().unwrap_or_default() < lately;
+        before.join(OWED).exists() || before.join("before.json").metadata().and_then(|m| m.modified()).is_ok_and(fresh)
     }
 
     /// How many files came in last, while that can be undone.
@@ -490,6 +533,7 @@ impl WorkCopy {
 
     /// The project's files as they were before the changes came in.
     pub fn undo(&self) -> Result<Undone, String> {
+        self.mend()?;
         let kept = self.place.join("before");
         let before: Before = std::fs::read(kept.join("before.json"))
             .ok()
@@ -498,14 +542,12 @@ impl WorkCopy {
         // The base holds what was brought in, so what differs from it in
         // the project was changed by the person since.
         let since = self.theirs()?;
-        let (mine, left): (Vec<&BeforeFile>, Vec<&BeforeFile>) = before.files.iter().partition(|f| since.get(&f.path).is_none_or(|now| *now == f.after));
+        let (mut mine, left): (Vec<BeforeFile>, Vec<BeforeFile>) = before.files.into_iter().partition(|f| since.get(&f.path).is_none_or(|now| *now == f.after));
         // New files first: one may stand where a folder has to come back.
-        for file in mine.iter().filter(|f| f.kept.is_none()).chain(mine.iter().filter(|f| f.kept.is_some())) {
-            self.put_back(file);
-        }
+        mine.sort_by_key(|f| f.kept.is_some());
+        let undone = Undone { files: mine.len(), left: left.into_iter().map(|f| f.path).collect() };
         self.set_base(&before.base)?;
-        let undone = Undone { files: mine.len(), left: left.into_iter().map(|f| f.path.clone()).collect() };
-        let _ = std::fs::remove_dir_all(&kept);
+        self.put_all_back(mine)?;
         Ok(undone)
     }
 
@@ -522,7 +564,7 @@ impl WorkCopy {
         let base = Git::at(&self.files()).run(&["cat-file", "--filters", &format!("{}:{path}", self.holds())]).unwrap_or_default();
         std::fs::write(&was, base).map_err(|e| e.to_string())?;
         let out = Git::at(&self.project).output(&[
-            "merge-file", "-p", "-L", THEIRS, "-L", "before", "-L", "changed in the copy",
+            "merge-file", "-p", "-L", THEIRS, "-L", BEFORE, "-L", OURS,
             &there.to_string_lossy(), &was.to_string_lossy(), &here.to_string_lossy(),
         ]);
         let _ = std::fs::remove_file(&was);
@@ -535,10 +577,18 @@ impl WorkCopy {
     }
 
     /// Does the copy's file still hold both versions, as `put_together`
-    /// left them? Looked for by our own words, not by any `<<<<<<<`.
+    /// left them? Looked for by our own words, not by any `<<<<<<<`. The
+    /// line between the two has no words: it counts in a file that was put
+    /// together, when there are more of it than its two versions have.
     fn has_marks(&self, path: &str) -> bool {
-        let mark = format!("<<<<<<< {THEIRS}");
-        std::fs::read(self.files().join(path)).is_ok_and(|text| text.split(|b| *b == b'\n').any(|line| line.starts_with(mark.as_bytes())))
+        let ours = [format!("<<<<<<< {THEIRS}"), format!("||||||| {BEFORE}"), format!(">>>>>>> {OURS}")];
+        let Ok(text) = std::fs::read(self.files().join(path)) else { return false };
+        let worded = lines_of(&text).any(|line| ours.iter().any(|m| line.starts_with(m.as_bytes())));
+        worded || self.together().get(path).is_some_and(|had| bare_lines(&text) > *had)
+    }
+
+    fn together(&self) -> BTreeMap<String, usize> {
+        std::fs::read(self.place.join(TOGETHER)).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default()
     }
 
     /// The project's version of a file is taken note of: it is the new
@@ -560,6 +610,13 @@ impl WorkCopy {
         for change in self.changes()?.into_iter().filter(|c| c.both) {
             match self.merged(&change.path, true)? {
                 Some(text) => {
+                    // What is there beside the line of each place in two versions.
+                    let first = format!("<<<<<<< {THEIRS}");
+                    let places = lines_of(&text).filter(|l| *l == first.as_bytes()).count();
+                    let mut together = self.together();
+                    together.insert(change.path.clone(), bare_lines(&text).saturating_sub(places));
+                    let noted = serde_json::to_vec(&together).map_err(|e| e.to_string())?;
+                    std::fs::write(self.place.join(TOGETHER), noted).map_err(|e| e.to_string())?;
                     self.settle(&change.path, Some(&text))?;
                     marked.push(change.path);
                 }
@@ -617,6 +674,14 @@ impl WorkCopy {
     }
 }
 
+fn lines_of(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    text.split(|b| *b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l))
+}
+
+fn bare_lines(text: &[u8]) -> usize {
+    lines_of(text).filter(|l| *l == b"=======").count()
+}
+
 /// One file, or one link, as it is.
 fn put(from: &Path, to: &Path) -> std::io::Result<()> {
     let is_link = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink());
@@ -628,6 +693,15 @@ fn put(from: &Path, to: &Path) -> std::io::Result<()> {
         return std::os::unix::fs::symlink(std::fs::read_link(from)?, to);
     }
     std::fs::copy(from, to).map(|_| ())
+}
+
+/// Is this the same file, or a link to the same place?
+fn same(one: &Path, other: &Path) -> bool {
+    match (one.symlink_metadata(), other.symlink_metadata()) {
+        (Ok(a), Ok(b)) if a.file_type() == b.file_type() && a.file_type().is_symlink() => std::fs::read_link(one).ok() == std::fs::read_link(other).ok(),
+        (Ok(a), Ok(b)) if a.is_file() && b.is_file() && a.len() == b.len() => std::fs::read(one).is_ok_and(|bytes| std::fs::read(other).is_ok_and(|others| bytes == others)),
+        _ => false,
+    }
 }
 
 /// A file goes, and the folders it leaves empty with it, as git does.

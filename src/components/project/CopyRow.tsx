@@ -6,7 +6,8 @@ import { useNavigate } from "@builder.io/qwik-city";
 import ConfirmModal from "../ConfirmModal";
 import { SettingRow } from "./SettingRow";
 import { Switch } from "./Switch";
-import { copiesLeft, discardCopy, type CopyWaiting } from "../../utils/projectCopy";
+import { copiesLeft, copyTrouble, discardCopy, type CopyWaiting } from "../../utils/projectCopy";
+import { said } from "../../utils/said";
 
 interface Props {
   folder: string;
@@ -23,8 +24,9 @@ export const CopyRow = component$<Props>(({ folder, on, whyNot, onFlip$ }) => {
   const trouble = useSignal("");
 
   const look = $(async () => {
+    trouble.value = "";
     left.value = await copiesLeft(folder).catch((e) => {
-      console.warn("[Copy] the copies of this project could not be listed:", e);
+      trouble.value = said("Whether there are changes that were not brought in yet could not be read just now. Open this page again in a moment.", e);
       return [];
     });
   });
@@ -56,8 +58,8 @@ export const CopyRow = component$<Props>(({ folder, on, whyNot, onFlip$ }) => {
           <ul class="m-0 mt-1.5 list-none p-0">
             {left.value.map((w) => (
               <li key={w.id} class="flex items-center gap-3.5 border-t border-[var(--border-subtle)] py-2.5 text-sm text-[var(--text-secondary)]" data-testid="project-copy-left">
-                <span class="min-w-0 flex-1 truncate text-[var(--text-primary)]">{w.title || (w.aiName ? `A conversation with ${w.aiName}` : "A conversation that was not kept")}</span>
-                <span class="shrink-0">{w.changes === 1 ? "1 file" : `${w.changes} files`}</span>
+                <span class="min-w-0 flex-1 truncate text-[var(--text-primary)]">{w.title || (w.aiName ? `A conversation with ${w.aiName}` : w.conversation ? "A conversation that is not on this computer" : "A conversation that was not kept")}</span>
+                <span class="shrink-0">{w.changes === null ? "Could not be read" : w.changes === 1 ? "1 file" : `${w.changes} files`}</span>
                 {w.conversation && w.agentKey ? (
                   <button type="button" class="shrink-0 font-medium text-[var(--highlight-solid)] hover:underline" onClick$={() => open(w)} data-testid="project-copy-open">
                     Open
@@ -77,7 +79,7 @@ export const CopyRow = component$<Props>(({ folder, on, whyNot, onFlip$ }) => {
         isOpen={!!discarding.value}
         testId="project-copy-left-confirm"
         title="Discard these changes?"
-        message={`What changed in the copy is deleted (${discarding.value?.changes ?? 0} ${discarding.value?.changes === 1 ? "file" : "files"}). Your own files stay as they are. This cannot be undone.`}
+        message={`What changed in the copy is deleted${discarding.value?.changes == null ? "" : ` (${discarding.value.changes} ${discarding.value.changes === 1 ? "file" : "files"})`}. Your own files stay as they are. This cannot be undone.`}
         confirmLabel="Discard"
         cancelLabel="Keep them"
         variant="danger"
@@ -87,10 +89,11 @@ export const CopyRow = component$<Props>(({ folder, on, whyNot, onFlip$ }) => {
           if (!w) return;
           busy.value = true;
           trouble.value = "";
-          await discardCopy(w.id).catch((e) => (trouble.value = String(e)));
+          const failed = await discardCopy(w.id).then(() => "", copyTrouble);
           busy.value = false;
           discarding.value = null;
           await look();
+          if (failed) trouble.value = failed;
         })}
         onCancel$={$(() => {
           discarding.value = null;

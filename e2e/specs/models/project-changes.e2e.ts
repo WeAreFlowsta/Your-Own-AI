@@ -83,6 +83,8 @@ describe("what changed in a project, and who did it", () => {
     console.log(`e2e: changes | ${JSON.stringify(await rows())}`);
     expect((await rows()).length).toBe(2);
     expect((await rows())[0].text).toContain("Today,");
+    // A command of the AI's names the file it made, so it is the AI's.
+    expect((await rows()).filter((r) => /While .+ worked/.test(r.text)).length).toBe(0);
     await browser.waitUntil(async () => !(await $('[data-testid="changes-reading"]').isExisting()), { timeout: 120_000, timeoutMsg: "the records were never read to the end" });
     expect(await says("changes-trouble")).toBe(null);
     expect((await rows()).length).toBe(2);
@@ -93,6 +95,7 @@ describe("what changed in a project, and who did it", () => {
     if (!ready) this.skip();
     this.timeout(120_000);
     writeFileSync(at("fruit.txt"), "only figs\n");
+    writeFileSync(at("mine.txt"), "made by hand between two turns\n");
     rmSync(at("copied.txt"));
     await click("page-back");
     // Not waitForChat: it closes the open project.
@@ -111,7 +114,7 @@ describe("what changed in a project, and who did it", () => {
     await (await $('[data-testid="file-change-facts"]')).waitForDisplayed({ timeout: 20_000 });
     const facts = await says("file-change-facts");
     console.log(`e2e: one file | ${JSON.stringify(facts)}`);
-    expect(await says("file-changes-state")).toMatch(/^This file was changed after .+ last worked on it, not by your AIs here\.$/);
+    expect(await says("file-changes-state")).toMatch(/^This file was changed after .+ last worked on it\.$/);
     expect(await says("change-asked")).toContain("the word pears becomes cherries");
     expect(await says("change-what")).toMatch(/\+\d+ -\d+ lines/);
     expect(await says("change-model")).toContain(", offline");

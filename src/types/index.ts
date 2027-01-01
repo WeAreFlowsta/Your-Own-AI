@@ -256,6 +256,10 @@ export interface Message {
    *  (gguf filename, "online:<id>", or "external:<id>"). Drives the hover
    *  strip under the reply. */
   servedBy?: string;
+  /** Every model that served a project turn, when more than one did. */
+  servedByAll?: string[];
+  /** It was done in a copy of the project (read back from its record). */
+  inCopy?: boolean;
   /** Why the router picked servedBy (Auto modes only; undefined = the user
    *  picked the model). */
   routingReason?: string;
@@ -345,6 +349,8 @@ export interface AgentAction {
    *  command of a chain failing, `git status` outside a repo): shown on
    *  the row, not a failed step. */
   exitCode?: number;
+  /** The turn ended while it ran: how it ended itself is not known. */
+  endUnknown?: boolean;
   /** A read the tool turned away for size, in the tool's own words (how
    *  much there was, how much fits): the AI was told to read a smaller
    *  part and carries on, so the row says so and is not a failed step. */
@@ -565,7 +571,7 @@ export interface HolochainTranscriptEntry {
   given_line?: import("../utils/memory").ReplyLine | null;
   /** Agent turn: the working log ({ items, stats }) - restores the rail on
    *  resume. Client-side schema; old entries read back null. */
-  agent_log?: { items?: AgentLogItem[]; stats?: Message['agentStats']; surface?: 'project' | 'tools' } | null;
+  agent_log?: { items?: AgentLogItem[]; stats?: Message['agentStats']; surface?: 'project' | 'tools'; changes?: { copy?: string } } | null;
   /** Workspace folder the turn worked in. */
   folder_path?: string | null;
 }

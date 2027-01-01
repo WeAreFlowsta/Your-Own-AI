@@ -5,6 +5,7 @@
  * Actions are provided via useAiDataActions() hook.
  */
 
+import { copiesDeleted } from "../utils/projectCopy";
 import { pictureAddress } from "../utils/aiPictures";
 import {
   createContextId,
@@ -514,9 +515,10 @@ export function useAiDataActions() {
     const founding = doomed ? doomed.foundingKey || doomed.agentPubKey || "" : "";
     // Its conversations' starts, read before they go: an item kept from one
     // of them stays and says its conversation was deleted with the AI.
-    const conversations: number[] = doomed?.agentPubKey
-      ? await invoke<{ started_at: number }[]>("get_conversations_cached", { agentKey: doomed.agentPubKey }).then((l) => l.map((c) => c.started_at), () => [])
+    const its = doomed?.agentPubKey
+      ? await invoke<{ hash: string; started_at: number }[]>("get_conversations_cached", { agentKey: doomed.agentPubKey }).catch(() => [])
       : [];
+    const conversations = its.map((c) => c.started_at);
     try {
       await invoke("purge_ai_app", { aiId: id });
     } catch (e) {
@@ -539,6 +541,8 @@ export function useAiDataActions() {
     }
     const success = await deleteLocalCustomAi(id);
     if (success) {
+      // Work of its conversations in copies of projects: the person was told.
+      for (const c of its) await copiesDeleted(c.hash);
       state.userDefinedAis = state.userDefinedAis.filter(
         (ai) => ai.id !== id
       );

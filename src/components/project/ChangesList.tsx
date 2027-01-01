@@ -2,7 +2,7 @@
 import { component$, useSignal, useVisibleTask$ } from "@builder.io/qwik";
 import { useNavigate } from "@builder.io/qwik-city";
 import { LuChevronRight } from "@qwikest/icons/lucide";
-import { changesSeen, chooseFile, FILE_PAGE, findFiles, readChanges, readRestOfChanges, stateWord, whenDone, type FileHistory } from "../../utils/projectHistory";
+import { changesSeen, chooseFile, doneWhile, FILE_PAGE, findFiles, readChanges, readRestOfChanges, stateWord, whenDone, type FileHistory } from "../../utils/projectHistory";
 
 const TONE: Record<string, string> = { since: "text-amber-700 dark:text-amber-400", gone: "text-amber-700 dark:text-amber-400", deleted: "text-red-600 dark:text-red-400" };
 /** More rows than this are shown when asked for. */
@@ -74,7 +74,7 @@ export const ChangesList = component$<{ folder: string }>(({ folder }) => {
                     <span class="min-w-0 flex-1 break-all font-mono text-[13px] text-[var(--text-primary)]">{f.path}</span>
                     {/* The time is the AI's change, so the AI stands beside it even when something happened since. */}
                     {word && <span class={`shrink-0 ${TONE[f.state] ?? ""}`}>{word}</span>}
-                    <span class="max-w-32 shrink-0 truncate">{last.aiName}</span>
+                    <span class="max-w-48 shrink-0 truncate">{doneWhile(last)}</span>
                     <span class="w-24 shrink-0 text-right">{whenDone(last.at, true)}</span>
                     <LuChevronRight class="h-4 w-4 shrink-0" />
                   </button>

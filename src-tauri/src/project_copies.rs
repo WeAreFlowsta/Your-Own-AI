@@ -83,22 +83,28 @@ pub enum Moment {
 
 /// A conversation's own copy. None yet, in a project that asks for copies:
 /// one is made for its first message, and for a later one when the copy it
-/// had is gone. Anything else works in the project itself.
-fn place_in(copies: &Path, folder: &Path, conversation: Option<&str>, moment: Moment, wanted: bool) -> Result<Place, String> {
-    if let Some(copy) = conversation.and_then(|c| every(copies).into_iter().find(|w| w.conversation.as_deref() == Some(c) && w.folder().is_dir())) {
-        return Ok(Place { copy: Some(shown(&copy)), why_not: None });
+/// had is gone. `worked_in_one`: its records say it had one, which may have
+/// been on another computer. Anything else works in the project itself.
+fn place_in(copies: &Path, folder: &Path, conversation: Option<&str>, moment: Moment, wanted: bool, worked_in_one: bool) -> Result<Place, String> {
+    let its: Vec<WorkCopy> = conversation.map(|c| every(copies).into_iter().filter(|w| w.conversation.as_deref() == Some(c)).collect()).unwrap_or_default();
+    if let Some(copy) = its.iter().find(|w| w.folder().is_dir()) {
+        return Ok(Place { copy: Some(shown(copy)), why_not: None });
     }
     let had = conversation.and_then(|c| without(copies, c)).filter(|note| note.exists());
     let make = match moment {
         Moment::Opening => false,
         Moment::First => true,
-        Moment::Later => had.is_some(),
+        Moment::Later => had.is_some() || worked_in_one || !its.is_empty(),
     };
     if !make || !wanted {
         return Ok(Place { copy: None, why_not: None });
     }
     if let Some(why) = why_not(folder) {
         return Ok(Place { copy: None, why_not: Some(why.into()) });
+    }
+    // One whose files somebody took away holds nothing any more.
+    for gone in its.iter().filter(|w| !w.files().is_dir()) {
+        gone.discard()?;
     }
     let mut copy = WorkCopy::make(folder, copies, &format!("{:016x}", rand::random::<u64>()))?;
     if let Some(conversation) = conversation {
@@ -130,12 +136,12 @@ const GONE: &str = "That copy is not on this computer any more.";
 
 /// Where the conversation works.
 #[tauri::command]
-pub async fn project_copy_place(app: tauri::AppHandle, folder: String, conversation: Option<String>, moment: Moment) -> Result<Place, String> {
+pub async fn project_copy_place(app: tauri::AppHandle, folder: String, conversation: Option<String>, moment: Moment, worked_in_one: bool) -> Result<Place, String> {
     work(app, move |app, copies| {
         let folder = Path::new(&folder);
         let wanted = moment != Moment::Opening && crate::project_setup::chosen(app, &crate::project_identity::identity_without_writing(folder), CHOICE).is_some_and(|v| v["on"] == true);
         let began = std::time::Instant::now();
-        let place = place_in(copies, folder, conversation.as_deref(), moment, wanted)?;
+        let place = place_in(copies, folder, conversation.as_deref(), moment, wanted, worked_in_one)?;
         if wanted {
             log::info!("[copy] this conversation works in {} ({} ms)", if place.copy.is_some() { "a copy" } else { "the project itself" }, began.elapsed().as_millis());
         }
@@ -233,7 +239,8 @@ pub struct Waiting {
     conversation: Option<String>,
     /// The project's folder name.
     project: String,
-    changes: usize,
+    /// How many files. None: that could not be read.
+    changes: Option<usize>,
     /// Its conversation, where this computer knows it: what to call it, and
     /// whose it is, to open it.
     title: Option<String>,
@@ -244,8 +251,8 @@ pub struct Waiting {
 fn waiting(copies: &Path, of: impl Fn(&WorkCopy) -> bool) -> Vec<Waiting> {
     let of_it = |w: WorkCopy| {
         // One that cannot be read is shown too: it is the person's work.
-        let changes = w.changes().map_or(1, |c| c.len());
-        (changes > 0).then(|| Waiting { project: w.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), id: w.id, conversation: w.conversation, changes, title: None, ai_name: None, agent_key: None })
+        let changes = w.changes().map_err(|e| log::warn!("[copy] what changed in a copy could not be read: {e}")).map(|c| c.len()).ok();
+        (changes != Some(0)).then(|| Waiting { project: w.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), id: w.id, conversation: w.conversation, changes, title: None, ai_name: None, agent_key: None })
     };
     every(copies).into_iter().filter(|w| of(w)).filter_map(of_it).collect()
 }
@@ -261,7 +268,7 @@ pub async fn project_copies(app: tauri::AppHandle, folder: String) -> Result<Vec
         let mut all = waiting(copies, |w| at.starts_with(&w.project) && at.ends_with(&w.inside));
         all.retain(|w| w.conversation.is_some() || in_use.as_ref() != Some(&w.id));
         if !all.is_empty() {
-            let known = crate::transcript_search::cached_conversations(app).unwrap_or_default();
+            let known = crate::transcript_search::cached_conversations(app)?;
             for w in &mut all {
                 if let Some(c) = known.iter().find(|c| Some(&c.hash) == w.conversation.as_ref()) {
                     (w.title, w.ai_name, w.agent_key) = (c.title.clone(), Some(c.ai_name.clone()), Some(c.agent_key.clone()));
@@ -302,11 +309,15 @@ pub async fn project_copy_conversation_deleted(app: tauri::AppHandle, conversati
 /// A copy this new may belong to a session that is just opening.
 const SETTLED: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// What came in can be undone for this long after its conversation closed.
+const UNDO_FOR: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
 /// Copies with nothing in them go, all but the one in use and the newest.
-/// A copy whose changes cannot be read stays.
+/// A copy whose changes cannot be read stays, and for a day one whose
+/// changes came in and can be put back.
 fn tidy(copies: &Path, in_use: Option<&str>, settled: std::time::Duration) -> usize {
     let old = |w: &WorkCopy| std::fs::metadata(copies.join(&w.id).join("copy.json")).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() >= settled);
-    let empty = |w: &WorkCopy| !w.can_undo() && w.changes().is_ok_and(|c| c.is_empty());
+    let empty = |w: &WorkCopy| !w.can_undo(UNDO_FOR.min(settled * 1000)) && w.changes().is_ok_and(|c| c.is_empty());
     every(copies).iter().filter(|w| Some(w.id.as_str()) != in_use && old(w) && empty(w)).filter(|w| end(copies, w).map_err(|e| log::warn!("[copy] an empty copy stays: {e}")).is_ok()).count()
 }
 
@@ -347,21 +358,21 @@ mod tests {
         use Moment::{First, Later, Opening};
         let nowhere = Place { copy: None, why_not: None };
         // Not asked for, and a conversation that began in the project.
-        assert_eq!(place_in(&copies, &project, None, First, false).unwrap(), nowhere);
-        assert_eq!(place_in(&copies, &project, Some("old"), Later, true).unwrap(), nowhere);
+        assert_eq!(place_in(&copies, &project, None, First, false, false).unwrap(), nowhere);
+        assert_eq!(place_in(&copies, &project, Some("old"), Later, true, false).unwrap(), nowhere);
         // Asked for where it cannot be: said, and nothing is made.
-        let not = place_in(&copies, &plain, None, First, true).unwrap();
+        let not = place_in(&copies, &plain, None, First, true, false).unwrap();
         assert!(not.copy.is_none() && not.why_not.is_some() && every(&copies).is_empty());
 
-        let first = place_in(&copies, &project, None, First, true).unwrap().copy.unwrap();
-        let second = place_in(&copies, &project, Some("other"), First, true).unwrap().copy.unwrap();
+        let first = place_in(&copies, &project, None, First, true, false).unwrap().copy.unwrap();
+        let second = place_in(&copies, &project, Some("other"), First, true, false).unwrap().copy.unwrap();
         assert_ne!(first, second);
         assert!(Path::new(&first.folder).join("a.txt").is_file());
         let mut copy = one(&copies, &first.id).unwrap();
         copy.conversation = Some("talk".into());
         copy.save().unwrap();
         // Also after the choice was turned off.
-        assert_eq!(place_in(&copies, &project, Some("talk"), Opening, false).unwrap().copy.as_ref(), Some(&first));
+        assert_eq!(place_in(&copies, &project, Some("talk"), Opening, false, false).unwrap().copy.as_ref(), Some(&first));
         assert!(one(&copies, "../copies").is_none() && one(&copies, "").is_none());
 
         // The one with work in it waits for the person; the empty one goes,
@@ -371,16 +382,36 @@ mod tests {
         assert_eq!((tidy(&copies, Some(&second.id), now), tidy(&copies, None, SETTLED)), (0, 0));
         assert_eq!(tidy(&copies, None, now), 1);
         let left = waiting(&copies, |_| true);
-        assert_eq!(left, [Waiting { id: first.id.clone(), conversation: Some("talk".into()), project: "project".into(), changes: 1, title: None, ai_name: None, agent_key: None }]);
+        assert_eq!(left, [Waiting { id: first.id.clone(), conversation: Some("talk".into()), project: "project".into(), changes: Some(1), title: None, ai_name: None, agent_key: None }]);
 
         // Its conversation never ends up in the project itself: opening
         // makes nothing, the next message makes a new copy.
-        assert_eq!(place_in(&copies, &project, Some("other"), Opening, true).unwrap(), nowhere);
-        let again = place_in(&copies, &project, Some("other"), Later, true).unwrap().copy.unwrap();
-        assert_eq!(place_in(&copies, &project, Some("other"), Later, true).unwrap().copy, Some(again));
+        assert_eq!(place_in(&copies, &project, Some("other"), Opening, true, false).unwrap(), nowhere);
+        let again = place_in(&copies, &project, Some("other"), Later, true, false).unwrap().copy.unwrap();
+        assert_eq!(place_in(&copies, &project, Some("other"), Later, true, false).unwrap().copy, Some(again));
         // Unless the person has turned the choice off since.
         end(&copies, &one(&copies, &first.id).unwrap()).unwrap();
-        assert_eq!(place_in(&copies, &project, Some("talk"), Later, false).unwrap(), nowhere);
+        assert_eq!(place_in(&copies, &project, Some("talk"), Later, false, false).unwrap(), nowhere);
+
+        // It worked in a copy on another computer: its own records say so.
+        assert_eq!(place_in(&copies, &project, Some("elsewhere"), Later, true, false).unwrap(), nowhere);
+        assert!(place_in(&copies, &project, Some("elsewhere"), Later, true, true).unwrap().copy.is_some());
+        // Somebody took the copy's folder away by hand.
+        let taken = place_in(&copies, &project, Some("taken"), First, true, false).unwrap().copy.unwrap();
+        std::fs::remove_dir_all(&taken.folder).unwrap();
+        assert_eq!(waiting(&copies, |w| w.id == taken.id)[0].changes, None, "not said to be one file");
+        let new = place_in(&copies, &project, Some("taken"), Later, true, false).unwrap().copy.unwrap();
+        assert!(new.id != taken.id && one(&copies, &taken.id).is_none());
+
+        // What came in can be put back for a while, and then the copy goes.
+        std::fs::write(Path::new(&new.folder).join("a.txt"), "three\n").unwrap();
+        one(&copies, &new.id).unwrap().bring_in().unwrap();
+        let of_it = || every(&copies).iter().filter(|w| w.id == new.id).count();
+        tidy(&copies, None, std::time::Duration::from_millis(1));
+        assert_eq!(of_it(), 1);
+        tidy(&copies, None, now);
+        assert_eq!(of_it(), 0);
+        assert_eq!(std::fs::read_to_string(project.join("a.txt")).unwrap(), "three\n");
 
         for c in every(&copies) {
             c.discard().unwrap();

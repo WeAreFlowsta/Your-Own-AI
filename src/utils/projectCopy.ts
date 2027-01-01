@@ -18,9 +18,10 @@ export interface CopyPlace {
  *  and a project that asks for copies makes one when it is owed. */
 export type CopyMoment = "opening" | "first" | "later";
 
-/** The conversation's own copy, if it has or gets one. */
-export const copyPlace = (folder: string, conversation: string | null, moment: CopyMoment) =>
-  invoke<CopyPlace>("project_copy_place", { folder, conversation, moment });
+/** The conversation's own copy, if it has or gets one. `workedInOne`: its
+ *  records say it worked in one, here or on another computer. */
+export const copyPlace = (folder: string, conversation: string | null, moment: CopyMoment, workedInOne = false) =>
+  invoke<CopyPlace>("project_copy_place", { folder, conversation, moment, workedInOne });
 
 /** The conversation has its record: the copy is this one's. */
 export const copyBelongs = (copy: WorkCopy, conversation: string) =>
@@ -36,7 +37,8 @@ export interface CopyWaiting {
   conversation: string | null;
   /** The project's folder name. */
   project: string;
-  changes: number;
+  /** How many files; null: that could not be read. */
+  changes: number | null;
   /** Its conversation, where this computer knows it. */
   title: string | null;
   aiName: string | null;
@@ -50,15 +52,26 @@ export const discardCopy = (id: string) => invoke("project_copy_discard", { id }
 /** What goes with these conversations when they are deleted, as one
  *  sentence with a space after it, or nothing. */
 export async function copiesGoingToo(conversations: string[]): Promise<string> {
-  const waiting = await invoke<CopyWaiting[]>("project_copies_of", { conversations }).catch(() => []);
-  return goingTooLine(waiting);
+  try {
+    return goingTooLine(await invoke<CopyWaiting[]>("project_copies_of", { conversations }));
+  } catch (e) {
+    console.warn("[Copy] what goes with a deleted conversation could not be read:", e);
+    return "Changes of theirs that were not brought into a project yet could not be looked for, and are deleted too. ";
+  }
+}
+
+/** All conversations of these AIs, for what goes with them. */
+export async function conversationsOf(agentKeys: string[]): Promise<string[]> {
+  const all = await Promise.all(agentKeys.map((agentKey) => invoke<{ hash: string }[]>("get_conversations_cached", { agentKey }).catch(() => [])));
+  return all.flat().map((c) => c.hash);
 }
 
 export function goingTooLine(waiting: CopyWaiting[]): string {
-  const files = waiting.reduce((n, w) => n + w.changes, 0);
-  if (!files) return "";
+  if (!waiting.length) return "";
+  const files = waiting.reduce((n, w) => n + (w.changes ?? 0), 0);
   const names = [...new Set(waiting.map((w) => w.project))];
   const where = names.length === 1 ? names[0] : `${names.length} projects`;
+  if (waiting.some((w) => w.changes === null)) return `Work for ${where} that was not brought in yet will be deleted too. `;
   return `${files} changed ${files === 1 ? "file" : "files"} for ${where} ${files === 1 ? "was" : "were"} not brought in yet and will be deleted too. `;
 }
 
@@ -73,6 +86,23 @@ export interface CopyChange {
   lines: [number, number] | null;
   /** The person changed this file in the project too. */
   both: boolean;
+  /** And what they did was delete it. */
+  gone: boolean;
+}
+
+/** What is said of a file changed in both, and of the two to choose from. */
+export function bothWords(c: Pick<CopyChange, "kind" | "gone">): { says: string; mine: string; here: string } {
+  if (c.gone) return { says: "You deleted it, and it was changed here", mine: "Keep it deleted", here: "Use this one" };
+  if (c.kind === "deleted") return { says: "You changed it, and it was deleted here", mine: "Keep mine", here: "Delete it" };
+  return { says: "Changed in both", mine: "Keep mine", here: "Use this one" };
+}
+
+/** What went wrong, in plain words first. What git itself said comes after
+ *  it: it can name the file or the reason. */
+export function copyTrouble(e: unknown): string {
+  const text = String(e);
+  const git = text.match(/^git [\w-]+: (?:fatal: |error: )?([\s\S]*)$/);
+  return git ? `That did not work. Git said: ${git[1].split("\n")[0]}` : text;
 }
 
 export interface CopyNow {

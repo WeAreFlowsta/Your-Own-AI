@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bothLine, broughtLine, goingTooLine, isFirstMessage, togetherAsk, undoneLine, waitingLine } from "../src/utils/projectCopy.ts";
+import { bothLine, bothWords, broughtLine, copyTrouble, goingTooLine, isFirstMessage, togetherAsk, undoneLine, waitingLine } from "../src/utils/projectCopy.ts";
 
 const asked = { role: "user", content: "Add a search box" };
 const answer = (content, agentLog) => ({ role: "assistant", content, agentLog });
@@ -32,4 +32,21 @@ test("the card's sentences read right for one and for several", () => {
   assert.equal(undoneLine(2, []), "2 files in your project are as before.");
   assert.equal(undoneLine(1, ["a.txt"]), "1 file in your project is as before. Left alone, because you changed it since: a.txt.");
   assert.match(togetherAsk(["a.txt", "b.txt"]), /these files in my project .*a\.txt, b\.txt\. Both versions are in each file/);
+});
+
+test("a file deleted on one side is said to be, and so is what choosing means", () => {
+  assert.deepEqual(bothWords({ kind: "changed", gone: true }), { says: "You deleted it, and it was changed here", mine: "Keep it deleted", here: "Use this one" });
+  assert.deepEqual(bothWords({ kind: "deleted", gone: false }), { says: "You changed it, and it was deleted here", mine: "Keep mine", here: "Delete it" });
+  assert.equal(bothWords({ kind: "changed", gone: false }).says, "Changed in both");
+});
+
+test("what git says comes after plain words, and ours stays as it is", () => {
+  assert.equal(copyTrouble("git worktree: fatal: could not lock\nmore"), "That did not work. Git said: could not lock");
+  assert.equal(copyTrouble("a.txt could not be written (x), so nothing was brought in."), "a.txt could not be written (x), so nothing was brought in.");
+});
+
+test("work that could not be counted is still said to go", () => {
+  const w = (changes, project = "site") => ({ changes, project });
+  assert.equal(goingTooLine([w(null), w(2)]), "Work for site that was not brought in yet will be deleted too. ");
+  assert.equal(goingTooLine([]), "");
 });

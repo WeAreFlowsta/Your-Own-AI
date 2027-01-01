@@ -141,6 +141,9 @@ export interface AgentSessionState {
   waitingOn: string;
   /** The last route event said the person's own server serves this turn. */
   lastRouteServer: boolean;
+  /** The model the running turn's last call went to, as `servedBy` names
+   *  one. Empty before the first call. */
+  servedNow: string;
   /** The project-model offer has been made this session (once is enough). */
   struggleShown: boolean;
   /** The small-coder notice's words, kept for the first turn's offer line. */
@@ -406,6 +409,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
     retryStatus: "",
     waitingOn: "",
     lastRouteServer: false,
+    servedNow: "",
     struggleShown: false,
     smallCoderText: "",
     routeReason: "",
@@ -493,7 +497,11 @@ export function useAgentSession(props: UseAgentSessionProps) {
       // that lands late beats a conversation that never exists. This runs
       // off the turn's critical path (fire-and-forget from the bubble).
       await waitForHolochainReady(90_000);
-      const hash = await startConversation(agentKey, ai.label, model, title, undefined, projectId.value || undefined);
+      // The project's id is asked for when its session opens. A page that
+      // was left and came back to has missed that.
+      const folder = state.mode === "project" ? state.folderPath : null;
+      const project = folder ? projectId.value || (await invoke<string>("project_identity_for", { folder }).catch(() => "")) : "";
+      const hash = await startConversation(agentKey, ai.label, model, title, undefined, project || undefined);
       if (!hash) {
         console.error("[Agent] User turn NOT recorded - starting the conversation failed (see warning above)");
         return;
@@ -541,6 +549,10 @@ export function useAgentSession(props: UseAgentSessionProps) {
     props.chatState.messageSequence = seq + 1;
     // At once: the person may change a file themselves a moment later.
     const changes = bubble.agentSurface !== "tools" && state.mode === "project" ? await turnChanged(bubble.agentLog ?? [], ai.aiConfig?.foundingKey ?? agentKey, ai.label) : undefined;
+    // A message sent while the AI works ends this record before the helper
+    // says which models served the turn: then the one of its last call.
+    const served = bubble.servedBy || (state.mode === "project" ? state.servedNow : "") || ai.aiConfig?.model || "agent";
+    if (changes) changes.models = bubble.servedByAll?.length ? bubble.servedByAll : [served];
     const tokens = bubble.tokens;
     // Persist the working log WITHOUT step outputs (labels, statuses,
     // receipts, thoughts, counts are the audit trail; raw outputs are
@@ -656,7 +668,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
       "assistant",
       bubble.content,
       seq,
-      bubble.servedBy || ai.aiConfig?.model || "agent",
+      served,
       undefined,
       tokens && tokens.total_tokens
         ? {
@@ -887,6 +899,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
     state.status = "working";
     state.lastFinishedAt = null;
     state.lastRouteServer = false;
+    state.servedNow = "";
     state.helpers = { device: 0, online: 0, server: 0 };
     state.liveStatus = "Thinking..";
     uiLog("[send] agent: preparing the wire");
@@ -1070,7 +1083,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
     if (!folder || state.mode !== "project" || state.copy) return true;
     let why = "";
     try {
-      const place = await copyPlace(folder, props.chatState.conversationHash ?? null, isFirstMessage(props.chatState.messages) ? "first" : "later");
+      const place = await copyPlace(folder, props.chatState.conversationHash ?? null, isFirstMessage(props.chatState.messages) ? "first" : "later", props.chatState.messages.some((m) => m.inCopy));
       if (!place.copy && !place.whyNot) return true;
       if (place.copy) {
         state.liveStatus = "Making a copy to work on..";
@@ -2100,9 +2113,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
         // (Stats first: a failed turn's finish below records the message.)
         const usage = update.usage;
         if (usage) {
-          const modelKey = usage.modelUsage
-            ? Object.keys(usage.modelUsage)[0]
-            : undefined;
+          const modelKeys = Object.keys(usage.modelUsage ?? {});
+          const modelKey: string | undefined = modelKeys[0];
           // Origin comes from what actually served the turn, not the AI's
           // setting: local models are always .gguf files, so a non-gguf
           // server on a pinned-online OR Auto AI is an online pick (Auto
@@ -2149,6 +2161,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
                   ? `online:${modelKey}`
                   : modelKey
               : m.servedBy,
+            servedByAll: modelKeys.map((k) => (k.toLowerCase().endsWith(".gguf") ? k : servedServer ? `external:${k}` : `online:${k}`)),
             routingReason: state.routeReason ? `${where} - ${state.routeReason}` : where,
             agentStats: {
               durationMs: usage.apiDurationMs,
@@ -2494,6 +2507,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
           ? "your server"
           : "";
       state.lastRouteServer = !!e.payload?.server;
+      const bare = model.replace(/^(online|external):/, "");
+      state.servedNow = !bare ? "" : e.payload?.online ? `online:${bare}` : e.payload?.server ? `external:${bare}` : bare;
       // Why routing picked it - shown on the turn's Model button (e.g.
       // "online by default (Ornith on your device is as capable)").
       state.routeReason = typeof e.payload?.reason === "string" ? e.payload.reason : "";
@@ -3021,6 +3036,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
             action: {
               ...i.action,
               status: open ? (errorText ? ("failed" as const) : ("completed" as const)) : i.action.status,
+              ...(open ? { endUnknown: true } : {}),
               liveLine: dropLive ? undefined : i.action.liveLine,
             },
           };
@@ -3417,8 +3433,11 @@ export function useAgentSession(props: UseAgentSessionProps) {
       // The project's changes say it was undone, also on another device.
       const agentKey = props.selectedAi.value.aiConfig?.agentPubKey;
       const conversation = props.chatState.conversationHash;
-      if (agentKey && conversation && m.transcriptHash) {
-        void invokeTauri("record_undone", { agentKey, conversationHash: conversation, targetHash: m.transcriptHash }).catch((e) => uiLog(`[changes] the undo is not in the record: ${e}`));
+      // A message sent while the AI worked left the turn in more than one
+      // reply, and Undo put back all of it.
+      const parts = props.chatState.messages.filter((x) => x.role === "assistant" && x.promptIndex === m.promptIndex && x.transcriptHash);
+      for (const part of agentKey && conversation ? parts : []) {
+        void invokeTauri("record_undone", { agentKey, conversationHash: conversation, targetHash: part.transcriptHash }).catch((e) => uiLog(`[changes] the undo is not in the record: ${e}`));
       }
       props.chatState.messages = props.chatState.messages.map((x) =>
         x.id === messageId

@@ -1,5 +1,7 @@
 use super::*;
 
+const DAY: std::time::Duration = std::time::Duration::from_secs(86_400);
+
 struct World {
     _dir: tempfile::TempDir,
     project: PathBuf,
@@ -104,12 +106,12 @@ fn changes_come_in_to_the_byte_and_are_undone() {
     assert_eq!(sh(&w.project, &["log", "--oneline"]).lines().count(), 1, "nothing was committed");
     assert_eq!(copy.changes().unwrap(), vec![], "what came in is the new beginning");
 
-    assert!(copy.can_undo());
+    assert!(copy.can_undo(DAY));
     assert_eq!(copy.undo().unwrap(), Undone { files: 4, left: vec![] });
     assert_eq!(what_git_sees(&w.project), before);
     assert_eq!(read(&w.project, "old.txt"), "old\n");
     assert_eq!(std::fs::read(w.project.join("photo.bin")).unwrap(), [0u8, 159, 146, 150, 255, 0]);
-    assert!(!copy.can_undo());
+    assert!(!copy.can_undo(DAY));
     assert_eq!(copy.changes().unwrap().len(), 4, "and can be brought in again");
 }
 
@@ -218,7 +220,7 @@ fn nothing_comes_in_when_one_file_cannot_be_written() {
     assert!(why.contains("src/home.txt") && why.contains("nothing was brought in"), "{why}");
     assert!(!w.project.join("a-first.txt").exists());
     assert!(read(&w.project, "src/home.txt").starts_with("one\n"));
-    assert!(!copy.can_undo());
+    assert!(!copy.can_undo(DAY));
     assert_eq!(copy.changes().unwrap().len(), 2);
 }
 
@@ -313,4 +315,54 @@ fn a_change_within_the_same_second_is_seen() {
     }
     assert!(copy.theirs().unwrap().contains_key("old.txt"), "in the project");
     assert_eq!(copy.changes().unwrap().iter().map(|c| (c.path.as_str(), c.both)).collect::<Vec<_>>(), [("old.txt", true)], "in the copy");
+}
+
+#[test]
+fn what_could_not_be_put_back_is_said_kept_and_put_back_first_the_next_time() {
+    let w = world();
+    let copy = WorkCopy::make(&w.project, &w.copies, "c1").unwrap();
+    write(&copy.files(), "src/home.txt", "from the copy\n");
+    let kept = copy.place.join("before");
+    write(&kept, "0", "one\n");
+    // A folder stands where the file has to go: it cannot be written.
+    write(&w.project, "src/other.txt/in the way.txt", "x\n");
+    let why = copy.put_all_back(vec![BeforeFile { path: "src/other.txt".into(), kept: Some("0".into()), after: None }]).unwrap_err();
+    assert!(why.contains("src/other.txt") && why.contains("kept in"), "{why}");
+    assert!(copy.can_undo(std::time::Duration::ZERO), "a copy that owes a file is never tidied away");
+    let why = copy.bring_in().unwrap_err();
+    assert!(why.contains("src/other.txt"), "{why}");
+    assert!(read(&w.project, "src/home.txt").starts_with("one\n"), "nothing new comes in before that");
+    std::fs::remove_dir_all(w.project.join("src/other.txt")).unwrap();
+    assert_eq!(copy.bring_in().unwrap(), Brought::Done { files: 1 });
+    assert_eq!(read(&w.project, "src/other.txt"), "one\n");
+    assert_eq!(read(&w.project, "src/home.txt"), "from the copy\n");
+}
+
+#[test]
+fn any_line_left_of_two_versions_keeps_a_file_out() {
+    let w = world();
+    let copy = WorkCopy::make(&w.project, &w.copies, "c2").unwrap();
+    write(&copy.files(), "src/theme.txt", "Title\n=======\nblue\n");
+    write(&w.project, "src/theme.txt", "Title\n=======\ngreen\n");
+    assert!(matches!(copy.bring_in().unwrap(), Brought::Both { .. }));
+    assert_eq!(copy.put_together().unwrap().0, ["src/theme.txt"]);
+    let marked = read(&copy.files(), "src/theme.txt");
+    let without = |gone: &[&str]| marked.lines().filter(|l| !gone.iter().any(|g| l.starts_with(g))).map(|l| format!("{l}\n")).collect::<String>();
+    for left in [without(&["<<<<<<<"]), without(&["<<<<<<<", "|||||||", ">>>>>>>"]), without(&["<<<<<<<", "======="])] {
+        write(&copy.files(), "src/theme.txt", &left);
+        assert!(matches!(copy.bring_in().unwrap(), Brought::Unfinished { .. }), "{left}");
+    }
+    // The heading's own line is the person's.
+    write(&copy.files(), "src/theme.txt", "Title\n=======\ngreen and blue\n");
+    assert_eq!(copy.bring_in().unwrap(), Brought::Done { files: 1 });
+}
+
+#[test]
+fn a_file_deleted_in_the_project_and_changed_in_the_copy_is_said_to_be() {
+    let w = world();
+    let copy = WorkCopy::make(&w.project, &w.copies, "c3").unwrap();
+    write(&copy.files(), "old.txt", "new words\n");
+    std::fs::remove_file(w.project.join("old.txt")).unwrap();
+    let change = copy.changes().unwrap().remove(0);
+    assert!(change.both && change.gone && change.kind == Kind::Changed);
 }

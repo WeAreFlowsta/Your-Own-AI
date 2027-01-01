@@ -4,7 +4,7 @@
  *  only when the person says so; a path is never the computer's full one. */
 import { saveExport, slug, type ExportResult } from "./exportConversation.ts";
 import { markdownToPlainText } from "./plainText.ts";
-import { allowedBy, checkAfter, workedBy, type FileChanged, type TurnShown } from "./projectHistory.ts";
+import { allowedBy, checkAfter, checkWords, gapLine, workedBy, type FileChanged, type TurnShown } from "./projectHistory.ts";
 import { keptReview, reviewLines } from "./review.ts";
 
 export interface ChangeExport {
@@ -15,18 +15,18 @@ export interface ChangeExport {
 /** A command with the person's own folder in it does not carry their name. */
 const withoutName = (command: string) => command.replace(/(\/(home|Users)\/|[A-Za-z]:\\Users\\)[^/\\\s"']+/g, "~");
 
-const WAYS = { edited: "edited", during: "changed while the AI worked" } as const;
+const WAYS = { edited: "edited by the AI", command: "a command the AI ran names it", during: "changed while the AI worked, by a command or by someone else" } as const;
 
 export function changeToMarkdown(c: FileChanged, turn: TurnShown, project: string, nameOf: (file: string) => string, options: ChangeExport = {}, signed = false): string {
   const r = turn.record;
-  const print = (p: string | null, none: string) => (p ? (p.startsWith("size:") ? `${p.slice(5)} bytes, too large to fingerprint` : `\`${p}\``) : none);
+  const print = (p: string | null, none: string) => (p ? (p.startsWith("size:") ? `${p.split(":")[1]} bytes, too large for a fingerprint of all of it` : `\`${p}\``) : none);
   const out = [
     `# A change in ${project}`,
     "",
     `- **When:** ${new Date(c.at / 1000).toISOString()} (this computer's clock)`,
-    `- **Done by:** ${c.aiName}${r?.ai ? `, AI key \`${r.ai}\`` : ""}`,
+    `- **AI at work:** ${c.aiName}${r?.ai ? `, AI key \`${r.ai}\`` : ""}`,
     `- **Done for:** ${r?.person ? `identity \`${r.person}\`` : "a person without a connected identity"}`,
-    `- **Model:** ${workedBy(turn.model, nameOf)}${turn.modelHash ? `, model file SHA-256 \`${turn.modelHash}\`` : ""}`,
+    `- **Model:** ${workedBy(turn, nameOf)}${turn.modelHash ? `, model file SHA-256 \`${turn.modelHash}\`` : ""}`,
     `- **Record:** \`${c.reply}\` in conversation \`${c.conversation}\``,
     ...(c.undone ? ["- **Afterward:** the person undid it"] : []),
     "",
@@ -36,17 +36,17 @@ export function changeToMarkdown(c: FileChanged, turn: TurnShown, project: strin
     "",
   ];
   for (const f of r?.files ?? []) {
-    const allowed = allowedBy(turn, f.path);
+    const allowed = allowedBy(turn, f.path, c.mine);
     const was = r!.start === false && !f.was ? "not known" : print(f.was, "the file was not there");
     out.push(`### ${f.path}`, "", `- **How:** ${WAYS[f.how] ?? f.how}${f.lines ? `, +${f.lines[0]} -${f.lines[1]} lines` : ""}`, `- **SHA-256 before:** ${was}`, `- **SHA-256 after:** ${print(f.now, "the file was deleted")}`);
     if (allowed) out.push(`- **Allowed by:** ${allowed.replace(/\bYou\b/g, "The person")}`);
     out.push("");
   }
-  if (r && !r.complete) out.push("_The list is not complete: there were more files than are looked at, or some could not be read._", "");
-  if (r?.copy) out.push("_Done in a copy of the project and brought in afterward. A file the person had changed too can differ from the fingerprint above._", "");
+  if (gapLine(r)) out.push(`_${gapLine(r)}_`, "");
+  if (r?.copy) out.push("_Done in a copy of the project. These are the files as they were in the copy. Not all of them need have been brought into the project, and one the person had changed too can differ there._", "");
   out.push("## Instructions given", "", ...(r?.instructions?.length ? r.instructions.map((i) => `- ${i.name}: ${i.count} ${i.count === 1 ? "instruction" : "instructions"}, SHA-256 \`${i.print}\``) : ["None."]), "");
-  const check = checkAfter(turn.steps);
-  if (check) out.push("## Check afterward", "", `\`${withoutName(check.command)}\` ${check.passed ? "passed" : "did not pass"}.`, "");
+  const check = checkAfter(turn);
+  if (check) out.push("## Check afterward", "", `\`${withoutName(check.command)}\` ${checkWords(check)}.`, "");
   const review = keptReview(turn.review);
   if (review) out.push(...reviewLines(review), "");
   out.push(

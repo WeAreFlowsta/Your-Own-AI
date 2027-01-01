@@ -141,6 +141,7 @@ describe("work on a copy", () => {
       timeout: 20_000, timeoutMsg: `the project's changes were not ${path || "empty"}`,
     });
     await listed("fruit.txt same true");
+    expect(await (await $('[data-testid="copy-quiet"]')).isExisting()).toBe(false);
     await click("copy-undo");
     await browser.waitUntil(async () => readFileSync(at("fruit.txt"), "utf8") === BEFORE, { timeout: 20_000, timeoutMsg: "the project's file was not put back" });
     await stage("waiting");

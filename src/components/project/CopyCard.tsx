@@ -5,7 +5,7 @@ import { LuCheck } from "@qwikest/icons/lucide";
 import LiquidMetalButton from "../LiquidMetalButton";
 import ConfirmModal from "../ConfirmModal";
 import {
-  COPY_CHANGED_EVENT, bothLine, bringIn, broughtLine, chooseVersion, copyNow, putTogether, togetherAsk, undoBringIn, undoneLine, waitingLine,
+  COPY_CHANGED_EVENT, bothLine, bothWords, bringIn, broughtLine, chooseVersion, copyNow, copyTrouble, putTogether, togetherAsk, undoBringIn, undoneLine, waitingLine,
   type BroughtNote, type CopyChange, type WorkCopy,
 } from "../../utils/projectCopy";
 
@@ -61,7 +61,7 @@ export const CopyCard = component$<CopyCardProps>((props) => {
         s.undo = true;
       }
     } catch (e) {
-      s.trouble = String(e);
+      s.trouble = copyTrouble(e);
     }
   });
 
@@ -92,10 +92,11 @@ export const CopyCard = component$<CopyCardProps>((props) => {
     s.trouble = "";
     try {
       await what();
+      await look();
     } catch (e) {
-      s.trouble = String(e);
+      await look();
+      s.trouble = copyTrouble(e);
     }
-    await look();
     working.value = false;
   });
 
@@ -112,7 +113,11 @@ export const CopyCard = component$<CopyCardProps>((props) => {
         Object.assign(s, { stage: "waiting", line: broughtLine(b.files), undo: b.files > 0 });
         if (b.files) void props.onBrought$({ copy: props.copy.id, files: b.prints });
       }
-      else if (b.is === "both") s.stage = "both";
+      else if (b.is === "both") {
+        // Which ones, before the card says so.
+        await look();
+        s.stage = "both";
+      }
       else Object.assign(s, { stage: "unfinished", unfinished: b.files });
     }),
   );
@@ -132,12 +137,15 @@ export const CopyCard = component$<CopyCardProps>((props) => {
     }),
   );
 
-  if (props.busy) return null;
+  const quiet = "px-1 text-sm text-[var(--text-muted)]";
+  const plain = <p class={quiet} data-testid="copy-quiet">Working on a copy of the project. Your own files stay as they are.</p>;
+  if (props.busy) return <div class="mx-auto mb-3 w-full max-w-3xl">{plain}</div>;
   const both = s.changes.filter((c) => c.both);
   const asking = s.stage === "both" && both.length > 0;
   const shown = asking ? both : s.changes;
   return (
     <div class="mx-auto mb-3 flex w-full max-w-3xl flex-col gap-3" data-testid="copy-area">
+      {!s.line && !shown.length && !s.trouble && plain}
       {s.line && (
         <p role="status" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-sm text-[var(--text-secondary)]" data-testid="copy-line">
           <LuCheck class="h-4 w-4 shrink-0 text-green-600 dark:text-green-400" />
@@ -150,7 +158,7 @@ export const CopyCard = component$<CopyCardProps>((props) => {
         </p>
       )}
       {shown.length > 0 && (
-        <section class={`rounded-2xl border bg-[var(--bg-card)] px-5 py-4 ${asking || s.stage === "unfinished" ? "border-amber-500/70" : "border-[var(--border-subtle)]"}`} data-testid="copy-card" data-stage={asking ? "both" : s.stage}>
+        <section class={`rounded-2xl border bg-[var(--bg-card)] px-5 py-4 ${asking || s.stage === "unfinished" ? "border-amber-500/70" : "border-[var(--border-subtle)]"}`} data-testid="copy-card" data-stage={asking ? "both" : s.stage === "both" ? "waiting" : s.stage}>
           <h2 class="text-base font-semibold text-[var(--text-primary)]">
             {asking ? (both.length === 1 ? "You changed one of these files too" : "You changed some of these files too") : s.stage === "unfinished" ? "Not put together yet" : "Working on a copy"}
           </h2>
@@ -169,14 +177,14 @@ export const CopyCard = component$<CopyCardProps>((props) => {
                   {asking && s.choose.includes(c.path) ? (
                     <span class="flex shrink-0 gap-3">
                       <button type="button" class="font-medium text-[var(--highlight-solid)] hover:underline" disabled={working.value} onClick$={() => pick(c.path, true)} data-testid="copy-keep-mine">
-                        Keep mine
+                        {bothWords(c).mine}
                       </button>
                       <button type="button" class="font-medium text-[var(--highlight-solid)] hover:underline" disabled={working.value} onClick$={() => pick(c.path, false)} data-testid="copy-take-this">
-                        Use this one
+                        {bothWords(c).here}
                       </button>
                     </span>
                   ) : asking ? (
-                    <span class="shrink-0">Changed in both</span>
+                    <span class="shrink-0">{bothWords(c).says}</span>
                   ) : (
                     <Lines change={c} />
                   )}
@@ -238,7 +246,7 @@ export const CopyCard = component$<CopyCardProps>((props) => {
             await props.onDiscard$();
             s.changes = [];
           } catch (e) {
-            s.trouble = String(e);
+            s.trouble = copyTrouble(e);
           }
           working.value = false;
           sure.value = false;

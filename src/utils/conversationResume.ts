@@ -231,6 +231,7 @@ export async function loadConversationMessages(
       agentTurn: e.agent_log ? true : undefined,
       agentSurface: e.agent_log?.surface ?? (typeof (e as any).folder_path === 'string' && /[\\/]tool-sessions[\\/]/.test((e as any).folder_path) ? 'tools' : e.agent_log ? 'project' : undefined),
       agentLog: logItems,
+      inCopy: e.agent_log?.changes?.copy ? true : undefined,
       agentStats: e.agent_log?.stats ?? undefined,
     };
   });

@@ -11,7 +11,7 @@ import { choosePageProject, projectName } from "../../utils/projectInstructions"
 import { formatModelDisplayName } from "../../utils/modelNameFormatter";
 import { keptReview, reviewTitle } from "../../utils/review";
 import {
-  allowedBy, changesSeen, checkAfter, instructionsGivenLine, readChanges, readTurn, stateLine, whenDone, workedBy,
+  allowedBy, changesSeen, checkAfter, checkWords, doneWhile, gapLine, howLine, instructionsGivenLine, largeFile, readChanges, readTurn, stateLine, whenDone, workedBy,
   type FileChanged, type FileHistory, type TurnShown,
 } from "../../utils/projectHistory";
 
@@ -20,6 +20,7 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
   const nav = useNavigate();
   const file = useSignal<FileHistory | null>(null);
   const looked = useSignal(false);
+  const trouble = useSignal(false);
   /** The one that is open, by its reply. */
   const open = useSignal("");
   const turns = useSignal<Record<string, TurnShown | null>>({});
@@ -27,19 +28,23 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
   const exporting = useSignal<FileChanged | null>(null);
   const exported = useSignal<{ reply: string; says: string } | null>(null);
 
-  const show = $(async (c: FileChanged) => {
-    open.value = open.value === c.reply ? "" : c.reply;
-    if (c.reply in turns.value) return;
+  const readIn = $(async (c: FileChanged) => {
     const turn = await readTurn(c).catch((e) => {
       console.warn("[changes] the turn could not be read:", e);
       return null;
     });
     turns.value = { ...turns.value, [c.reply]: turn };
   });
+  const show = $(async (c: FileChanged) => {
+    open.value = open.value === c.reply ? "" : c.reply;
+    if (!turns.value[c.reply]) await readIn(c);
+  });
 
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(
-    async ({ track }) => {
+    async ({ track, cleanup }) => {
+      let here = true;
+      cleanup(() => (here = false));
       const [at, name] = [track(() => folder), track(() => path)];
       const take = (all: FileHistory[] | null) => {
         file.value = all?.find((f) => f.path === name) ?? null;
@@ -47,8 +52,19 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
         if (newest && !open.value) void show(newest);
       };
       take(changesSeen(at));
-      take(await readChanges(at).catch(() => changesSeen(at)));
+      const now = await readChanges(at).catch((e) => {
+        console.warn("[changes] not read:", e);
+        return null;
+      });
+      if (!here) return;
+      if (now) take(now);
+      trouble.value = !now;
       looked.value = true;
+      // What was asked stands on the closed ones too.
+      for (const c of file.value?.changes.slice(1, 50) ?? []) {
+        if (!here) return;
+        if (!(c.reply in turns.value)) await readIn(c);
+      }
     },
     { strategy: "document-ready" },
   );
@@ -76,7 +92,13 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
   });
 
   const f = file.value;
-  if (!f) return looked.value ? <p class="text-sm text-[var(--text-secondary)]" data-testid="file-changes-none">No change to this file is known here.</p> : null;
+  if (!f) {
+    return (
+      <p role="status" class="text-sm text-[var(--text-secondary)]" data-testid="file-changes-none">
+        {!looked.value ? "Reading this file's changes" : trouble.value ? "This file's changes could not be read just now. Open this page again in a moment." : "No change to this file is known here."}
+      </p>
+    );
+  }
   const line = stateLine(f);
   return (
     <div class="flex flex-col gap-3.5">
@@ -89,8 +111,10 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
       {f.changes.map((c) => {
         const isOpen = open.value === c.reply;
         const turn = turns.value[c.reply];
-        const allowed = turn ? allowedBy(turn, path) : "";
-        const check = turn ? checkAfter(turn.steps) : null;
+        const allowed = turn ? allowedBy(turn, path, c.mine) : "";
+        const check = turn ? checkAfter(turn) : null;
+        const large = largeFile(c.now ?? c.was);
+        const gap = turn ? gapLine(turn.record) : "";
         const review = turn ? keptReview(turn.review) : undefined;
         const given = turn ? instructionsGivenLine(turn.record) : "";
         const aside = c.undone ? "Undone" : c.fromBefore ? "From before changes were recorded one by one" : (turn?.asked ?? "").split("\n")[0];
@@ -102,7 +126,7 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
           <section key={c.reply} class="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-5 py-4" data-testid="file-change" data-open={isOpen}>
             <button type="button" aria-expanded={isOpen} class="flex w-full items-center gap-3.5 text-left" onClick$={() => show(c)} data-testid="file-change-head">
               <h2 class="shrink-0 text-base font-semibold text-[var(--text-primary)]">
-                {c.aiName}, {whenDone(c.at)}
+                {doneWhile(c)}, {whenDone(c.at)}
               </h2>
               <span class="min-w-0 flex-1 truncate text-right text-sm text-[var(--text-secondary)]">{!isOpen || c.undone || c.fromBefore ? aside : ""}</span>
               <LuChevronDown class={`h-4 w-4 shrink-0 text-[var(--text-secondary)] transition-transform ${isOpen ? "rotate-180" : ""}`} />
@@ -119,18 +143,15 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
                 <div class={row}>
                   <span class={name}>What changed</span>
                   <span class={value} data-testid="change-what">
-                    {c.how === "during" ? (
-                      c.copy ? `By a command ${c.aiName} ran` : `It changed while ${c.aiName} worked, by a command or by someone else`
-                    ) : c.lines ? (
+                    {c.how === "edited" && c.lines ? (
                       <>
                         <span class="text-green-700 dark:text-green-400">+{c.lines[0]}</span> <span class="text-red-600 dark:text-red-400">-{c.lines[1]}</span> lines
                       </>
-                    ) : !c.fromBefore && !c.now ? (
-                      "The file was deleted"
                     ) : (
-                      "The file was written"
+                      howLine(c)
                     )}
                     {c.copy ? ". Done in a copy, then brought in" : ""}
+                    {large ? `. ${large}` : ""}
                   </span>
                 </div>
                 {allowed && (
@@ -152,13 +173,13 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
                 )}
                 <div class={row}>
                   <span class={name}>The work was done by</span>
-                  <span class={value} data-testid="change-model">{workedBy(turn.model, formatModelDisplayName)}</span>
+                  <span class={value} data-testid="change-model">{workedBy(turn, formatModelDisplayName)}</span>
                 </div>
                 {check && (
                   <div class={row}>
                     <span class={name}>Check afterward</span>
                     <span class={value} data-testid="change-check">
-                      <code class="font-mono text-[13px]">{check.command}</code> {check.passed ? "passed" : "did not pass"}
+                      <code class="font-mono text-[13px]">{check.command}</code> {checkWords(check)}
                     </span>
                   </div>
                 )}
@@ -178,6 +199,7 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
                     </LiquidMetalButton>
                   </div>
                 )}
+                {gap && <p class="mt-1.5 text-sm text-[var(--text-secondary)]" data-testid="change-gap">{gap}</p>}
                 {c.newer && <p class="mt-1.5 text-sm text-[var(--text-muted)]">Recorded by a newer version of the app, so some of it may not be shown.</p>}
               </div>
             )}
