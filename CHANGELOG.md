@@ -130,6 +130,12 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **A shorter notice when a model's context is tight for project work**,
   with where to change it.
 
+### Replies
+- **A long reply finishes.** A chat reply that reached its length limit
+  ended in the middle of a sentence or a line of code and looked complete.
+  The model now goes on where it stopped, and you get one whole reply. If it
+  still can't finish, a line under the reply says so.
+
 ### Routing
 - **Questions about what has changed lately are noticed.** "Have people
   stopped using this word as much recently?" has no news word in it, so it

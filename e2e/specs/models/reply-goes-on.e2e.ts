@@ -90,7 +90,7 @@ describe("a reply that reaches its length limit", () => {
     this.timeout(180_000);
     await ask("Write three small functions in Python, please.");
     await waitForReplyDone();
-    const text = await lastReply();
+    const text = (await lastReply())!.text;
     await shot("reply-went-on");
     expect(goOns.length).toBe(1);
     // What was whole was kept; the line cut in half was not.
@@ -110,7 +110,7 @@ describe("a reply that reaches its length limit", () => {
     goOns.length = 0;
     await ask("Tell me the story that never ends.");
     await waitForReplyDone();
-    const text = await lastReply();
+    const text = (await lastReply())!.text;
     await shot("reply-ran-out");
     // Asked a few times, then left as it is.
     expect(goOns.length).toBe(3);
@@ -118,5 +118,22 @@ describe("a reply that reaches its length limit", () => {
     expect(text).toContain("Part 3 says something");
     expect(await note()).toBe(true);
     expect(await (await $('[data-testid="reply-ran-out"]')).getText()).toBe("This reply ran out of room before it was finished. Ask for the rest in smaller parts.");
+  });
+
+  it("still says so when the conversation is opened again", async function () {
+    this.timeout(180_000);
+    const press = async (sel: string) => {
+      const el = await $(sel);
+      await el.waitForExist({ timeout: 60_000 });
+      await browser.execute((e) => (e as HTMLElement).click(), el);
+    };
+    await press('[data-testid="new-chat"]');
+    await browser.waitUntil(async () => !(await note()), { timeout: 30_000, timeoutMsg: "the old conversation stayed on screen" });
+    await press('button[title^="Conversations"]');
+    await press('[data-testid="conversation-item"] [data-testid="conversation-open"]');
+    await (await $('[data-testid="reply-ran-out"]')).waitForExist({ timeout: 120_000 });
+    await shot("reply-ran-out-again");
+    // Under the one reply that ran out, and not under the one that went on.
+    expect((await $$('[data-testid="reply-ran-out"]')).length).toBe(1);
   });
 });
