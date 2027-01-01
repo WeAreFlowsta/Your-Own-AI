@@ -18,6 +18,10 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   instructions they were given. (Projects)
 - **Work on a copy.** Your files stay as they are until you bring the
   changes in. (Projects)
+- **Permission requests in plain words.** When your AI asks to do
+  something, the request says what will happen and why, and warns you when
+  it can't be undone, leaves your computer or reaches outside the project.
+  The exact command is still there. (Projects)
 - **Search in projects works on Windows.** Your AI could not search your
   files there and was told nothing matched. It can now. (Projects)
 - **Projects keep to what you asked on a small context.** When a long

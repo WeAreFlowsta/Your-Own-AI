@@ -80,13 +80,15 @@ describe("a download the person allows by site", () => {
     await shot("download-site-card");
     const text = await cardText();
     console.log(`e2e: download site | the card: ${JSON.stringify(text.slice(0, 400))}`);
-    // One request, one card; its place in the work is a line, not a copy.
+    // One request, one card, and no line or copy of it in the work above.
     expect(await cards()).toBe(1);
-    expect(await (await $('[data-testid="permission-waiting"]')).isExisting()).toBe(true);
+    expect(await (await $('[data-testid="permission-waiting"]')).isExisting()).toBe(false);
+    expect(text).toContain("Your AI wants to read a web page");
+    expect(text).toContain(`Opens one page on ${SITE} and reads it.`);
     expect(text).toContain(`curl -s https://${SITE}/ | head -3`);
     await (await $('[data-testid="permission-next"]')).click();
     await shot("download-site-next-time");
-    expect(await (await $('[data-testid="permission-next-list"]')).getText()).toContain("Always ask me, even with Everything");
+    expect(await (await $('[data-testid="permission-next-list"]')).getText()).toContain("Ask me again");
     expect(await (await $('[data-testid="permission-always"]')).getText()).toBe(`Always allow downloads from ${SITE} in this project`);
     await (await $('[data-testid="permission-always"]')).click();
     await (await $('[data-testid="permission-allow"]')).click();

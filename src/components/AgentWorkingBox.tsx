@@ -453,6 +453,13 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
       return s;
     });
 
+    /** The step the card below asks about, while it waits. */
+    const askedCall = useComputed$(() => {
+      if (permissionBelow == null) return undefined;
+      const p = log.find((i) => i.type === "permission" && i.permission.requestId === permissionBelow);
+      return p?.type === "permission" && p.permission.state === "pending" ? p.permission.toolCallId : undefined;
+    });
+
     /** The harness is condensing the session's notes: a model call of its
      *  own, so seconds without an update are expected, not "quiet". */
     const condensing = useComputed$(() =>
@@ -771,7 +778,7 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                       ) : (
                         <LuX class="h-4 w-4 shrink-0 text-red-500 dark:text-red-400" />
                       )}
-                      <span class="truncate">
+                      <span class="truncate" title={pm.command}>
                         {expired
                           ? `This request expired - the agent stopped. (${pm.command || pm.title})`
                           : pm.receipt || `${allowed ? "Allowed" : "Declined"}: ${pm.command || pm.title}`}
@@ -781,16 +788,8 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                 );
               }
               // One request, one card: it is above the message box, where
-              // the answer is given. Its place in the work stays marked.
-              if (permissionBelow === pm.requestId) {
-                return (
-                  <div key={el.id} class="max-w-4xl mx-auto w-full" data-testid="permission-waiting">
-                    <div class="flex items-center gap-2 px-4 py-2 rounded-lg border border-dashed border-[var(--border-subtle)] text-sm text-[var(--text-muted)]">
-                      <span class="truncate">Waiting for your answer below</span>
-                    </div>
-                  </div>
-                );
-              }
+              // the answer is given.
+              if (permissionBelow === pm.requestId) return null;
               return (
                 <AgentPermissionCard
                   key={el.id}
@@ -805,7 +804,10 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                 />
               );
             }
-            const rows = rowsFor(el.items, !detailed.value && !compact, waitLines.value, knownIds.value);
+            // What is asked about is on the card, not here as well.
+            const asked = el.items.filter((i) => !(i.kind === "action" && i.action.toolCallId === askedCall.value && (i.action.status === "pending" || i.action.status === "in_progress")));
+            if (!asked.length) return null;
+            const rows = rowsFor(asked, !detailed.value && !compact, waitLines.value, knownIds.value);
             return (
               <div key={el.id} class="flex flex-col gap-0.5 py-0.5">
                 {rows.map((row) => {

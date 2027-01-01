@@ -422,6 +422,8 @@ export interface AgentActionDiff {
   path: string;
   added: number;
   removed: number;
+  /** The text is the whole file, not a part of it. */
+  whole?: boolean;
   lines?: import('../utils/lineDiff').DiffLine[];
 }
 
@@ -437,6 +439,10 @@ export interface AgentPermission {
   kind?: string;
   /** The exact command for execute asks - shown whole, never truncated. */
   command?: string;
+  /** The AI's own words for why it wants to run the command. */
+  why?: string;
+  /** The address of a page the app's own reader would open. */
+  page?: string;
   /** The exact payload for tool asks with no command - e.g. the NOTE the
    *  agent wants to remember. Shown verbatim on the card. */
   detail?: string;
@@ -475,6 +481,8 @@ export interface AgentPermission {
   coversMore?: boolean;
   /** Asked in a project, which has such a list (an AI's tools in chat have none). */
   inProject?: boolean;
+  /** The project was on Everything when this was asked. */
+  everything?: boolean;
 }
 
 /** Compact per-turn ledger of EVERY permission decision the harness made -

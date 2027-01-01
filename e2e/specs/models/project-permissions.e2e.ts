@@ -5,8 +5,9 @@
 // - it is listed in Project settings, and "Ask again" makes the open session
 //   ask again;
 // - a command on "Always ask me before" asks even with Everything on, the
-//   card says so, and "Follow my permissions setting" takes it off again;
-// - "Always ask me" on a card puts the command on the list.
+//   card says so, and "Stop asking about this" takes it off again;
+// - the card says what will happen in plain words, with the exact command, and
+//   its next time is "Ask me again" or "Always allow ..".
 // Needs the Build helper on this machine (skipped otherwise) and a model.
 //
 //   YOAI_E2E_LONG=1 YOAI_E2E_MODELS_DIR=~/.cache/yoai-models-4b node e2e/run.mjs models --spec <this file>
@@ -30,7 +31,12 @@ const click = async (id: string) => {
   await (await q(id)).click();
 };
 const cards = () => browser.execute(() => document.querySelectorAll("[data-agent-permission-card]").length);
-const cardText = () => browser.execute(() => (document.querySelector("[data-agent-permission-card]") as HTMLElement | null)?.innerText ?? "");
+/** The card shows once it knows what the disk says about the places named. */
+const cardText = async () => {
+  const text = () => browser.execute(() => (document.querySelector("[data-agent-permission-card]") as HTMLElement | null)?.innerText ?? "");
+  await browser.waitUntil(async () => !!(await text()).trim(), { timeout: 10_000, timeoutMsg: "the card never showed its words" });
+  return text();
+};
 /** To the turn's end. An AI that runs the command once more is asked about
  *  again, which is right: that is allowed too. */
 const finished = (why: string) => browser.waitUntil(async () => {
@@ -58,10 +64,6 @@ const openSettings = async () => {
 const back = async () => {
   await click("page-back");
   await (await q("chat-input")).waitForDisplayed({ timeout: 30_000 });
-};
-const pick = async (id: string) => {
-  await click("permission-next");
-  await click(id);
 };
 
 describe("what is allowed for good, and what always asks", () => {
@@ -180,13 +182,22 @@ describe("what is allowed for good, and what always asks", () => {
     expect(await askToRun(COMMAND, async () => (await cards()) > 0, ANEW)).toBeGreaterThan(0);
     expect(ticks()).toBe(before);
     expect(await cards()).toBe(1);
-    // "Always ask me" on the card puts it on the project's list.
-    await pick("permission-next-ask");
+    const words = await cardText();
+    expect(words).toContain("Your AI wants to run a program");
+    expect(words).toContain("Runs the program tick.cjs.");
+    expect(words).toContain("We can't tell from here what it changes.");
+    expect(words).toContain(COMMAND);
+    // The work above it does not show the same request again.
+    expect(await (await q("permission-waiting")).isExisting()).toBe(false);
+    expect(await browser.execute(() => document.querySelector('[data-testid="chat-input"]')?.parentElement?.innerText ?? "")).toContain("Not sure? Ask");
+    await click("permission-next");
     await shot("permissions-next-time");
+    expect(await (await q("permission-next-list")).getText()).toMatch(/^Ask me again\s+Always allow this command in this project/);
+    await click("permission-next-follow");
     await click("permission-allow");
     await finished("the turn never finished after Allow");
     expect(ticks()).toBeGreaterThan(before);
-    expect(await choices()).toEqual({ commands: ["node"] });
+    expect(await choices()).toEqual({});
     expect((await allowed()).allowed).toEqual([]);
   });
 
@@ -205,12 +216,15 @@ describe("what is allowed for good, and what always asks", () => {
     const text = await cardText();
     await shot("permissions-publish-card");
     expect(text).toContain("Your AI wants to publish code");
+    expect(text).toContain("Once sent, it can't be taken back.");
     expect(text).not.toContain("Auto stopped here");
     expect(await (await q("permission-next")).getAttribute("data-now")).toBe("ask");
-    await pick("permission-next-follow");
+    await click("permission-next");
+    expect(await (await q("permission-next-list")).getText()).toMatch(/^Always ask me\s+Stop asking about this$/);
+    await click("permission-next-follow");
     await click("permission-allow");
     await finished("the turn never finished after the publish card");
-    expect(await choices()).toEqual({ commands: ["node"] });
+    expect(await choices()).toEqual({});
     // Off the list: with Everything on it runs.
     let asked = false;
     await askToRun(`${push} origin main`, async () => {

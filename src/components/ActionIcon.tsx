@@ -11,6 +11,7 @@ import {
   LuArrowRightLeft,
   LuTerminal,
   LuGlobe,
+  LuPlus,
   LuUsers,
   LuHourglass,
   LuSquare,
@@ -95,6 +96,7 @@ export const ActionIcon = component$<ActionIconProps>((props) => {
         : name === "move" ? <LuArrowRightLeft class={g} />
         : name === "run" ? <LuTerminal class={g} />
         : name === "web" ? <LuGlobe class={g} />
+        : name === "install" ? <LuPlus class={g} />
         : name === "helper" ? <LuUsers class={g} />
         : name === "wait" ? <LuHourglass class={g} />
         : name === "stop" ? <LuSquare class={g} />

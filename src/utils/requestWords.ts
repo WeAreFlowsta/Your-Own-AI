@@ -20,6 +20,8 @@ export interface Said {
   warn?: string;
   /** What kind of thing it is, for the picture beside the title. */
   icon: "run" | "edit" | "delete" | "web" | "install" | "read" | "move";
+  /** All of it was understood: the sentence can stand for the request. */
+  read: boolean;
 }
 
 interface Step {
@@ -34,13 +36,28 @@ interface Step {
   reads?: boolean;
 }
 
+/** What the disk says about a path (`request_look.rs`). */
+export interface Found {
+  there: boolean;
+  folder: boolean;
+  files: number;
+  /** More than were counted. */
+  more?: boolean;
+  /** A link itself. */
+  link?: boolean;
+  /** Reached through a link that leads out of the project. */
+  outside?: boolean;
+}
+
 export interface Place {
-  /** The project's folder. */
+  /** Where the AI works: the project's folder, or the copy of it. */
   folder?: string;
   /** The person's home folder. */
   home?: string;
-  /** Files in a folder or behind a name, when the app has counted them. */
-  count?: (path: string) => { files: number; folder: boolean } | undefined;
+  /** The AI works in a copy of the project. */
+  copy?: boolean;
+  /** What is at a path, written from where the AI works. */
+  look?: (path: string) => Found | undefined;
 }
 
 const MAX_NAME = 60;
@@ -107,12 +124,29 @@ function withoutTexts(line: string): string | undefined {
   return out.join("\n");
 }
 
+const LOOP = /(^|[;\n&][ \t]*)for[ \t]+([A-Za-z_]\w*)[ \t]+in[ \t]+([\w./*?~@%+,:= \t-]+?)[ \t]*[;\n]\s*do\s+([\s\S]*?)[;\n]\s*done(?=[ \t]*(?:$|[;\n&]))/;
+
+/** A plain loop over named files, as its steps done to all of them. One with
+ *  anything more to it stays as it is, and is not read. */
+function withoutLoops(text: string): string {
+  let out = text;
+  for (let n = 0; n < 5; n++) {
+    const m = LOOP.exec(out);
+    if (!m) break;
+    const [all, before, item, files, body] = m;
+    if (new RegExp(`\\b(for|while|until|if|case|select|do|done)\\b|\\b${item}=`).test(body)) break;
+    const each = new RegExp(`(^|\\s)(?:"\\$${item}"|"\\$\\{${item}\\}"|\\$${item}|\\$\\{${item}\\})(?=\\s|$|;)`, "g");
+    out = out.slice(0, m.index) + before + body.replace(each, (_, space) => space + files.trim()) + out.slice(m.index + all.length);
+  }
+  return out;
+}
+
 /** A command line as its steps, or nothing when it holds anything this does
- *  not read: a variable, a command inside a command, a loop, a script. */
+ *  not read: a variable, a command inside a command, a script. */
 export function stepsOf(line: string): Piece[] | undefined {
   const bare = withoutTexts(line);
   if (bare === undefined) return undefined;
-  const text = bare.replace(/\\\r?\n/g, " ");
+  const text = withoutLoops(bare.replace(/\\\r?\n/g, " "));
   const out: Piece[] = [];
   let more = false;
   let words: string[] = [];
@@ -434,6 +468,8 @@ function meaning(words: string[]): Step {
 
 // ------------------------------------------------------------- saying it
 
+const outsideOf = (shown: string, at: Place) => `${name(shown).name} is outside ${at.copy ? "the copy your AI works in" : "this project"}.`;
+
 const WARN: Record<Exclude<Care, "outside">, string> = {
   admin: "It runs with administrator rights, so it can change anything on this computer.",
   sent: "Once sent, it can't be taken back.",
@@ -464,23 +500,23 @@ function sentence(parts: Part[]): Part[] {
   return out;
 }
 
-function warning(care: Set<Care>, outside: string[]): string | undefined {
+function warning(care: Set<Care>, outside: string[], at: Place): string | undefined {
   const order: Care[] = ["admin", "sent", "gone", "outside", "computer", "unknown"];
   const c = order.find((x) => care.has(x));
   if (!c) return undefined;
-  const said = c === "outside" ? `${name(outside[0]).name} is outside this project.` : WARN[c];
+  const said = c === "outside" ? outsideOf(outside[0], at) : WARN[c];
   return care.has("unknown") && c !== "unknown" && c !== "admin" ? `${said.replace(/\.$/, "")}, and we can't tell what the rest does.` : said;
 }
 
 /** A command that is not read at all: no guess, and the title it may still
  *  have from the "Always ask me before" switches (`wants`). */
-const unread = (wants?: string): Said => ({ title: wants ?? "Your AI wants to run a command", does: ["Runs the command below."], warn: WARN.unknown, icon: "run" });
+const unread = (wants?: string): Said => ({ title: wants ?? "Your AI wants to run a command", does: ["Runs the command below."], warn: WARN.unknown, icon: "run", read: false });
 
 export function sayCommand(command: string, at: Place = {}, wants?: string): Said {
   const pieces = command.length > 20_000 ? undefined : stepsOf(command);
   if (!pieces) {
     return /^\s*(?:cd\s+\S+\s*&&\s*)?(python[\d.]*|node|bash|sh|ruby|perl)\s+(-\s*<<|<<|-[ce]\s)/.test(command)
-      ? { title: wants ?? "Your AI wants to run a program", does: ["Runs a small program your AI wrote for this, shown below."], warn: WARN.unknown, icon: "run" }
+      ? { title: wants ?? "Your AI wants to run a program", does: ["Runs a small program your AI wrote for this, shown below."], warn: WARN.unknown, icon: "run", read: false }
       : unread(wants);
   }
   const care = new Set<Care>();
@@ -488,7 +524,10 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
   const steps: Step[] = [];
   // Where a relative name starts from; not known after a `cd` out of the project.
   let from: string | undefined = "";
+  const look = (p: string) => (/^(~|\/|[a-z]:)/i.test(slashes(p)) ? at.look?.(p) : from === undefined ? undefined : at.look?.(from ? `${from}/${p}` : p));
   let fed: Step | undefined;
+  // Every place it names was looked at: none is reached through a link unseen.
+  let seen = true;
   for (const piece of pieces) {
     const step: Step = piece.words.length ? meaning(piece.words) : { title: "change a file", does: [] };
     if (piece.words[0] === "cd") {
@@ -524,7 +563,13 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
     }
     for (const p of [...(step.paths ?? []), ...piece.writes.map((w) => w.path)]) {
       const where = placed(p, at, from);
-      if (where.outside && !/^\/(tmp|dev\/null)/.test(where.shown)) {
+      const is = look(p);
+      if (!is) seen = false;
+      // A link that is deleted is only the link.
+      if (is?.outside && !(is.link && step.icon === "delete")) {
+        care.add("outside");
+        outside.push(where.shown);
+      } else if (where.outside && !/^\/(tmp|dev\/null)/.test(where.shown)) {
         care.add("outside");
         outside.push(where.shown);
       }
@@ -533,17 +578,19 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
     if (piece.writes.length) {
       // `echo .. > file`: the file is the news, not the line that is printed.
       const wrote: Part[] = ["writes ", ...list(piece.writes.map((w) => w.path))];
-      if (piece.writes.some((w) => !w.more && at.count?.(w.path))) {
+      if (piece.writes.some((w) => !w.more && look(w.path)?.there)) {
         care.add("gone");
         wrote.push(", over what is in it now");
       }
       if (step.reads && !/web/.test(step.icon ?? "")) Object.assign(step, { title: "write a file", icon: "edit", does: wrote, reads: false });
       else step.does = [...step.does, " and ", ...wrote];
     }
-    if (step.title === "delete files" && step.paths?.length === 1 && at.count) {
-      const c = at.count(step.paths[0]);
-      if (c?.folder) step.does = ["deletes the folder ", name(step.paths[0]), c.files === 1 ? " and the one file in it" : ` and the ${c.files.toLocaleString("en-US")} files in it`];
-      else if (c) step.does = ["deletes ", name(step.paths[0])];
+    if (step.title === "delete files" && step.paths?.length === 1) {
+      const c = look(step.paths[0]);
+      const n = c?.files.toLocaleString("en-US");
+      if (c?.folder) step.does = ["deletes the folder ", name(step.paths[0]), c.more ? " and everything in it" : c.files === 0 ? ", which holds no files" : c.files === 1 ? " and the one file in it" : ` and the ${n} files in it`];
+      else if (c?.link) step.does = ["deletes the link ", name(step.paths[0]), ", not what it leads to"];
+      else if (c?.there) step.does = ["deletes ", name(step.paths[0])];
     }
     // A pipe that only looks at what came before adds nothing to say.
     if (fed && step.reads && steps.length) {
@@ -555,33 +602,68 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
   }
   // Looking around before the real work is not worth a word.
   const telling = steps.some((s) => !s.reads) ? steps.filter((s) => !s.reads) : steps.slice(0, 1);
-  if (!telling.length) return { title: wants ?? "Your AI wants to run a command", does: ["Goes to another folder and does nothing there."], warn: warning(care, outside), icon: "read" };
+  if (!telling.length) return { title: wants ?? "Your AI wants to run a command", does: ["Goes to another folder and does nothing there."], warn: warning(care, outside, at), icon: "read", read: true };
+  // In a copy nothing of the person's own is gone, when all of it stays there.
+  const onlyCopy = !!at.copy && care.has("gone") && care.size === 1 && seen;
+  if (onlyCopy) care.delete("gone");
+  const does = sentence(joined(telling.map((s) => s.does)));
+  if (onlyCopy) does.push(" That is in the copy: your own files stay as they are.");
   const title = telling.length > 1 && new Set(telling.map((s) => s.title)).size > 1 ? "Your AI wants to do several things" : `Your AI wants to ${telling[0].title}`;
   return {
     title: telling.length === 1 && wants && !telling[0].icon ? wants : title,
-    does: sentence(joined(telling.map((s) => s.does))),
-    warn: warning(care, outside),
+    does,
+    warn: warning(care, outside, at),
     icon: telling.length > 1 ? "run" : telling[0].icon ?? "run",
+    read: !care.has("unknown"),
   };
 }
 
-/** A change to a file, which Undo puts back. */
-export function sayEdit(path: string | undefined, lines: { added: number; removed: number } | undefined, isNew: boolean, at: Place = {}): Said {
+/** The paths a command names, as `look` is asked for them. */
+export function pathsOf(command: string, at: Place = {}): string[] {
+  const asked = new Set<string>();
+  sayCommand(command, { ...at, look: (p) => void asked.add(p) as undefined });
+  return [...asked];
+}
+
+/** A change to a file by the editing tool, which Undo puts back in a project.
+ *  `whole`: the text given is the whole file. */
+export function sayEdit(path: string | undefined, lines: { added: number; removed: number; whole?: boolean } | undefined, at: Place = {}, undo = true): Said {
   const where = path ? placed(path, at) : undefined;
+  const is = path ? at.look?.(path) : undefined;
+  // Where the project is could not be read: neither inside nor outside is said.
+  const known = !!at.folder || !/^(~|\/|[a-z]:)/i.test(slashes(path ?? ""));
+  const outside = !!where && known && (where.outside || !!is?.outside);
   const n = lines ? Math.max(lines.added, lines.removed) : 0;
+  const count = `${n.toLocaleString("en-US")} line${n === 1 ? "" : "s"}`;
   const file: Part = where ? name(where.shown) : "a file";
-  return {
-    title: isNew ? "Your AI wants to make a file" : "Your AI wants to change a file",
-    does: isNew ? ["Makes ", file, n ? `, ${n} line${n === 1 ? "" : "s"} long` : "", ". You can undo it afterward."] : ["Changes ", n ? `${n} line${n === 1 ? "" : "s"} in ` : "", file, ". You can undo it afterward."],
-    warn: where?.outside ? `${name(where.shown).name} is outside this project.` : undefined,
-    icon: "edit",
-  };
+  const isNew = !!lines?.whole && is?.there === false;
+  const does: Part[] = isNew
+    ? ["Makes ", file, ...(n ? [`, ${count} long`] : []), "."]
+    : lines?.whole
+      ? ["Writes all of ", file, ...(is?.there ? [", over what is in it now"] : []), "."]
+      : ["Changes ", ...(n ? [`${count} in `] : []), file, "."];
+  if (undo && known && !outside) does.push(" You can undo it afterward.");
+  return { title: isNew ? "Your AI wants to make a file" : "Your AI wants to change a file", does, warn: outside ? outsideOf(where!.shown, at) : undefined, icon: "edit", read: true };
 }
 
 /** A page read by the app's own reader: nothing but the address goes out. */
 export function sayPage(url: string): Said {
   const host = hostOf(url);
-  return { title: "Your AI wants to read a web page", does: host ? ["Opens one page on ", name(host), " and reads it. Only the address below is sent."] : ["Opens the page below and reads it."], icon: "web" };
+  return { title: "Your AI wants to read a web page", does: host ? ["Opens one page on ", name(host), " and reads it. Only the address below is sent."] : ["Opens the page below and reads it."], icon: "web", read: true };
+}
+
+/** The same outside a project, where an AI uses its tools in a folder of its own. */
+export function notInProject(s: Said): Said {
+  const words = (t: string) => t.replace(/\bthis project's\b/g, "the folder's").replace(/\bthis project\b/g, "the folder your AI works in");
+  return { ...s, does: s.does.map((p) => (typeof p === "string" ? words(p) : p)), warn: s.warn && words(s.warn) };
+}
+
+/** The AI's own reason, as words of its own: no marks that would end the
+ *  quotation, and not longer than a reason is. */
+export function reasonOf(text: unknown): string | undefined {
+  if (typeof text !== "string") return undefined;
+  const t = text.replace(HIDDEN, " ").replace(/[“”„«»"]/g, "'").replace(/\s+/g, " ").trim();
+  return t ? (t.length > 240 ? `${t.slice(0, 239).trimEnd()}…` : t) : undefined;
 }
 
 /** The sentence as text, for the one-line receipt and the tests. */

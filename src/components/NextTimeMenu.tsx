@@ -35,7 +35,7 @@ export const NextTimeMenu = component$<{ options: NextTimeOption[]; now: NextTim
           class="flex max-w-full cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-input)] bg-[var(--bg-input)] px-3.5 py-2 font-medium text-[var(--text-primary)]"
           onClick$={() => (open.value = !open.value)}
         >
-          <span class="truncate">{options.find((o) => o.id === now)?.short}</span>
+          <span class="truncate">{options.find((o) => o.id === now)?.label}</span>
           <LuChevronDown class="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
         </button>
         {open.value && (
