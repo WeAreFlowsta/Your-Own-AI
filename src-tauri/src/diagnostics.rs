@@ -89,7 +89,7 @@ async fn build_report(app: &AppHandle) -> String {
     section(&mut r, "GPU safety", &gpu_section(&app));
     section(&mut r, "Downloaded models", &models_section(&app).await);
     section(&mut r, "Conductor", &conductor_section(&app));
-    section(&mut r, "Recent routing decisions", &routing_section());
+    section(&mut r, "Recent routing decisions", &routing_section(&app));
     section(
         &mut r,
         "System crash records (last 7 days)",
@@ -264,16 +264,14 @@ fn conductor_section(app: &AppHandle) -> String {
     }
 }
 
-fn routing_section() -> String {
+fn routing_section(app: &AppHandle) -> String {
     let decisions = crate::router::recent_routing_decisions();
+    let mut lines: Vec<String> = crate::router::missed_searches(app).into_iter().collect();
     if decisions.is_empty() {
-        return "none this session".to_string();
+        lines.push("none this session".to_string());
     }
-    decisions
-        .iter()
-        .map(|d| format!("[{}] {} - {}", d.at_ms, d.model, d.reason))
-        .collect::<Vec<_>>()
-        .join("\n")
+    lines.extend(decisions.iter().map(|d| format!("[{}] {} - {}", d.at_ms, d.model, d.reason)));
+    lines.join("\n")
 }
 
 fn log_dir(app: &AppHandle) -> Result<PathBuf, String> {

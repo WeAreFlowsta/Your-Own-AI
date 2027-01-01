@@ -2533,6 +2533,31 @@ pub struct RoutingDecision {
     /// Learned adjustments were in effect for this decision.
     #[serde(default)]
     pub adjusted: bool,
+    /// The person asked for a web search right after an answer from this
+    /// device: that question should have gone online (`missed_search`).
+    #[serde(default)]
+    pub missed_search: bool,
+}
+
+/// "Please search the web", and nothing else, straight after an answer from
+/// this device. The question before it needed the web and was not seen to.
+fn missed_search(mode: &str, query: &str, prev: &PrevTurn) -> bool {
+    mode == "online-offline" && !prev.web_off && !prev.health && prev.side.as_deref() == Some("device") && crate::memory_prompt::only_asks_for_the_web(query)
+}
+
+/// How often that happened, for a diagnostic report: numbers only, never
+/// what was asked. `None` when nothing was decided yet.
+pub(crate) fn missed_searches_line(log: &[RoutingDecision]) -> Option<String> {
+    if log.is_empty() {
+        return None;
+    }
+    let missed = log.iter().filter(|d| d.missed_search).count();
+    let unknown = log.iter().filter(|d| d.reason == DID_NOT_KNOW_SEARCHED || d.reason == DID_NOT_KNOW_ASKED).count();
+    Some(format!("Of the last {}: a web search asked for right after an answer from this device {missed}, the device said it did not know and the question went online {unknown}", log.len()))
+}
+
+pub(crate) fn missed_searches(app: &AppHandle) -> Option<String> {
+    missed_searches_line(&read_routing_log(app))
 }
 
 /// On-disk ring of real routing decisions (last LOG_KEEP), the source for
@@ -2835,7 +2860,7 @@ pub async fn routing_breakdown(app: AppHandle) -> RoutingBreakdown {
 static RECENT_DECISIONS: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<RoutingDecision>>> =
     std::sync::OnceLock::new();
 
-fn remember_decision(app: &AppHandle, mode: &str, share: &str, task: &str, difficulty: &str, model: &str, reason: &str, think: Option<bool>) {
+fn remember_decision(app: &AppHandle, mode: &str, share: &str, task: &str, difficulty: &str, model: &str, reason: &str, think: Option<bool>, missed_search: bool) {
     let adjusted = learned_adjustments(app).any();
     let side = if model.starts_with("online:") {
         "online"
@@ -2858,6 +2883,7 @@ fn remember_decision(app: &AppHandle, mode: &str, share: &str, task: &str, diffi
         side: side.to_string(),
         think,
         adjusted,
+        missed_search,
     };
     let ledger = RECENT_DECISIONS.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()));
     if let Ok(mut q) = ledger.lock() {
@@ -3091,7 +3117,7 @@ pub async fn online_fallback(
         return Some(OnlineFallback { model: id, name, failed_name, reason });
     }
     log::info!("[router] fallback: {failed} ({code}) -> {id}");
-    remember_decision(&app, "online-offline", &current_share(&app), &task, "", &id, &reason, None);
+    remember_decision(&app, "online-offline", &current_share(&app), &task, "", &id, &reason, None, false);
     Some(OnlineFallback { model: id, name, failed_name, reason })
 }
 
@@ -3126,7 +3152,7 @@ pub async fn online_when_device_did_not_know(
         .and_then(|(all, _)| all.iter().find(|m| bare(&m.id) == bare(&id)).map(|m| m.display_name.clone()))
         .unwrap_or_else(|| bare(&id));
     log::info!("[router] the device did not know -> {id}");
-    remember_decision(&app, "online-offline", &current_share(&app), &task, "", &id, reason, None);
+    remember_decision(&app, "online-offline", &current_share(&app), &task, "", &id, reason, None, false);
     Some(OnlineFallback { model: id, name, failed_name: String::new(), reason: reason.to_string() })
 }
 
@@ -3208,7 +3234,7 @@ pub(crate) async fn agent_stand_in(app: &AppHandle, tried: &[String], code: &str
         set_agent_online_override(Some(id.clone()));
         set_stand_in_why(Some(reason.clone()));
     }
-    remember_decision(app, "online-offline", &current_share(app), if plan { "reasoning" } else { "code" }, "", &id, &reason, None);
+    remember_decision(app, "online-offline", &current_share(app), if plan { "reasoning" } else { "code" }, "", &id, &reason, None, false);
     Some(AgentStandIn { model: id, reason })
 }
 
@@ -3320,7 +3346,7 @@ pub async fn route_with(
         // Every step used to be its own entry - the log (200 entries)
         // flooded, and Settings' "N in 10 went online" counted steps.
         if !(agent && repeats_last_agent_decision(plan, &r.model, &r.reason)) {
-            remember_decision(app, mode, effective_share(app, share).as_str(), task, difficulty, &r.model, &r.reason, r.think);
+            remember_decision(app, mode, effective_share(app, share).as_str(), task, difficulty, &r.model, &r.reason, r.think, missed_search(mode, query, prev));
         }
     }
     result
@@ -4389,6 +4415,27 @@ mod tests {
         assert!(easy_enough("frontier", "easy"));
         assert!(!easy_enough("frontier", "unknown"));
         assert!(!easy_enough("frontier", "hard"));
+    }
+
+    #[test]
+    fn a_search_asked_for_after_an_answer_from_here_is_counted() {
+        let from = |side: &str| PrevTurn { side: Some(side.into()), ..Default::default() };
+        assert!(missed_search("online-offline", "please search the web", &from("device")));
+        // It names its own subject, the answer came from online, the AI may
+        // not search, a health question stayed here on purpose.
+        assert!(!missed_search("online-offline", "search the web for a flat white recipe", &from("device")));
+        assert!(!missed_search("online-offline", "please search the web", &from("online")));
+        assert!(!missed_search("online-offline", "please search the web", &PrevTurn::default()));
+        assert!(!missed_search("offline", "please search the web", &from("device")));
+        assert!(!missed_search("online-offline", "please search the web", &PrevTurn { web_off: true, ..from("device") }));
+        assert!(!missed_search("online-offline", "please search the web", &PrevTurn { health: true, ..from("device") }));
+
+        // An entry written by an older version has no such field.
+        let old = r#"[{"at_ms":1,"model":"a.gguf","reason":"kept here"},{"at_ms":2,"model":"online:x","reason":"R"},{"at_ms":3,"model":"online:x","reason":"b","missed_search":true}]"#.replace("\"R\"", &format!("\"{DID_NOT_KNOW_ASKED}\""));
+        let log: Vec<RoutingDecision> = serde_json::from_str(&old).unwrap();
+        let line = missed_searches_line(&log).unwrap();
+        assert!(line.contains("Of the last 3") && line.contains("this device 1,") && line.ends_with("online 1"), "{line}");
+        assert!(missed_searches_line(&[]).is_none());
     }
 
     #[test]
