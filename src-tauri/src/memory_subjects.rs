@@ -262,11 +262,14 @@ pub(crate) fn conversation_subject_id(started_at: i64, first: i64) -> String {
     format!("sub-conv-{}", &blake3::hash(format!("{started_at}:{first}").as_bytes()).to_hex()[..16])
 }
 
+/// The folder this computer has for a project, among those it knows.
+pub(crate) fn project_folder(app: &tauri::AppHandle, project: &str) -> Option<String> {
+    crate::commands_holochain::project_memory_folders(app).into_iter().find(|folder| crate::project_identity::project_identity(std::path::Path::new(folder)) == project)
+}
+
 /// The name the person knows a project by: its folder's name.
 fn project_name(app: &tauri::AppHandle, project: &str) -> String {
-    crate::commands_holochain::project_memory_folders(app)
-        .into_iter()
-        .find(|folder| crate::project_identity::project_identity(std::path::Path::new(folder)) == project)
+    project_folder(app, project)
         .and_then(|folder| std::path::Path::new(&folder).file_name().map(|n| n.to_string_lossy().to_string()))
         .unwrap_or_else(|| "A project".to_string())
 }

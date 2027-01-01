@@ -7,6 +7,18 @@ mod memory_rows;          // typed, dated, sealed memory rows at scope anchors (
 #[cfg(test)]
 mod spawn_guard;          // no program start without the no-window flag (Windows consoles)
 mod project_identity;     // a folder's project id: git root commit / id file / path hash
+mod project_copy; // a conversation works in a copy, and its changes are brought in
+mod project_copies; // which conversation has one, and when one is made
+mod project_look; // what a project's files are at one moment, as fingerprints
+mod project_turn; // the change record of a project turn
+mod project_changes; // what was changed in a project and who did it, read back from the records
+mod project_told; // What an open session was told of the instructions
+mod project_setup; // What a person chose for one project
+mod project_brings; // What a project brings along (tool servers, hooks), used once the person said so
+mod project_asks; // What is always asked about in a project, and what was allowed for good
+mod project_draft; // a first version of them, written by one of the person's AIs
+mod project_instructions; // AGENTS.md and the files like it, one instruction at a time
+mod project_seen; // did they change since the person last saw them, here or on another device
 mod project_overview;     // a project at a glance for its menu: recent conversations and kept items, from what this computer holds
 mod memory_delete;        // what goes with a conversation, an AI, and all of memory
 mod memory_health;        // health turns are never given to an AI that answers off this computer
@@ -102,6 +114,8 @@ mod clipboard;
 mod skills;               // Add-ons > Skills: SKILL.md folders the AIs read
 mod webview_env;          // the webview's platform fix (Linux, NVIDIA) never reaches a child program
 mod mcp;                  // Add-ons > Tools: MCP servers an AI carries into a project session
+mod card_lost;
+mod review;
 mod checks;               // Projects: the project's own checks run before a turn ends (agent Stop hook)             // Rust-side copy (WebView2 denies navigator.clipboard)
 
 use llm::LLMState;
@@ -775,10 +789,33 @@ pub fn run() {
             memory_slot::memory_grades,
             memory_slot::memory_helper_needed,
             project_identity::project_identity_for,
+            project_identity::is_project_folder,
             project_overview::project_overview,
+            project_setup::project_setup,
+            project_setup::set_project_choice,
+            project_setup::answer_found_check,
+            project_setup::project_level,
+            project_setup::projects_elsewhere,
+            project_setup::set_project_level,
+            project_setup::carry_project_levels,
+            project_asks::project_allowed,
+            project_brings::project_brings,
+            project_brings::set_project_brings,
+            project_asks::project_ask_again,
+            project_asks::project_next_time,
+            project_instructions::project_instructions,
+            project_instructions::change_project_instructions,
+            project_instructions::add_project_rule,
+            project_instructions::undo_project_rule,
+            project_seen::answer_project_instructions,
+            project_draft::draft_project_instructions,
+            review::review_changes,
+            review::stop_review,
+            project_draft::stop_instructions_draft,
+            project_draft::change_instructions_draft,
             project_overview::open_project_folder,
             tool_sessions::conversation_project_folder,
-            project_identity::save_rules_as_agents_md,
+            tool_sessions::conversation_project,
             vault_escrow::vault_escrow_restore,
             vault_escrow::vault_escrow_keep_local,
             vault_escrow::vault_escrow_island_join,
@@ -874,6 +911,22 @@ pub fn run() {
             llm::helper_step_aside,
             llm::stop_utility_server,
             agent_bridge::start_build_agent,
+            project_turn::project_turn_changed,
+            project_turn::project_turn_undone,
+            project_changes::project_changes,
+            project_changes::project_changes_fill,
+            project_changes::project_change,
+            project_copies::project_copy_place,
+            project_copies::project_copy_belongs,
+            project_copies::project_copy_now,
+            project_copies::project_copy_bring_in,
+            project_copies::project_copy_undo,
+            project_copies::project_copy_put_together,
+            project_copies::project_copy_choose,
+            project_copies::project_copy_discard,
+            project_copies::project_copies,
+            project_copies::project_copies_of,
+            project_copies::project_copy_conversation_deleted,
             agent_bridge::send_agent_prompt,
             agent_bridge::cancel_agent_turn,
             agent_bridge::respond_agent_permission,
@@ -931,12 +984,16 @@ pub fn run() {
             commands_holochain::start_conversation,
             commands_holochain::record_transcript_entry,
             commands_holochain::record_grounding_annotation,
+            commands_holochain::record_review,
+            commands_holochain::record_brought,
+            commands_holochain::record_undone,
             commands_holochain::holochain_ready,
             commands_holochain::get_my_transcript_turns,
             commands_holochain::get_conversations,
             commands_holochain::history_arrival,
             commands_holochain::conversation_arrival,
             commands_holochain::vault_is_locked,
+            llm::e2e_lose_the_card,
             flowsta::e2e_set_online_failure,
             commands_holochain::project_memory_get,
             commands_holochain::project_memory_index_merge,

@@ -1,8 +1,12 @@
+import type { NextTime } from "../utils/projectAsks";
 import { component$, useSignal, useVisibleTask$, type Signal, type QRL, $, useTask$ } from '@builder.io/qwik';
 import ProjectControls, { type ProjectControlsProps } from "./ProjectControls";
+import { CopyCard, type CopyCardProps } from "./project/CopyCard";
+import { BringsCard, type BringsCardProps } from "./project/BringsCard";
 import { anchorTop, atRest, moveList, restingTop } from "../utils/viewFollow";
 import type { AgentPermissionMode } from '../utils/agentPermissions';
 import type { UserDefinedAI, AgentPermission } from '../types';
+import type { InstructionsGiven } from "../utils/projectInstructions";
 import { AgentPermissionCard } from './AgentPermissionCard';
 import InitialView from './InitialView';
 import ConversationView from './ConversationView';
@@ -52,7 +56,7 @@ interface ChatContainerProps {
   contextCeiling: number;
   onAttachFiles$: QRL<(paths: string[]) => void>;
   // Folder (Build agent) session
-  onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', always: boolean) => void>;
+  onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', next?: NextTime) => void>;
   onPermissionOffscreen$?: QRL<(offscreen: boolean) => void>;
   /** True while a permission card is pending AND scrolled out of view. */
   showPermissionPill?: boolean;
@@ -81,7 +85,7 @@ interface ChatContainerProps {
   agentWaitingOn?: string;
   agentFolderName?: string;
   agentHelpers?: { device: number; online: number };
-  agentRulesFile?: { name: string; lines: number } | null;
+  agentRulesFile?: InstructionsGiven | null;
   /** Undo the file changes of a finished agent turn. */
   onUndoTurn$?: QRL<(messageId: string) => void>;
   /** Hero continuity line: the last conversation, one click to re-enter. */
@@ -92,6 +96,10 @@ interface ChatContainerProps {
   earlierBeingRead?: boolean;
   /** A project is open: the controls shown under the composer. */
   projectControls?: ProjectControlsProps;
+  /** The copy of the project this conversation works in. */
+  workCopy?: CopyCardProps;
+  /** The open project, for what it brings along. */
+  brings?: BringsCardProps;
   onOpenPartial$?: QRL<() => void>;
   onContinueLast$?: QRL<() => void>;
 }
@@ -267,6 +275,7 @@ export default component$<ChatContainerProps>((props) => {
           contextCeiling={props.contextCeiling}
           onAttachFiles$={props.onAttachFiles$}
           onOpenFolder$={props.onOpenFolder$}
+          brings={props.brings}
           carry={props.carry}
           onCarryChanged$={props.onCarryChanged$}
           onToolsPermission$={props.onToolsPermission$}
@@ -345,12 +354,14 @@ export default component$<ChatContainerProps>((props) => {
               onRespond$={
                 props.onPermissionRespond$ &&
                 // eslint-disable-next-line qwik/valid-lexical-scope
-                ((decision: 'allow' | 'reject', always: boolean) =>
-                  props.onPermissionRespond$!(props.pendingPermission!.requestId, decision, always))
+                ((decision: 'allow' | 'reject', next?: NextTime) =>
+                  props.onPermissionRespond$!(props.pendingPermission!.requestId, decision, next))
               }
             />
           </div>
         )}
+        {props.brings && <BringsCard {...props.brings} />}
+        {props.workCopy && <CopyCard key={props.workCopy.copy.id} {...props.workCopy} />}
         <ChatInputBar
           carry={props.carry}
           onCarryChanged$={props.onCarryChanged$}

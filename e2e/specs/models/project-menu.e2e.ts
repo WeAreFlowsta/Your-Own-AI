@@ -7,6 +7,7 @@
 // they are beneath, and one button chooses another folder. Needs the
 // Build helper on this machine (skipped otherwise) and a model.
 import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { invoke, invokeLong, waitForChat, ask, lastReply, resetAiModels, shot } from "./_helpers";
@@ -54,6 +55,8 @@ describe("the project in the header and its menu", () => {
     haveHelper = await invoke<boolean>("path_is_file", { path: HELPER }).catch(() => false);
     if (!haveHelper) return;
     mkdirSync(FOLDER, { recursive: true });
+    // A project of its own: else it is part of this repo, and so is the helper's folder in the test's home.
+    execFileSync("git", ["init", "-q", FOLDER]);
     writeFileSync(resolve(FOLDER, "README.md"), "# Harbor notes\n\nThe ferry leaves the harbor at dawn.\n");
     await browser.execute((p: string) => localStorage.setItem("build-binary-path", p), HELPER);
     const loaded = await invoke<string | null>("get_current_model");
@@ -107,6 +110,24 @@ describe("the project in the header and its menu", () => {
     await shot("project-menu-1-name");
   });
 
+  it("offers once to write the instructions a new project does not have", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(240_000);
+    await (await $('[data-testid="project-first-time"]')).waitForDisplayed({ timeout: 15_000, timeoutMsg: "no line about the missing instructions" });
+    await shot("project-first-time");
+    await (await $('[data-testid="project-first-time-not-now"]')).click();
+    await browser.waitUntil(async () => !(await exists('[data-testid="project-first-time"]')), { timeout: 5_000, timeoutMsg: "Not now left the line there" });
+    // It was answered: not there again when the page is made anew.
+    await browser.url("tauri://localhost/chat/");
+    await waitForChat();
+    await browser.waitUntil(async () => browser.execute(() => typeof (window as any).__yoaiOpenFolder === "function"), { timeout: 30_000 });
+    await browser.execute((p: string) => (window as any).__yoaiOpenFolder(p), FOLDER);
+    await browser.waitUntil(sessionUp, { timeout: 120_000, timeoutMsg: "the project session never came up again" });
+    await (await $('[data-testid="project-pill"]')).waitForDisplayed({ timeout: 30_000 });
+    await browser.pause(2_000);
+    expect(await exists('[data-testid="project-first-time"]')).toBe(false);
+  });
+
   it("opens to the project at a glance: name, where it is, what it is doing, and no permissions", async function () {
     if (!haveHelper) this.skip();
     this.timeout(1_200_000);
@@ -120,7 +141,8 @@ describe("the project in the header and its menu", () => {
     expect(await text("project-menu-status")).toBe("Ready");
     const all = (await text("project-menu")) ?? "";
     expect(all).toContain("Open folder");
-    expect(all).toContain("Project memory");
+    expect(all).toContain("Memory");
+    expect(all).toContain("Changes");
     expect(all).toContain("Close project");
     expect(all).not.toContain("Permissions");
     expect(all).not.toContain("Everything");

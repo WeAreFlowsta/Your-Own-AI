@@ -439,6 +439,11 @@ fn resolve_ai(app: &AppHandle, model: &str) -> Option<ResolvedAi> {
     })
 }
 
+/// The model an AI is set to, by its id or name.
+pub fn model_of(app: &AppHandle, ai: &str) -> Option<String> {
+    resolve_ai(app, ai).map(|a| a.model)
+}
+
 /// Build the persona system prompt. `user_memory` fills the `{{userNameInfo}}`
 /// slot (the assembled memory block, or the name-unknown line). Mirrors the
 /// essentials of the frontend `buildSystemPrompt`.
@@ -1571,6 +1576,11 @@ async fn chat_completions(
         );
     };
 
+    // A review is read by the model chosen for it, not the AI's own.
+    if let Some(model) = header_str(&headers, crate::review::PICK_HEADER).as_deref().and_then(crate::review::picked) {
+        ai.model = model;
+    }
+
     if ai.model.is_empty() {
         return err(
             StatusCode::BAD_REQUEST,
@@ -2506,6 +2516,19 @@ async fn chat_completions(
         }
         client.post(llama_upstream(seat)).bearer_auth(crate::llm::local_api_key()).json(&body).send().await
     };
+    // The graphics card went away under the engine: the caller's next try
+    // gets a fresh engine; a second loss soon after is said, and not retried.
+    if online_id.is_none() && external_id.is_none() && !matches!(&send, Ok(r) if r.status().is_success()) {
+        match crate::card_lost::after_failure().await {
+            Some(crate::card_lost::Lost::Once) => return err(StatusCode::SERVICE_UNAVAILABLE, crate::card_lost::ONCE, "graphics_card_lost"),
+            Some(crate::card_lost::Lost::Again) => {
+                let mut said = err(StatusCode::SERVICE_UNAVAILABLE, crate::card_lost::AGAIN, "graphics_card_lost");
+                said.headers_mut().insert("x-should-retry", header::HeaderValue::from_static("false"));
+                return said;
+            }
+            None => {}
+        }
+    }
     let upstream = match send {
         Ok(r) => r,
         Err(e) if external_id.is_some() => {

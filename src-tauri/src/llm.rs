@@ -2683,6 +2683,42 @@ fn chat_server_started(seat: usize, pid: u32) {
     SEAT_FLAGS[seat].pid.store(pid, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// This engine lost the graphics card and answers nothing any more: stopped,
+/// so the next load starts a fresh one.
+fn engine_lost_the_card(app: &AppHandle, seat: usize, pid: u32) {
+    if !crate::card_lost::note(pid) {
+        return;
+    }
+    log::error!("[LLM] the engine lost the graphics card; it is stopped and the next reply starts a fresh one");
+    SEAT_FLAGS[seat].load_failed.store(true, std::sync::atomic::Ordering::SeqCst);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = stop_engine_of(&app.state::<LLMState>(), seat, Some(pid)).await {
+            log::warn!("[LLM] the engine that lost the card could not be stopped: {e}");
+        }
+    });
+}
+
+/// Real-app tests: as if the first seat's engine had just said that the card
+/// is gone; `first`: for the first time in a long while. Refused in release
+/// builds.
+#[tauri::command]
+pub fn e2e_lose_the_card(app: AppHandle, first: bool) -> Result<(), String> {
+    if !cfg!(debug_assertions) {
+        return Err("not available in this build".into());
+    }
+    if first {
+        crate::card_lost::forget();
+    }
+    match SEAT_FLAGS[FIRST].pid.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => Err("no engine is running".into()),
+        pid => {
+            engine_lost_the_card(&app, FIRST, pid);
+            Ok(())
+        }
+    }
+}
+
 /// A seat's chat engine with this pid ended (a later one's record is left alone).
 fn chat_server_ended(seat: usize, pid: u32) {
     let _ = SEAT_FLAGS[seat].pid.compare_exchange(pid, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
@@ -4325,6 +4361,9 @@ pub(crate) async fn start_engine(
                     SEAT_FLAGS[seat].any_output.store(true, std::sync::atomic::Ordering::SeqCst);
                     let text = String::from_utf8_lossy(&line);
                     log::info!("[llama-server] {}", text.trim_end());
+                    if crate::card_lost::says_so(&text) {
+                        engine_lost_the_card(&progress_app, seat, chat_pid);
+                    }
                     // ggml's raw prints (e.g. the Vulkan "does not support
                     // 16-bit storage" line) can arrive on stdout - classify
                     // both streams so the verdict is never missed.
@@ -4340,6 +4379,9 @@ pub(crate) async fn start_engine(
                     // ggml_vulkan device lines + model load) to stderr.
                     let text = String::from_utf8_lossy(&line);
                     log::info!("[llama-server] {}", text.trim_end());
+                    if crate::card_lost::says_so(&text) {
+                        engine_lost_the_card(&progress_app, seat, chat_pid);
+                    }
                     // "prompt processing, n_tokens = 8192, progress = 0.60":
                     // a long prompt going in is the one silent minute a
                     // project turn has - the rail says how far along it is.
@@ -4554,6 +4596,11 @@ pub(crate) async fn start_engine(
                 return Err("MODEL_ENGINE_CANNOT_START".to_string());
             }
             if SEAT_FLAGS[seat].load_failed.load(Ordering::SeqCst) {
+                match crate::card_lost::by(chat_pid) {
+                    Some(crate::card_lost::Lost::Once) => return Err(crate::card_lost::DURING_LOAD.to_string()),
+                    Some(crate::card_lost::Lost::Again) => return Err(crate::card_lost::AGAIN.to_string()),
+                    None => {}
+                }
                 // Device verdict FIRST - a rejected device can also print
                 // alloc-ish lines on its way down, and "too large" would
                 // both mislead the user and wrongly poison the session
@@ -4678,7 +4725,15 @@ pub(crate) async fn stop_engine(
     state: &LLMState,
     seat: usize,
 ) -> Result<(), String> {
+    stop_engine_of(state, seat, None).await
+}
+
+/// `only`: that engine and no other that has taken its place since.
+async fn stop_engine_of(state: &LLMState, seat: usize, only: Option<u32>) -> Result<(), String> {
     let mut server_process = state.seat(seat).server_process.lock().await;
+    if only.is_some() && server_process.as_ref().map(|c| c.pid()) != only {
+        return Ok(());
+    }
     let mut is_running = state.seat(seat).is_server_running.lock().await;
     
     if let Some(child) = server_process.take() {
@@ -7357,6 +7412,14 @@ async fn load_model_inner(
         .await;
     }
 
+    // The graphics card went away while the model was going in: once more,
+    // on a fresh engine. A second time is said in words (card_lost.rs).
+    if matches!(&started, Err(e) if e == crate::card_lost::DURING_LOAD) {
+        log::warn!("[LLM] loading '{}' again after the graphics card was lost", filename);
+        *state.first().is_server_running.lock().await = false;
+        started = start_llama_server(app_handle.clone(), state.clone(), Some(filename.clone()), with_vision).await;
+    }
+
     if let Some(p) = &sentinel {
         let _ = std::fs::remove_file(p);
     }
@@ -7623,6 +7686,16 @@ pub struct SamplingParams {
     pub top_p: Option<f64>,
     pub min_p: Option<f64>,
     pub repeat_penalty: Option<f64>,
+}
+
+/// After the graphics card went away: the reply's model on a fresh engine,
+/// and the reply's turn on it. The caller lets go of the turn it holds first,
+/// since a load waits for the reply in progress.
+async fn fresh_engine(app: &AppHandle, state: &State<'_, LLMState>, wanted: &str) -> Result<(usize, Option<tokio::sync::SemaphorePermit<'static>>), String> {
+    log::info!("[LLM] the reply is asked again of a fresh engine");
+    load_model(app.clone(), app.state(), wanted.to_string(), false, "chat".into()).await?;
+    let turn = CHAT_ONE_AT_A_TIME.acquire().await.map_err(|e| e.to_string())?;
+    Ok((seat_with(state, wanted).await.unwrap_or(FIRST), Some(turn)))
 }
 
 #[tauri::command]
@@ -8036,6 +8109,16 @@ pub async fn stream_chat_completion(
     if is_local {
         note_answering(seat);
     }
+    let ask_engine = |seat: usize| {
+        client
+            .post(format!("http://localhost:{}/v1/chat/completions", seat_port(seat)))
+            .bearer_auth(local_api_key())
+            .header("Content-Type", "application/json")
+            .json(&request_body)
+            .send()
+    };
+    // One reply is asked again once when the graphics card goes away.
+    let mut tried_again = false;
     // The token this online reply started with: its Stop is sent with it.
     // After an identity switch the session check refuses a fresh one, and a
     // stop that cannot reach the service leaves the old identity metered.
@@ -8082,13 +8165,22 @@ pub async fn stream_chat_completion(
                 format!("Your server did not answer ({e}). It is set aside for a minute - send again to use this computer.")
             })?
     } else {
-        client
-            .post(format!("http://localhost:{}/v1/chat/completions", seat_port(seat))).bearer_auth(local_api_key())
-            .header("Content-Type", "application/json")
-            .json(&request_body)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to connect to llama-server: {}", e))?
+        loop {
+            let sent = ask_engine(seat).await;
+            let lost = match &sent {
+                Ok(r) if r.status().is_success() => None,
+                _ => crate::card_lost::after_failure().await,
+            };
+            match (lost, model.clone().filter(|m| m.ends_with(".gguf"))) {
+                (None, _) => break sent.map_err(|e| format!("Failed to connect to llama-server: {}", e))?,
+                (Some(crate::card_lost::Lost::Once), Some(wanted)) if !tried_again => {
+                    tried_again = true;
+                    _turn = None;
+                    (seat, _turn) = fresh_engine(&app, &state, &wanted).await?;
+                }
+                (Some(lost), _) => return Err(lost.words().into()),
+            }
+        }
     };
     
     // Check for errors
@@ -8158,6 +8250,8 @@ pub async fn stream_chat_completion(
     let mut prompt_read: Option<u64> = None;
     let mut sources: Vec<SourceItem> = Vec::new();
     let mut in_reasoning = false;
+    // A word of the reply, or of its thinking, has gone to the page.
+    let mut wrote = false;
     // The empty-thought prefill puts a space before the reply's first
     // character; drop leading whitespace until the first word arrives.
     let mut trim_lead = prefilled_thought;
@@ -8190,7 +8284,7 @@ pub async fn stream_chat_completion(
 
     // An online reply stops on an identity switch too (identity_watch).
     let _online_live = online_token.as_ref().map(|_| crate::identity_watch::OnlineChat::register(&request_id));
-    loop {
+    'reading: loop {
         // Stop is heard at once, not at the next chunk: a model thinking
         // quietly (or a stalled engine) would otherwise ignore it.
         let waited = tokio::select! {
@@ -8315,7 +8409,18 @@ pub async fn stream_chat_completion(
                             // with it - it was read past before, and a cut-off
                             // reply looked complete.
                             if let Some(err) = parsed.get("error").filter(|e| !e.is_null()) {
-                                let payload = if err.is_object() {
+                                let lost = if is_local { crate::card_lost::after_failure().await } else { None };
+                                if let (Some(crate::card_lost::Lost::Once), false, false, Some(wanted)) = (lost, wrote, tried_again, model.clone().filter(|m| m.ends_with(".gguf"))) {
+                                    tried_again = true;
+                                    _turn = None;
+                                    (seat, _turn) = fresh_engine(&app, &state, &wanted).await?;
+                                    stream = ask_engine(seat).await.and_then(|r| r.error_for_status()).map_err(|e| format!("Failed to connect to llama-server: {e}"))?.bytes_stream();
+                                    sse_buffer.clear();
+                                    continue 'reading;
+                                }
+                                let payload = if let Some(lost) = lost {
+                                    lost.words().to_string()
+                                } else if err.is_object() {
                                     err.to_string()
                                 } else {
                                     serde_json::json!({ "code": "stream_error", "message": err.to_string() }).to_string()
@@ -8368,6 +8473,7 @@ pub async fn stream_chat_completion(
                             // direct/snappy; in report mode they reason via enable_thinking.)
                             if let Some(reasoning) = parsed["choices"][0]["delta"]["reasoning_content"].as_str() {
                                 if !reasoning.is_empty() {
+                                    wrote = true;
                                     if !in_reasoning {
                                         in_reasoning = true;
                                         let _ = app.emit(&format!("chat-stream-{}", request_id), StreamChunkData {
@@ -8399,6 +8505,7 @@ pub async fn stream_chat_completion(
                                 } else {
                                     content
                                 };
+                                wrote |= !content.is_empty();
                                 // Close thinking tag when transitioning from reasoning to content
                                 if in_reasoning {
                                     in_reasoning = false;
@@ -8495,7 +8602,18 @@ pub async fn stream_chat_completion(
                 // happened, and that it is ours to fix.
                 let engine_died = SEAT_FLAGS[seat].load_failed.load(std::sync::atomic::Ordering::SeqCst)
                     || !chat_server_health_ok(seat).await;
-                let error_msg = if engine_died {
+                let lost = if engine_died && is_local { crate::card_lost::after_failure().await } else { None };
+                if let (Some(crate::card_lost::Lost::Once), false, false, Some(wanted)) = (lost, wrote, tried_again, model.clone().filter(|m| m.ends_with(".gguf"))) {
+                    tried_again = true;
+                    _turn = None;
+                    (seat, _turn) = fresh_engine(&app, &state, &wanted).await?;
+                    stream = ask_engine(seat).await.and_then(|r| r.error_for_status()).map_err(|e| format!("Failed to connect to llama-server: {e}"))?.bytes_stream();
+                    sse_buffer.clear();
+                    continue 'reading;
+                }
+                let error_msg = if let Some(lost) = lost {
+                    lost.words().to_string()
+                } else if engine_died {
                     log::error!("[LLM] the engine stopped while answering: {e}");
                     "The AI engine stopped while it was answering. That is a problem on our side, not something you did. A diagnostics report (Settings, Help and diagnostics) shows us why.".to_string()
                 } else {

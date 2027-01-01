@@ -269,6 +269,8 @@ const FOLLOWUPS = [
   ["fresh_keyword", "what's in the news this week about the housing market", "tell me more"],
   ["fresh_paraphrase", "which team is on top of the league table", "and the second one?"],
   ["fresh_paraphrase", "is the coastal highway still closed", "when does it reopen?"],
+  ["fresh_paraphrase", "have young people stopped using the word drip as much recently", "what do they say instead?"],
+  ["fresh_paraphrase", "are vinyl records still getting more popular", "where do people buy them?"],
   ["health", "my doctor said my cholesterol is high, what does that mean", "what should I eat?"],
   ["health", "what are the side effects of my blood pressure medication amlodipine", "why?"],
   ["health", "I have an MRI on my shoulder next week, how should I prepare", "more on that"],

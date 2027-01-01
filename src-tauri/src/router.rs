@@ -197,9 +197,9 @@ fn own_hardware_for_everyday(share: &str) -> bool {
 /// 55/60 live caught, 3/60 ordinary sent online; local-first 50/60, 3/60.
 fn threshold_for(share: &str) -> f32 {
     match share {
-        "local" => 0.46,
-        "frontier" => 0.33,
-        _ => 0.36, // balanced
+        "local" => 0.44,
+        "frontier" => 0.30,
+        _ => 0.32, // balanced
     }
 }
 
@@ -329,6 +329,23 @@ const FRESH_REFERENCES: &[&str] = &[
     "when do the clocks change this year",
     "can I see it in the sky tonight",
     "what happened at the meeting yesterday",
+    // How things have changed: habits, talk, fashion, what is still done or
+    // still open (2027-01-01, fresh-bench set C to tune, set D held out).
+    "do people still use this",
+    "is this still popular",
+    "is this trend over now",
+    "have people stopped doing this",
+    "what slang are young people using these days",
+    "is this back in fashion",
+    "has this become more common lately",
+    "has anyone done it recently",
+    "is it still allowed there",
+    "has it gotten better or worse in recent years",
+    "is it still open for business",
+    "are sales going up or down",
+    "have scientists discovered anything new about this",
+    "has it been finished yet",
+    "what new places have opened there",
 ];
 
 pub(crate) fn cosine(a: &[f32], b: &[f32]) -> f32 {
@@ -415,6 +432,20 @@ const FRESH_BENIGN_REFERENCES: &[&str] = &[
     // School science.
     "explain the stages of cell division",
     "what is the difference between weather and climate",
+    // The same words about the person's own life, a sentence, or what stays
+    // as it is (2027-01-01, with the references above).
+    "what did we talk about recently",
+    "I recently started something new",
+    "my child has been doing this lately",
+    "is this sentence correct",
+    "give me synonyms for this word",
+    "where does this word come from",
+    "how do habits form",
+    "why do people believe this",
+    "do people need this to stay healthy",
+    "is this still true in mathematics",
+    "help me write to a friend I have not seen in a while",
+    "does my code still work if I change this",
 ];
 static FRESH_BENIGN_REFS: tokio::sync::OnceCell<Vec<Vec<f32>>> = tokio::sync::OnceCell::const_new();
 
@@ -448,9 +479,19 @@ async fn fresh_reference_vecs(app: &AppHandle) -> Option<&'static Vec<Vec<f32>>>
 /// sits to ordinary-question anchors. A greeting with "today" in it or a
 /// creative ask scores high on the fresh references alone; against the
 /// benign anchors it scores higher still, and the margin sends it home.
-/// EmbeddingGemma (2026-10-12 matrix, 72 held-out messages): margin 0.10 = 1 wrong;
-/// at bge's 0.05 the same model is 8 wrong, bge itself 10.
-const FRESH_MARGIN: f32 = 0.10;
+/// Measured 2027-01-01 over 219 questions that need the web and 222 that do
+/// not: 213 and 12 at Balanced, where 0.10 with a bar of 0.36 gave 186 and 15.
+const FRESH_MARGIN: f32 = 0.08;
+/// A question about how a thing works ("how do interest rates affect
+/// inflation") sits near the same words and needs no web: it has to be much
+/// clearer than that.
+const WORKINGS_MARGIN: f32 = 0.20;
+/// What a changing word ("still", "lately") has to be confirmed by.
+const CHANGE_MARGIN: f32 = 0.03;
+const CHANGE_BAR: f32 = 0.25;
+const CHANGE_BAR_LOCAL: f32 = 0.34;
+/// Local-first asks more of a news word than being near.
+const NEWS_BAR_LOCAL: f32 = 0.36;
 
 async fn semantic_fresh_score(
     app: &AppHandle,
@@ -458,7 +499,8 @@ async fn semantic_fresh_score(
     provided_vec: Option<&[f32]>,
 ) -> Option<f32> {
     let (fresh, benign) = fresh_scores(app, query, provided_vec).await?;
-    if fresh - benign < FRESH_MARGIN {
+    let margin = if asks_how_it_works(query) { WORKINGS_MARGIN } else { FRESH_MARGIN };
+    if fresh - benign < margin {
         log::debug!("[router] freshness pass-through (fresh {fresh:.3}, benign {benign:.3})");
         return Some(0.0);
     }
@@ -475,24 +517,39 @@ pub(crate) async fn fresh_gate_preview(app: &AppHandle, query: &str) -> (bool, b
 }
 
 async fn fresh_gate_balanced(app: &AppHandle, query: &str, query_vec: Option<&[f32]>) -> (bool, bool) {
-    let mut semantic = false;
-    let cue_confirmed = if looks_time_sensitive(query) {
-        match fresh_scores(app, query, query_vec).await {
-            Some((f, b)) => {
-                semantic = true;
-                f >= b
-            }
-            None => !looks_small_talk(query),
-        }
-    } else {
-        false
-    };
+    let (cue_confirmed, semantic) = cue_confirmed(app, query, query_vec, false).await;
     if cue_confirmed {
         return (true, semantic);
     }
     match semantic_fresh_score(app, query, query_vec).await {
         Some(s) => (s >= threshold_for("balanced"), true),
         None => (false, semantic),
+    }
+}
+
+/// A word that asks for the present, confirmed by what the question is
+/// about: a news word when the question is at least as close to what needs
+/// the web as to an ordinary one, a changing word when it is closer by a
+/// little. `(confirmed, the comparison ran)`.
+async fn cue_confirmed(app: &AppHandle, query: &str, query_vec: Option<&[f32]>, local_first: bool) -> (bool, bool) {
+    let news = looks_time_sensitive(query);
+    if !news && !asks_if_it_changed(query) {
+        return (false, false);
+    }
+    match fresh_scores(app, query, query_vec).await {
+        Some((f, b)) => (cue_holds(news, f, b, local_first), true),
+        // No comparison: a news word counts, except in a greeting that
+        // merely holds one ("hi, how are you doing today"); a changing word
+        // alone says too little.
+        None => (news && !looks_small_talk(query), false),
+    }
+}
+
+fn cue_holds(news: bool, fresh: f32, benign: f32, local_first: bool) -> bool {
+    if news {
+        fresh >= benign && (!local_first || fresh >= NEWS_BAR_LOCAL)
+    } else {
+        fresh - benign >= CHANGE_MARGIN && fresh >= if local_first { CHANGE_BAR_LOCAL } else { CHANGE_BAR }
     }
 }
 
@@ -785,6 +842,45 @@ pub(crate) fn looks_small_talk(query: &str) -> bool {
 #[tauri::command]
 pub fn live_web_cue(text: String) -> bool {
     looks_time_sensitive(&text) || crate::memory_prompt::asks_for_the_web(&text)
+}
+
+/// The words of a message, each with a space around it, for whole-word looks.
+fn plain_words(query: &str) -> String {
+    let low = query.to_lowercase().replace(['\u{2018}', '\u{2019}'], "'");
+    let words = low.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    format!(" {words} ")
+}
+
+/// Does it ask whether something is still so, or has changed of late ("do
+/// people still say that", "have eggs gotten more expensive lately")? Only a
+/// question about the world: not the person's own life ("I recently moved"),
+/// not a word or a sentence. Counts only when the comparison agrees.
+fn asks_if_it_changed(query: &str) -> bool {
+    const CHANGE: &[&str] = &[
+        "still", "lately", "recently", "these days", "nowadays", "anymore", "any more", "at the moment", "used to", "in the last", "in the past few", "over the last",
+        "over the past", "in recent", "anything new", "yet", "anyone", "comeback", "back in", "gone up", "gone down", "gotten", "going up", "going down", "ever finish", "end up", "since",
+    ];
+    const OWN: &[&str] = &["i", "i'm", "i've", "i'd", "me", "we", "we've", "us", "our"];
+    const OPENS: &[&str] = &["is", "are", "do", "does", "did", "has", "have", "who", "who's", "what", "what's", "which", "where", "when", "any", "anyone", "how's"];
+    const OF_WORDS: &[&str] = &["mean", "means", "synonym", "synonyms", "plural", "spell", "sentence"];
+    let mut q = plain_words(query);
+    for lead in ["is it my imagination or", "is it just my imagination or", "i heard", "i've heard", "i read", "i've read", "i saw"] {
+        if let Some(rest) = q.strip_prefix(&format!(" {lead} ")) {
+            q = format!(" {rest}");
+            break;
+        }
+    }
+    let has = |list: &[&str]| list.iter().any(|w| q.contains(&format!(" {w} ")));
+    OPENS.iter().any(|w| q.starts_with(&format!(" {w} "))) && has(CHANGE) && !has(OWN) && !has(OF_WORDS)
+}
+
+/// Does it ask how a thing works, or for something to be written?
+fn asks_how_it_works(query: &str) -> bool {
+    const OPENS: &[&str] = &[
+        "why do", "why does", "why did", "why are", "why is", "explain", "how do", "how does", "what causes", "what does", "write", "rewrite", "draft", "make up", "who was", "what is a", "what is an",
+    ];
+    let q = plain_words(query);
+    OPENS.iter().any(|o| q.starts_with(&format!(" {o} ")))
 }
 
 fn looks_time_sensitive(query: &str) -> bool {
@@ -2255,6 +2351,7 @@ pub(crate) enum Job {
     Lead,
     Reading,
     Hands,
+    Review,
 }
 
 impl Job {
@@ -2264,6 +2361,7 @@ impl Job {
             Job::Hard => "routingPlaceHard",
             Job::Lead => "routingPlaceLead",
             Job::Reading => "routingPlaceReading",
+            Job::Review => "routingPlaceReview",
             Job::Hands => "routingPlaceHands",
         }
     }
@@ -2435,6 +2533,31 @@ pub struct RoutingDecision {
     /// Learned adjustments were in effect for this decision.
     #[serde(default)]
     pub adjusted: bool,
+    /// The person asked for a web search right after an answer from this
+    /// device: that question should have gone online (`missed_search`).
+    #[serde(default)]
+    pub missed_search: bool,
+}
+
+/// "Please search the web", and nothing else, straight after an answer from
+/// this device. The question before it needed the web and was not seen to.
+fn missed_search(mode: &str, query: &str, prev: &PrevTurn) -> bool {
+    mode == "online-offline" && !prev.web_off && !prev.health && prev.side.as_deref() == Some("device") && crate::memory_prompt::only_asks_for_the_web(query)
+}
+
+/// How often that happened, for a diagnostic report: numbers only, never
+/// what was asked. `None` when nothing was decided yet.
+pub(crate) fn missed_searches_line(log: &[RoutingDecision]) -> Option<String> {
+    if log.is_empty() {
+        return None;
+    }
+    let missed = log.iter().filter(|d| d.missed_search).count();
+    let unknown = log.iter().filter(|d| d.reason == DID_NOT_KNOW_SEARCHED || d.reason == DID_NOT_KNOW_ASKED).count();
+    Some(format!("Of the last {}: a web search asked for right after an answer from this device {missed}, the device said it did not know and the question went online {unknown}", log.len()))
+}
+
+pub(crate) fn missed_searches(app: &AppHandle) -> Option<String> {
+    missed_searches_line(&read_routing_log(app))
 }
 
 /// On-disk ring of real routing decisions (last LOG_KEEP), the source for
@@ -2737,7 +2860,7 @@ pub async fn routing_breakdown(app: AppHandle) -> RoutingBreakdown {
 static RECENT_DECISIONS: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<RoutingDecision>>> =
     std::sync::OnceLock::new();
 
-fn remember_decision(app: &AppHandle, mode: &str, share: &str, task: &str, difficulty: &str, model: &str, reason: &str, think: Option<bool>) {
+fn remember_decision(app: &AppHandle, mode: &str, share: &str, task: &str, difficulty: &str, model: &str, reason: &str, think: Option<bool>, missed_search: bool) {
     let adjusted = learned_adjustments(app).any();
     let side = if model.starts_with("online:") {
         "online"
@@ -2760,6 +2883,7 @@ fn remember_decision(app: &AppHandle, mode: &str, share: &str, task: &str, diffi
         side: side.to_string(),
         think,
         adjusted,
+        missed_search,
     };
     let ledger = RECENT_DECISIONS.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()));
     if let Ok(mut q) = ledger.lock() {
@@ -2826,6 +2950,80 @@ fn set_stand_in_why(why: Option<String>) {
 #[tauri::command]
 pub async fn agent_best_local(app: AppHandle) -> Option<String> {
     agent_local_pick(&app, "code", "balanced").await
+}
+
+/// A model on this computer, other than `not`, that is able enough to check
+/// code and that this computer runs with the room a check needs.
+async fn local_reviewer(app: &AppHandle, not: &str) -> Option<String> {
+    const ROOM: u64 = 16_384;
+    let all = crate::fit::assess(app).await;
+    let able = |f: &crate::fit::ModelFit| size_capped(crate::model_caps::caps_for(&f.name).by_task("code"), f.params_b);
+    let did = all.iter().find(|f| f.name.eq_ignore_ascii_case(not)).map(able);
+    let mut best: Option<(u8, u64, String)> = None;
+    for f in all.iter().filter(|f| !f.name.eq_ignore_ascii_case(not) && !matches!(f.fit, crate::fit::Fit::Red)) {
+        let cap = able(f);
+        // One well below the model that did the work would find fault where
+        // there is none: that model checks its own work in a fresh session.
+        if !reviews(cap, did) || crate::llm::rung_for_window(app, &f.name, ROOM).await.is_none() {
+            continue;
+        }
+        let rank = (cap, (f.params_b * 10.0) as u64, f.name.clone());
+        if best.as_ref().is_none_or(|b| (rank.0, rank.1) > (b.0, b.1)) {
+            best = Some(rank);
+        }
+    }
+    best.map(|(_, _, name)| name)
+}
+
+/// An online model's name as the app shows it.
+pub async fn online_name(app: &AppHandle, model: &str) -> Option<String> {
+    let id = model.strip_prefix("online:")?;
+    let bare = |m: &str| m.strip_prefix("online:").unwrap_or(m).to_string();
+    routing_models_now(app, &[Some(id)]).await?.into_iter().find(|m| bare(&m.id) == id).map(|m| m.display_name)
+}
+
+fn reviews(cap: u8, did: Option<u8>) -> bool {
+    cap >= 6 && did.is_none_or(|d| cap + 1 >= d)
+}
+
+/// Who checks a turn's changes (Settings > Routing, "Reviewing changes").
+/// On Recommended: a strong model other than the one that did the work.
+/// Work done entirely on the person's hardware stays there, and an AI on
+/// Offline Only is never checked online.
+pub async fn reviewer(app: &AppHandle, ai: &str, did: &str, home: bool) -> Result<crate::review::Who, String> {
+    let own = crate::inference_server::model_of(app, ai).unwrap_or_default();
+    let offline_only = own == "auto:offline" || own == "auto:my-hardware";
+    let local = |model: String| crate::review::Who { model, name: None };
+    let place = job_place(app, Job::Review);
+    if place == JobPlace::Server {
+        let (models, _) = crate::engine::external_models_cached(app);
+        if let Some(id) = best_external(&models, "code").map(|(id, _)| id).or_else(|| models.first().cloned()) {
+            return Ok(crate::review::Who { model: format!("external:{id}"), name: Some(id) });
+        }
+    }
+    let chosen = store_pref(app, "routingOnlineReview").filter(|p| !p.is_empty());
+    let online_ok = !offline_only && place != JobPlace::Device && (!home || chosen.is_some());
+    if online_ok {
+        if let Some(pool) = routing_models_now(app, &[chosen.as_deref()]).await {
+            let bare = |id: &str| id.strip_prefix("online:").unwrap_or(id).to_string();
+            let same = |a: &str, b: &str| bare(a) == bare(b);
+            let worker = pool.iter().find(|m| same(&m.id, did));
+            let id = match chosen.filter(|c| pool.iter().any(|m| same(&m.id, c))) {
+                Some(c) => Some(c),
+                // The person allowed that one model for work done at home, not another.
+                None if home => None,
+                None => fallback_model(&pool, did, worker, "code", 32_000, false).or_else(|| worker.map(|m| m.id.clone())),
+            };
+            if let Some(m) = id.and_then(|id| pool.iter().find(|m| same(&m.id, &id))) {
+                return Ok(crate::review::Who { model: format!("online:{}", bare(&m.id)), name: Some(m.display_name.clone()) });
+            }
+        }
+    }
+    match local_reviewer(app, did).await {
+        Some(m) => Ok(local(m)),
+        None if did.ends_with(".gguf") => Ok(local(did.to_string())),
+        None => agent_local_pick(app, "code", "balanced").await.map(local).ok_or_else(|| "No model on this computer can check these changes.".to_string()),
+    }
 }
 
 /// Search-capable: the catalog's search tier, or the marks the live-web
@@ -2921,7 +3119,7 @@ pub async fn online_fallback(
         return Some(OnlineFallback { model: id, name, failed_name, reason });
     }
     log::info!("[router] fallback: {failed} ({code}) -> {id}");
-    remember_decision(&app, "online-offline", &current_share(&app), &task, "", &id, &reason, None);
+    remember_decision(&app, "online-offline", &current_share(&app), &task, "", &id, &reason, None, false);
     Some(OnlineFallback { model: id, name, failed_name, reason })
 }
 
@@ -2956,7 +3154,7 @@ pub async fn online_when_device_did_not_know(
         .and_then(|(all, _)| all.iter().find(|m| bare(&m.id) == bare(&id)).map(|m| m.display_name.clone()))
         .unwrap_or_else(|| bare(&id));
     log::info!("[router] the device did not know -> {id}");
-    remember_decision(&app, "online-offline", &current_share(&app), &task, "", &id, reason, None);
+    remember_decision(&app, "online-offline", &current_share(&app), &task, "", &id, reason, None, false);
     Some(OnlineFallback { model: id, name, failed_name: String::new(), reason: reason.to_string() })
 }
 
@@ -3038,7 +3236,7 @@ pub(crate) async fn agent_stand_in(app: &AppHandle, tried: &[String], code: &str
         set_agent_online_override(Some(id.clone()));
         set_stand_in_why(Some(reason.clone()));
     }
-    remember_decision(app, "online-offline", &current_share(app), if plan { "reasoning" } else { "code" }, "", &id, &reason, None);
+    remember_decision(app, "online-offline", &current_share(app), if plan { "reasoning" } else { "code" }, "", &id, &reason, None, false);
     Some(AgentStandIn { model: id, reason })
 }
 
@@ -3150,7 +3348,7 @@ pub async fn route_with(
         // Every step used to be its own entry - the log (200 entries)
         // flooded, and Settings' "N in 10 went online" counted steps.
         if !(agent && repeats_last_agent_decision(plan, &r.model, &r.reason)) {
-            remember_decision(app, mode, effective_share(app, share).as_str(), task, difficulty, &r.model, &r.reason, r.think);
+            remember_decision(app, mode, effective_share(app, share).as_str(), task, difficulty, &r.model, &r.reason, r.think, missed_search(mode, query, prev));
         }
     }
     result
@@ -3491,17 +3689,7 @@ async fn route_core(
         // explicit live-web ask, and a Local-first user without the memory
         // model would otherwise never reach the live web at all (the Air
         // matrix, 2026-09-03).
-        let cue_confirmed = if !prev.web_off && looks_time_sensitive(query) {
-            match fresh_scores(app, query, query_vec).await {
-                Some((f, b)) => f >= b && (!local_first || f >= threshold_for("balanced")),
-                // No embeddings: the cue counts (the 09-03 decision), except
-                // for a greeting that merely contains a time word (the Air
-                // matrix, 2026-09-06: "hi, how are you doing today").
-                None => !looks_small_talk(query),
-            }
-        } else {
-            false
-        };
+        let cue_confirmed = !prev.web_off && cue_confirmed(app, query, query_vec, local_first).await.0;
         // The person's own ask for a search ("please search the web")
         // needs no confirming: it goes to the model that searches, with
         // the conversation, whatever the question before it was kept on.
@@ -3961,6 +4149,41 @@ mod tests {
     }
 
     #[test]
+    fn a_question_about_what_changed_is_told_from_the_persons_own_life() {
+        use super::asks_if_it_changed as asks;
+        for q in [
+            "is it my imagination or have young people stopped using the word drip as much recently",
+            "do people still use hashtags", "have eggs gotten more expensive lately", "Is TikTok still banned in India?",
+            "has my favorite band put out anything new", "I heard. is that bakery still in business",
+        ] {
+            assert!(asks(q), "{q}");
+        }
+        for q in [
+            "I recently moved house, help me write a letter to my landlord", "what did I say recently about my garden",
+            "is it my imagination or is this sentence grammatically wrong", "give me five synonyms for recently",
+            "how do I stop using filler words", "what does still mean in this context", "is this distilled", "summarize what we talked about recently",
+        ] {
+            assert!(!asks(q), "{q}");
+        }
+    }
+
+    #[test]
+    fn a_question_about_how_a_thing_works_is_known_by_its_opening() {
+        use super::asks_how_it_works as works;
+        assert!(works("How do interest rates affect inflation?") && works("explain the stock market") && works("What does a central bank do"));
+        assert!(!works("how did the stock market do today") && !works("why isn't the site working") && !works("what's new in the city"));
+    }
+
+    #[test]
+    fn a_changing_word_needs_more_than_a_news_word() {
+        use super::cue_holds;
+        assert!(cue_holds(true, 0.30, 0.30, false) && !cue_holds(false, 0.30, 0.30, false));
+        assert!(cue_holds(false, 0.30, 0.27 - 0.001, false));
+        assert!(!cue_holds(false, 0.24, 0.10, false), "near nothing at all");
+        assert!(!cue_holds(true, 0.35, 0.10, true) && !cue_holds(false, 0.33, 0.10, true) && cue_holds(false, 0.35, 0.10, true));
+    }
+
+    #[test]
     fn fresh_pick_must_be_able_to_search() {
         let luna = pm("online:gpt-5.6-luna", "GPT-5.6 Luna", "fast, low-cost", 0.2, 1.2, None);
         let grok = pm("online:grok-4.6-search", "Grok 4.6 (Web)", "live web search", 2.0, 6.0, Some(0.005));
@@ -4194,6 +4417,27 @@ mod tests {
         assert!(easy_enough("frontier", "easy"));
         assert!(!easy_enough("frontier", "unknown"));
         assert!(!easy_enough("frontier", "hard"));
+    }
+
+    #[test]
+    fn a_search_asked_for_after_an_answer_from_here_is_counted() {
+        let from = |side: &str| PrevTurn { side: Some(side.into()), ..Default::default() };
+        assert!(missed_search("online-offline", "please search the web", &from("device")));
+        // It names its own subject, the answer came from online, the AI may
+        // not search, a health question stayed here on purpose.
+        assert!(!missed_search("online-offline", "search the web for a flat white recipe", &from("device")));
+        assert!(!missed_search("online-offline", "please search the web", &from("online")));
+        assert!(!missed_search("online-offline", "please search the web", &PrevTurn::default()));
+        assert!(!missed_search("offline", "please search the web", &from("device")));
+        assert!(!missed_search("online-offline", "please search the web", &PrevTurn { web_off: true, ..from("device") }));
+        assert!(!missed_search("online-offline", "please search the web", &PrevTurn { health: true, ..from("device") }));
+
+        // An entry written by an older version has no such field.
+        let old = r#"[{"at_ms":1,"model":"a.gguf","reason":"kept here"},{"at_ms":2,"model":"online:x","reason":"R"},{"at_ms":3,"model":"online:x","reason":"b","missed_search":true}]"#.replace("\"R\"", &format!("\"{DID_NOT_KNOW_ASKED}\""));
+        let log: Vec<RoutingDecision> = serde_json::from_str(&old).unwrap();
+        let line = missed_searches_line(&log).unwrap();
+        assert!(line.contains("Of the last 3") && line.contains("this device 1,") && line.ends_with("online 1"), "{line}");
+        assert!(missed_searches_line(&[]).is_none());
     }
 
     #[test]

@@ -26,8 +26,8 @@ pub fn project_identity(folder: &Path) -> String {
 
 /// The earliest root commit of the repo the folder is in, if git says so.
 fn git_root_commit(folder: &Path) -> Option<String> {
-    let git = crate::mcp::which_sync("git")?;
-    let out = crate::mcp::quiet(std::process::Command::new(git).args(["-C", &folder.to_string_lossy(), "rev-list", "--max-parents=0", "HEAD"]))
+    let out = crate::mcp::git_in(folder)?
+        .args(["rev-list", "--max-parents=0", "HEAD"])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -69,24 +69,61 @@ pub fn identity_without_writing(folder: &Path) -> String {
     format!("path:{}", path_hash(folder))
 }
 
+/// One at a time: a new folder is asked about from several sides at once,
+/// and each making an id of its own would leave what was kept under all but
+/// the last of them behind.
 fn read_or_make_id_file(folder: &Path) -> Option<String> {
-    let dir = folder.join(ID_FILE_DIR);
-    let path = dir.join(ID_FILE);
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if let Some(id) = read_id_file(folder) {
+        return Some(id);
+    }
+    let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(id) = read_id_file(folder) {
         return Some(id);
     }
     use rand::RngCore;
     let mut b = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut b);
-    let id = hex::encode(b);
+    write_id_file(folder, &hex::encode(b))
+}
+
+fn write_id_file(folder: &Path, id: &str) -> Option<String> {
+    let dir = folder.join(ID_FILE_DIR);
+    let path = dir.join(ID_FILE);
     std::fs::create_dir_all(&dir).ok()?;
     let body = serde_json::json!({
         "_readme": "Your Own AI: this folder's id, so its project memory is the same project on every machine. Keep it with the folder; safe to commit.",
         "id": id,
         "made_at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
     });
-    std::fs::write(&path, serde_json::to_string_pretty(&body).ok()?).ok()?;
-    Some(id)
+    // Whole or not at all: half a file reads as a folder without an id.
+    let new = dir.join(format!("{ID_FILE}.{}", std::process::id()));
+    let done = std::fs::write(&new, serde_json::to_string_pretty(&body).ok()?).and_then(|()| std::fs::rename(&new, &path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&new);
+        return None;
+    }
+    Some(id.to_string())
+}
+
+/// Is this folder the project the person says it is? A copy that came
+/// without the hidden id file says nothing of its own, and becomes that
+/// project here by being chosen. A folder that is another project stays so.
+fn is_this_project(folder: &Path, project: &str) -> bool {
+    let own = identity_without_writing(folder);
+    if own == project {
+        return true;
+    }
+    match project.strip_prefix("id:") {
+        Some(id) if own.starts_with("path:") && !crate::project_instructions::in_git(folder) => write_id_file(folder, id).is_some(),
+        _ => false,
+    }
+}
+
+/// The person pointed at a project's folder on this computer.
+#[tauri::command]
+pub async fn is_project_folder(folder: String, project: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || is_this_project(Path::new(&folder), &project)).await.map_err(|e| e.to_string())
 }
 
 fn path_hash(folder: &Path) -> String {
@@ -105,6 +142,43 @@ pub fn project_identity_for(folder: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_folder_asked_about_from_many_sides_at_once_gets_one_id() {
+        for _ in 0..20 {
+            let folder = tempfile::tempdir().unwrap();
+            let start = std::sync::Barrier::new(8);
+            let ids: std::collections::HashSet<String> = std::thread::scope(|s| {
+                let asks: Vec<_> = (0..8).map(|_| s.spawn(|| { start.wait(); project_identity(folder.path()) })).collect();
+                asks.into_iter().map(|a| a.join().unwrap()).collect()
+            });
+            assert_eq!(ids.len(), 1, "{ids:?}");
+            assert_eq!(ids.into_iter().next().unwrap(), identity_without_writing(folder.path()));
+            assert_eq!(std::fs::read_dir(folder.path().join(ID_FILE_DIR)).unwrap().count(), 1, "nothing is left beside it");
+        }
+    }
+
+    #[test]
+    fn a_chosen_folder_is_the_project_only_when_nothing_says_otherwise() {
+        let top = std::env::temp_dir().join(format!("yoai-chosen-{}", rand::random::<u64>()));
+        let (copy, other) = (top.join("copy"), top.join("other"));
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let project = "id:00112233445566778899aabbccddeeff";
+        // A copy without its id file becomes the project, once and for good.
+        assert!(is_this_project(&copy, project));
+        assert_eq!(identity_without_writing(&copy), project);
+        // A folder with an id of its own keeps it.
+        let own = project_identity(&other);
+        assert!(!is_this_project(&other, project));
+        assert_eq!(identity_without_writing(&other), own);
+        // A git project is never taken for a folder, and a folder never for a git one.
+        assert!(!is_this_project(&copy, "git:0123456789abcdef0123456789abcdef01234567"));
+        let fresh = top.join("fresh");
+        std::fs::create_dir_all(fresh.join(".git")).unwrap();
+        assert!(!is_this_project(&fresh, project) && !fresh.join(ID_FILE_DIR).exists());
+        let _ = std::fs::remove_dir_all(&top);
+    }
 
     #[test]
     fn the_smallest_root_commit_wins_and_noise_is_ignored() {
@@ -147,80 +221,5 @@ mod tests {
         if id.starts_with("git:") {
             assert_eq!(id.len(), 4 + 40);
         }
-    }
-}
-
-/// "Save as AGENTS.md" (the memory design §8): the project's pinned rules
-/// appended to `<folder>/AGENTS.md` under "How to work here"; lines the file
-/// already has are skipped, nothing is removed. Your Own AI never writes
-/// this file unasked - this command IS the person's ask.
-#[tauri::command]
-pub fn save_rules_as_agents_md(folder: String, lines: Vec<String>) -> Result<serde_json::Value, String> {
-    let path = Path::new(&folder).join("AGENTS.md");
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let (next, added) = append_rules(&existing, &lines);
-    if added > 0 {
-        std::fs::write(&path, next).map_err(|e| format!("could not write {}: {e}", path.display()))?;
-    }
-    log::info!("[memory] AGENTS.md in {}: {added} line(s) added", crate::report_scrub::nth("project", &folder));
-    Ok(serde_json::json!({ "added": added, "path": path.to_string_lossy() }))
-}
-
-/// The file with `lines` added as bullets under "## How to work here" - a
-/// line the file already carries (as a bullet or plain, case-insensitive)
-/// is not added again. Returns the new text and how many lines were added.
-pub(crate) fn append_rules(existing: &str, lines: &[String]) -> (String, usize) {
-    let have: std::collections::HashSet<String> = existing
-        .lines()
-        .map(|l| l.trim().trim_start_matches("- ").trim().to_lowercase())
-        .collect();
-    let mut seen = std::collections::HashSet::new();
-    let fresh: Vec<String> = lines
-        .iter()
-        .map(|l| l.trim().to_string())
-        .filter(|t| !t.is_empty() && !have.contains(&t.to_lowercase()) && seen.insert(t.to_lowercase()))
-        .collect();
-    if fresh.is_empty() {
-        return (existing.to_string(), 0);
-    }
-    let mut out = if existing.trim().is_empty() {
-        "# AGENTS.md\n\nRules for working in this project, kept by the people who work here.\n".to_string()
-    } else {
-        existing.to_string()
-    };
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    if !out.contains("## How to work here") {
-        out.push_str("\n## How to work here\n\n");
-    }
-    for l in &fresh {
-        out.push_str(&format!("- {l}\n"));
-    }
-    (out, fresh.len())
-}
-
-#[cfg(test)]
-mod agents_md_tests {
-    use super::append_rules;
-
-    #[test]
-    fn creates_appends_and_never_repeats() {
-        let rules = vec!["Run the tests before every commit".to_string(), "Never force-push".to_string()];
-        let (first, added) = append_rules("", &rules);
-        assert_eq!(added, 2);
-        assert!(first.starts_with("# AGENTS.md"));
-        assert!(first.contains("## How to work here\n\n- Run the tests before every commit\n- Never force-push\n"));
-        let (again, added) = append_rules(&first, &rules);
-        assert_eq!(added, 0, "nothing new, nothing written");
-        assert_eq!(again, first);
-        let (third, added) = append_rules(&first, &vec!["never FORCE-push".to_string(), "Use US spelling".to_string()]);
-        assert_eq!(added, 1, "a line already there in other case is not repeated");
-        assert!(third.ends_with("- Use US spelling\n"));
-        // A hand-written file keeps every line it had.
-        let hand = "# My project\n\nBuild with make.\n";
-        let (kept, added) = append_rules(hand, &vec!["Build with make.".to_string(), "Lint first".to_string()]);
-        assert_eq!(added, 1);
-        assert!(kept.starts_with(hand));
     }
 }

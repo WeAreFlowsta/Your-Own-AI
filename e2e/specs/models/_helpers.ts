@@ -203,3 +203,36 @@ export function namesThisComputer(line: string, home: string, account: string): 
   }
   return "";
 }
+
+/** Ask for a command until the turn either shows a card or ends. A small
+ *  model may answer in words the first time: asked again, up to three times.
+ *  `also`: why it has to be run, for one an AI could answer from memory. */
+export async function askToRun(command: string, until: () => Promise<boolean>, also = "") {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await ask(`Use your terminal tool to run exactly this command, changing nothing, then tell me what it printed${also ? `. ${also}` : ""}:\n${command}`);
+    let met = false;
+    await browser.waitUntil(async () => {
+      met = await until();
+      return met || (await lastReply())?.state === "done";
+    }, { timeout: 420_000, interval: 1_000, timeoutMsg: "the turn neither asked nor ended" });
+    if (met) return attempt;
+    console.log(`e2e: a command | attempt ${attempt}: the model did not run the command as given`);
+  }
+  return 0;
+}
+
+/** The same picture in the dark theme, once its fade is over. Back to light after. */
+export const shotDark = async (name: string) => {
+  const theme = (t: "dark" | "light") => browser.execute((t) => {
+    for (const el of [document.documentElement, document.body]) {
+      el.classList.remove("theme-light", "theme-dark");
+      el.classList.add(`theme-${t}`);
+      el.classList.toggle("dark", t === "dark");
+    }
+  }, t);
+  await theme("dark");
+  await browser.pause(400);
+  await shot(name);
+  await theme("light");
+  await browser.pause(400);
+};

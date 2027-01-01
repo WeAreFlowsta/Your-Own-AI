@@ -5,7 +5,7 @@
  * send the person to the Offline Models page to work it out.
  */
 import { invoke } from "@tauri-apps/api/core";
-import { projectDoorPick } from "../data/recommended-models";
+import { betterProjectPick, projectDoorPick } from "../data/recommended-models";
 import { getCachedCatalogModes, refreshCatalogModes } from "./modelCache";
 import { modelManager } from "./modelManager";
 import { agentModelQueued } from "./firstModel";
@@ -14,7 +14,9 @@ import type { ProjectDoor } from "./actionLabels";
 /** Room kept on the drive beside the download, in GB. */
 export const DOOR_SPARE_GB = 5;
 
-export async function projectDoor(): Promise<ProjectDoor> {
+/** `have`: the best one here that can. Then only a model graded above it is
+ *  named, and only one that is quick enough here for a project's many steps. */
+export async function projectDoor(have?: string): Promise<ProjectDoor> {
   try {
     const local = await invoke<{ filename?: string; name?: string }[]>("list_local_models");
     const installed = new Set(local.map((m) => m.filename ?? m.name ?? ""));
@@ -22,7 +24,7 @@ export async function projectDoor(): Promise<ProjectDoor> {
     const queued = agentModelQueued();
     if (queued && !installed.has(queued.filename)) return { kind: "getting", label: queued.label };
     const modes = getCachedCatalogModes() ?? (await refreshCatalogModes());
-    const pick = projectDoorPick(modes, installed);
+    const pick = have ? betterProjectPick(modes, installed, have) : projectDoorPick(modes, installed);
     if (!pick) return { kind: "none" };
     const label = `${pick.family.name} ${pick.variant.parameterCount}`;
     const st = await modelManager.downloadStatus(pick.variant.filename).catch(() => null);

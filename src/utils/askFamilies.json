@@ -1,0 +1,20 @@
+{
+  "publish": {
+    "name": "Publishing code",
+    "shown": "git push",
+    "wants": "Your AI wants to publish code",
+    "commands": ["git push", "gh pr merge", "gh release create", "npm publish", "pnpm publish", "yarn publish", "yarn npm publish", "bun publish", "cargo publish", "twine upload", "gem push", "docker push", "podman push", "vercel deploy", "vercel --prod", "netlify deploy", "firebase deploy", "wrangler deploy", "wrangler publish", "fly deploy", "flyctl deploy"]
+  },
+  "delete": {
+    "name": "Deleting files",
+    "shown": "rm",
+    "wants": "Your AI wants to delete files",
+    "commands": ["rm", "rmdir", "unlink", "shred", "trash", "trash-put", "gio trash", "git rm", "git clean", "find -delete", "rsync --delete", "del", "erase", "rd", "ri", "Remove-Item"]
+  },
+  "install": {
+    "name": "Installing software",
+    "shown": "npm install",
+    "wants": "Your AI wants to install software",
+    "commands": ["npm install", "npm i", "npm ci", "npm add", "pnpm install", "pnpm i", "pnpm add", "yarn install", "yarn add", "bun install", "bun add", "pip install", "pip3 install", "pipx install", "uv add", "uv sync", "uv pip install", "poetry add", "poetry install", "conda install", "cargo install", "cargo add", "go install", "go get", "gem install", "bundle install", "composer install", "composer require", "dotnet add", "brew install", "apt install", "apt-get install", "dnf install", "pacman -S", "zypper install", "apk add", "snap install", "flatpak install", "winget install", "choco install", "scoop install"]
+  }
+}

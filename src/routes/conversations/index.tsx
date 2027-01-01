@@ -18,6 +18,7 @@ import { lastActiveAt, type ConversationListItem } from "../../utils/conversatio
 import { emptyMayBeWarmup, noteRecordsSeen, WARMUP_POLL_MS } from "../../utils/recordsWarmup";
 import { snippetParts, type SearchHit } from "../../utils/transcriptSearch";
 import type { SelectedAiModel } from "../../types";
+import { copiesDeleted, copiesGoingToo } from "../../utils/projectCopy";
 
 type SourceFilter = "all" | "app" | "api" | "imported";
 
@@ -73,6 +74,8 @@ export default component$(() => {
   const drawn = useSignal(ROWS_FIRST);
   const bulkOpen = useSignal(false);
   const bulkItems = useSignal(0);
+  /** Files changed in copies of a project that go with them. */
+  const bulkCopies = useSignal("");
   const bulkProgress = useSignal<{ done: number; total: number } | null>(null);
   const trouble = useSignal<string | null>(null);
 
@@ -328,6 +331,8 @@ export default component$(() => {
                       data-testid="conversations-delete-selected"
                       onClick$={async () => {
                         bulkItems.value = 0;
+                        bulkCopies.value = "";
+                        void copiesGoingToo([...selected.value]).then((line) => (bulkCopies.value = line));
                         bulkOpen.value = true;
                         const { invoke: call } = await import("@tauri-apps/api/core");
                         let made = 0;
@@ -439,7 +444,7 @@ export default component$(() => {
         isOpen={bulkOpen.value}
         testId="conversations-delete-confirm"
         title={`Delete ${selected.value.length} conversation${selected.value.length === 1 ? "" : "s"}?`}
-        message={`This removes the selected conversations and all their messages from your records, on this computer and on your other devices when they next connect.${bulkItems.value > 0 ? ` ${bulkItems.value} memory ${bulkItems.value === 1 ? "item" : "items"} made from them will be deleted too.` : ""} This cannot be undone.`}
+        message={`This removes the selected conversations and all their messages from your records, on this computer and on your other devices when they next connect.${bulkItems.value > 0 ? ` ${bulkItems.value} memory ${bulkItems.value === 1 ? "item" : "items"} made from them will be deleted too.` : ""} ${bulkCopies.value}This cannot be undone.`}
         confirmLabel={
           bulkProgress.value
             ? `Deleting ${bulkProgress.value.done} of ${bulkProgress.value.total}...`
@@ -466,6 +471,7 @@ export default component$(() => {
                 await deleteConversation(conv.agent_key, conv.hash);
                 // What memory kept from it goes with it.
                 await call("memory_conversation_deleted", { startedAt: conv.started_at }).catch(() => undefined);
+                await copiesDeleted(conv.hash);
                 items.value = items.value.filter((i) => i.conversation.hash !== conv.hash);
               } catch (e) {
                 console.warn("[Conversations] delete failed for", conv.hash.slice(0, 12), e);

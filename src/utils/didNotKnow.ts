@@ -31,6 +31,11 @@ const FAMILIES: RegExp[] = [
   new RegExp(`${I_CANNOT} (?:actively )?(?:browse|search|access|look up|look anything up|check) (?:the |on the )?(?:[a-z-]+,? ){0,3}(?:web|internet|online|real-time)`),
   /\b(?:beyond|after|past|outside) my (?:knowledge|training)(?: cutoff| data)?\b/,
   /\bmy knowledge cutoff\b/,
+  // It cannot see the present: "I don't have real-time tracking", "I don't track live trains"
+  new RegExp(`${I_CANNOT} (?:have|track|follow|monitor|see|check|offer|provide) (?:any |direct |access to )*(?:real-time|real time|live|up-to-the-minute)\\b`),
+  /\b(?:i have|there is|there's|with) no (?:access to )?(?:real-time|real time|live)\b/,
+  /\bmy (?:knowledge|training|training data|information) (?:is cut off|was cut off|cuts off|ends|ended|stops|stopped|only goes)\b/,
+  /\b(?:as of|since|at the time of) my (?:last|latest|most recent) (?:update|training|knowledge)\b/,
 ];
 
 /** A reply that admits not knowing is short; a long one that happens to

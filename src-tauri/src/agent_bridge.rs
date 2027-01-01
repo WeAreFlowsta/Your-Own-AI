@@ -167,6 +167,14 @@ pub struct AgentBridgeState {
     /// the helper has nothing to apply it to then, so it is read from here
     /// once the session exists.
     permission_mode: Mutex<String>,
+    /// The helper could not be told what this project always asks about: the
+    /// session asks about everything, and no wider level is taken.
+    asks_all: std::sync::atomic::AtomicBool,
+    /// The helper this session runs on.
+    binary: Mutex<String>,
+    /// The copy of the project the session works in. `folder` stays the
+    /// project's own: memory, settings and permissions are the project's.
+    copy: Mutex<Option<crate::project_copy::WorkCopy>>,
 }
 
 impl AgentBridgeState {
@@ -175,6 +183,27 @@ impl AgentBridgeState {
     /// The open workspace folder, when there is one.
     pub async fn open_folder(&self) -> Option<String> {
         self.folder.lock().await.clone()
+    }
+
+    pub(crate) async fn helper_binary(&self) -> String {
+        self.binary.lock().await.clone()
+    }
+
+    /// The copy of the project the session works in, when it works in one.
+    pub(crate) async fn copy_folder(&self) -> Option<String> {
+        self.copy.lock().await.as_ref().map(|c| c.folder().to_string_lossy().into_owned())
+    }
+
+    pub(crate) async fn copy_id(&self) -> Option<String> {
+        self.copy.lock().await.as_ref().map(|c| c.id.clone())
+    }
+
+    /// The folder the session works in: the copy, else the project's own.
+    pub(crate) async fn work_folder(&self) -> Option<String> {
+        match self.copy_folder().await {
+            Some(copy) => Some(copy),
+            None => self.open_folder().await,
+        }
     }
 
     pub async fn has_open_folder(&self) -> bool {
@@ -201,9 +230,11 @@ impl AgentBridgeState {
     pub fn new() -> Self {
         Self {
             child: Mutex::new(None),
+            binary: Mutex::new(String::new()),
             session_id: Mutex::new(None),
             gate_id: Mutex::new(String::new()),
             folder: Mutex::new(None),
+            copy: Mutex::new(None),
             next_id: AtomicU64::new(1),
             pending: Mutex::new(std::collections::HashMap::new()),
             download_asks: Mutex::new(std::collections::HashMap::new()),
@@ -212,6 +243,7 @@ impl AgentBridgeState {
             ready_held: Mutex::new(None),
             tools_up: std::sync::atomic::AtomicBool::new(false),
             permission_mode: Mutex::new("ask".to_string()),
+            asks_all: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -273,7 +305,7 @@ const SET_MODEL_ID: u64 = 3;
 /// Stable identifier the agent uses to key persisted permission grants
 /// (per folder, per client). Changing it would silently reset every
 /// "don't ask again" the user has granted.
-const CLIENT_IDENTIFIER: &str = "your-own-ai";
+pub(crate) const CLIENT_IDENTIFIER: &str = "your-own-ai";
 
 /// The agent's selectable model catalog is CONFIG-DEFINED: `session/set_model`
 /// only resolves ids that exist in `~/.your-own-ai-build/config.toml` (by
@@ -349,6 +381,9 @@ pub(crate) fn session_refused_text(msg: &Value) -> String {
 const HELPER_DIR: &str = ".your-own-ai-build";
 /// The variable that tells the helper where its own folder is.
 pub(crate) const HELPER_HOME_VAR: &str = "YOUR_OWN_AI_BUILD_HOME";
+/// Names the project to a helper that works in a copy of it: what is allowed
+/// without asking is the project's.
+pub(crate) const COPY_OF_VAR: &str = "YOUR_OWN_AI_BUILD_COPY_OF";
 
 /// The helper's own folder (its settings, sessions, skills, tool list):
 /// the one named in `YOUR_OWN_AI_BUILD_HOME` when that is set, else
@@ -726,6 +761,9 @@ mod tool_result_cap_tests {
             // With a session it goes to the helper, which is not running here.
             *bridge.session_id.lock().await = Some("a-session".to_string());
             assert!(super::switch_permission_mode(&bridge, "ask").await.is_err());
+            // What this project always asks about is not held: no wider level.
+            bridge.asks_all.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert!(super::switch_permission_mode(&bridge, "all").await.unwrap_err().starts_with("This session asks"));
             assert_eq!(bridge.permission_mode.lock().await.as_str(), "ask");
         });
     }
@@ -874,6 +912,8 @@ pub async fn start_build_agent(
     // Whether the session shrinks its own context as it fills (on unless
     // the person turned it off under the composer).
     auto_compact: Option<bool>,
+    // The copy of the project this conversation works in (project_copies.rs).
+    copy: Option<String>,
 ) -> Result<(), String> {
     // One agent at a time: replace any previous instance. Bumping the
     // generation FIRST makes the old process's reader stand down - its
@@ -903,10 +943,33 @@ pub async fn start_build_agent(
         }
     }
 
+    let copy = match copy {
+        Some(id) => Some(crate::project_copies::to_open(&app_handle, &id, &cwd)?),
+        None => None,
+    };
+    // Where the helper works: the copy, else the folder itself.
+    let work = copy.as_ref().map_or_else(|| cwd.clone(), |c| c.folder().to_string_lossy().into_owned());
+
     // Checks after edits ride on the agent's Stop hook - keep its files
     // current before the process reads them.
     if let Err(e) = crate::checks::install_check_hooks(&app_handle) {
         log::warn!("[checks] hook install failed: {e}");
+    }
+    state.asks_all.store(false, Ordering::SeqCst);
+    if !is_app_workspace(&app_handle, &cwd) {
+        *state.binary.lock().await = binary.clone();
+        crate::project_setup::hand_over_check(&app_handle, &cwd, &work).await;
+        // A helper that cannot hold "Always ask me before" asks about everything instead.
+        match crate::project_setup::hand_over_asks(&app_handle, &binary, &cwd, copy.as_ref().map(|_| work.as_str())).await {
+            Ok(brings) => crate::project_brings::before_session(&app_handle, &binary, &cwd, brings)
+                .await
+                .map_err(|e| format!("What this project brings along could not be looked at, so it was not opened: {e}"))?,
+            Err(e) => {
+                log::warn!("[projects] what to always ask about was not handed over, so this session asks every time: {e}");
+                state.asks_all.store(true, Ordering::SeqCst);
+                *state.permission_mode.lock().await = "ask".to_string();
+            }
+        }
     }
     // The model must exist in the agent's config catalog before the process
     // starts, or session/set_model has nothing to resolve.
@@ -1194,7 +1257,12 @@ pub async fn start_build_agent(
         .args(["--disallowed-tools", &disallowed, "agent", "stdio"])
         // The helper reads its settings where the app wrote them.
         .env(HELPER_HOME_VAR, helper_home(&app_handle)?)
-        .current_dir(std::path::PathBuf::from(&cwd));
+        // git run from there starts no program a folder's own settings name.
+        .envs([("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "core.fsmonitor"), ("GIT_CONFIG_VALUE_0", "false")])
+        .current_dir(std::path::PathBuf::from(&work));
+    if copy.is_some() {
+        command = command.env(COPY_OF_VAR, &cwd);
+    }
     if let Some(cap) = tool_result_cap {
         // The harness's env tier for its MCP inline cap (above the user
         // config file, below a repo's own requirements) - per session, so
@@ -1212,6 +1280,11 @@ pub async fn start_build_agent(
     *state.child.lock().await = Some(child);
     *state.started_at.lock().unwrap() = Some(std::time::Instant::now());
     *state.folder.lock().await = Some(cwd.clone());
+    *state.copy.lock().await = copy;
+    crate::project_copies::tidy_soon(&app_handle);
+    if !is_app_workspace(&app_handle, &cwd) {
+        crate::project_setup::keep_asks_current(&app_handle, &cwd);
+    }
     state.next_id.store(4, Ordering::SeqCst); // 1..=3 = handshake requests
     {
         // A fresh gate per session; the old session's allow-set goes with it.
@@ -1296,21 +1369,31 @@ pub async fn start_build_agent(
                     "title": "Your Own AI",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "clientCapabilities": {
-                    "fs": { "readTextFile": false, "writeTextFile": false },
-                    "terminal": false,
-                    // The agent's hunk tracker keeps every file it writes
-                    // against a baseline (git HEAD or the content before
-                    // its first write - no git needed), attributed to the
-                    // prompt that made the change. That is what "Undo
-                    // this turn" rejects.
-                    "_meta": { "x.ai/hunkTracker": { "mode": "agent_only" } }
-                },
+                "clientCapabilities": client_capabilities(),
                 "_meta": { "clientIdentifier": CLIENT_IDENTIFIER }
             }
         }),
     )
     .await
+}
+
+/// What the app tells the helper it can take.
+fn client_capabilities() -> Value {
+    json!({
+        "fs": { "readTextFile": false, "writeTextFile": false },
+        "terminal": false,
+        "_meta": {
+            // The agent's hunk tracker keeps every file it writes against a
+            // baseline (git HEAD or the content before its first write - no
+            // git needed), attributed to the prompt that made the change.
+            // That is what "Undo this turn" rejects.
+            "x.ai/hunkTracker": { "mode": "agent_only" },
+            // The prompt sent back with the number the helper gave the turn.
+            // Undo and Review need that number, and it is only sent when
+            // asked for.
+            "x.ai/userMessageEcho": true
+        }
+    })
 }
 
 /// The address a page-reader call asks for, wherever the model put it.
@@ -1421,9 +1504,12 @@ async fn handle_agent_message(
             // strictly). On a site the person allowed for this project it is
             // answered for them, once, and shown in the record; otherwise the
             // card can offer to keep the site.
+            // One the person always wants to be asked about is theirs to answer.
+            let listed = msg.pointer("/params/_meta/flowsta~1askedFirst").is_some();
             let download = msg
                 .pointer("/params/toolCall/rawInput/command")
                 .and_then(Value::as_str)
+                .filter(|_| !listed)
                 .and_then(crate::download_grant::download_host)
                 .zip(once_option(&msg));
             if let Some((host, opt)) = &download {
@@ -1502,6 +1588,10 @@ async fn handle_agent_message(
             if let Some(line) = compaction_log_line(&msg) {
                 log::info!("[agent] {line}");
             }
+            if msg.pointer("/params/update/sessionUpdate").and_then(Value::as_str) == Some("auto_compact_completed") {
+                crate::project_told::session_condensed();
+            }
+            crate::checks::note_step(app, &msg);
             let _ = app.emit("agent-update", &msg);
         }
         // Responses to our own requests.
@@ -1559,12 +1649,13 @@ async fn handle_agent_message(
             }
             log::info!("[agent] initialized in {}ms - creating session", startup_ms(app));
             let auto_mode = state.permission_mode.lock().await.as_str() == "auto";
+            let work = state.copy_folder().await.unwrap_or_else(|| workspace.to_string());
             let request = json!({
                 "jsonrpc": "2.0",
                 "id": SESSION_NEW_ID,
                 "method": "session/new",
                 "params": {
-                    "cwd": workspace,
+                    "cwd": work,
                     "mcpServers": mcp_servers,
                     // autoMode = this session's permission mode. The harness
                     // reads it on session/new; false is explicit so a config
@@ -1603,6 +1694,7 @@ async fn handle_agent_message(
             match session_id {
                 Some(sid) => {
                     log::info!("[agent] session created in {}ms", startup_ms(app));
+                    note_project_files(app, &state).await;
                     {
                         // The mode as it is now, not as it was when the
                         // project was opened: a switch made while it opened
@@ -1676,8 +1768,28 @@ async fn handle_agent_message(
     }
 }
 
+/// Remember what the helper read of the project's instruction files as its
+/// session started. A tools-in-chat session has no project.
+async fn note_project_files(app: &AppHandle, state: &AgentBridgeState) {
+    let folder = state.folder.lock().await.clone();
+    let tools = crate::profile::root(app).map(|d| d.join("tool-sessions"));
+    let folder = folder.filter(|f| !tools.is_ok_and(|t| std::path::Path::new(f).starts_with(t)));
+    let project = folder.clone();
+    let copy = state.copy.lock().await.as_ref().map(|c| c.folder());
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        crate::project_turn::session_began(copy.as_deref().or(folder.as_deref().map(std::path::Path::new)));
+        crate::project_told::session_began(folder.as_deref(), copy.as_deref())
+    })
+    .await;
+    if let Some(folder) = project {
+        tauri::async_runtime::spawn(crate::project_setup::note_name(app.clone(), folder.clone()));
+        tauri::async_runtime::spawn(crate::project_seen::share(app.clone(), folder));
+    }
+}
+
 #[tauri::command]
 pub async fn send_agent_prompt(
+    app: AppHandle,
     state: State<'_, AgentBridgeState>,
     text: String,
     question: Option<String>,
@@ -1703,6 +1815,18 @@ pub async fn send_agent_prompt(
             log::info!("[web] gate: the session may read {n} site(s) from the person's words");
         }
     }
+    crate::checks::turn_began(&app);
+    crate::project_turn::turn_began().await;
+    // Project instructions changed since this session was told of them, and
+    // an undo it does not know of, go in front; a command for the helper itself goes alone.
+    let news = if text.trim() == "/compact" { None } else { tauri::async_runtime::spawn_blocking(crate::project_told::news).await.ok().flatten() };
+    let text = match news.as_ref().and_then(|n| n.note.as_ref().map(|note| (note, n.about))) {
+        Some((note, about)) => {
+            log::info!("[agent] {about}: {} chars go with this prompt", note.chars().count());
+            format!("{note}{text}")
+        }
+        None => text,
+    };
     let id = state.next_id.fetch_add(1, Ordering::SeqCst);
     write_line(
         &state,
@@ -1717,6 +1841,9 @@ pub async fn send_agent_prompt(
         }),
     )
     .await?;
+    if let Some(news) = news {
+        crate::project_told::told(news);
+    }
     Ok(id)
 }
 
@@ -1762,8 +1889,7 @@ pub async fn agent_interject(state: State<'_, AgentBridgeState>, text: String) -
         std::time::Duration::from_secs(15),
     )
     .await?;
-    if let Some(err) = reply.get("error") {
-        let why = err.get("message").and_then(Value::as_str).unwrap_or("unknown error");
+    if let Some(why) = refused(&reply) {
         log::warn!("[agent] interjection not taken: {why}");
         return Err(format!("interjection not taken: {why}"));
     }
@@ -1784,8 +1910,7 @@ pub async fn agent_stop_task(state: State<'_, AgentBridgeState>, task_id: String
         ("_x.ai/task/kill", json!({ "sessionId": session_id, "taskId": task_id, "source": "clientUi" }))
     };
     let reply = request_reply(&state, method, params, std::time::Duration::from_secs(15)).await?;
-    if let Some(err) = reply.get("error") {
-        let why = err.get("message").and_then(Value::as_str).unwrap_or("unknown error");
+    if let Some(why) = refused(&reply) {
         log::warn!("[agent] stop {} {task_id}: {why}", if helper { "helper" } else { "task" });
         return Err(format!("could not stop it: {why}"));
     }
@@ -1807,16 +1932,48 @@ pub async fn agent_undo_turn(state: State<'_, AgentBridgeState>, prompt_index: u
         std::time::Duration::from_secs(30),
     )
     .await?;
-    if let Some(err) = reply.get("error") {
-        return Err(format!("undo failed: {}", err.get("message").and_then(Value::as_str).unwrap_or("unknown error")));
-    }
-    let result = reply.get("result").cloned().unwrap_or(Value::Null);
-    if result.get("success").and_then(Value::as_bool) == Some(false) {
-        return Err(format!("undo failed: {}", result.get("error").and_then(Value::as_str).unwrap_or("unknown error")));
-    }
-    let n = result.get("affectedCount").and_then(Value::as_u64).unwrap_or(0);
+    let n = undone_from_reply(&reply).map_err(|e| {
+        log::warn!("[agent] undo turn {prompt_index} failed: {e}");
+        "These changes could not be undone.".to_string()
+    })?;
     log::info!("[agent] undo turn {prompt_index}: {n} change(s) reverted");
+    if n > 0 {
+        crate::project_told::undone([]);
+    }
     Ok(n)
+}
+
+/// Why the helper refused, when it did: an error of the call itself, or
+/// one inside its answer.
+fn refused(reply: &Value) -> Option<String> {
+    let err = reply.get("error").filter(|e| !e.is_null()).or_else(|| reply.pointer("/result/error").filter(|e| !e.is_null()))?;
+    Some(err.as_str().or_else(|| err.get("message").and_then(Value::as_str)).unwrap_or("no reason given").to_string())
+}
+
+/// How many changes the helper put back. Its answer stands one level
+/// deeper, next to an error of its own (older ones answered without that).
+fn undone_from_reply(reply: &Value) -> Result<u64, String> {
+    if let Some(why) = refused(reply) {
+        return Err(why);
+    }
+    let outer = reply.get("result").ok_or("no answer")?;
+    let answer = outer.get("result").filter(|r| r.is_object()).unwrap_or(outer);
+    if answer.get("success").and_then(Value::as_bool) != Some(true) {
+        return Err(answer.get("error").and_then(Value::as_str).unwrap_or("it was not done").to_string());
+    }
+    Ok(answer.get("affectedCount").and_then(Value::as_u64).unwrap_or(0))
+}
+
+/// Every change the AI made in this session that still stands, with the
+/// prompt it belongs to, as the helper tells it.
+pub async fn changes_of_session(state: &AgentBridgeState) -> Result<Value, String> {
+    let session_id = state.session_id.lock().await.clone().ok_or("The project session that made these changes is not open any more.")?;
+    let reply = request_reply(state, "_x.ai/hunk-tracker/get-hunks", json!({ "sessionId": session_id, "source": "agent" }), std::time::Duration::from_secs(30)).await?;
+    if let Some(why) = refused(&reply) {
+        log::warn!("[agent] the session's changes could not be read: {why}");
+        return Err("The changes of this turn could not be read.".into());
+    }
+    Ok(reply.get("result").cloned().unwrap_or(Value::Null))
 }
 
 /// Cancel the in-flight prompt turn (ACP `session/cancel` notification).
@@ -1924,6 +2081,9 @@ pub async fn set_agent_permission_mode(
 }
 
 async fn switch_permission_mode(state: &AgentBridgeState, mode: &str) -> Result<(), String> {
+    if mode != "ask" && state.asks_all.load(Ordering::SeqCst) {
+        return Err("This session asks about everything, because what this project always asks about could not be handed over. Close the project and open it again.".into());
+    }
     let mut chosen = state.permission_mode.lock().await;
     *chosen = mode.to_string();
     if state.session_id.lock().await.is_none() {
@@ -1934,13 +2094,17 @@ async fn switch_permission_mode(state: &AgentBridgeState, mode: &str) -> Result<
 }
 
 #[tauri::command]
-pub async fn stop_build_agent(state: State<'_, AgentBridgeState>) -> Result<(), String> {
+pub async fn stop_build_agent(app: AppHandle, state: State<'_, AgentBridgeState>) -> Result<(), String> {
+    crate::checks::taken_back(&app);
     *state.session_id.lock().await = None;
     AGENT_WINDOW.store(0, Ordering::SeqCst);
     if let Ok(mut serving) = AGENT_SERVING.lock() {
         *serving = None;
     }
     *state.folder.lock().await = None;
+    *state.copy.lock().await = None;
+    crate::project_turn::session_began(None);
+    crate::project_copies::tidy_soon(&app);
     // The workspace is the override's scope - closing it ends the session
     // pick a user accepted from an overload offer.
     crate::router::clear_agent_online_override();
@@ -1977,7 +2141,7 @@ pub async fn read_agent_task_logs(
     state: State<'_, AgentBridgeState>,
     tool_call_ids: Vec<String>,
 ) -> Result<std::collections::HashMap<String, String>, String> {
-    let folder = state.folder.lock().await.clone();
+    let folder = state.work_folder().await;
     let session = state.session_id.lock().await.clone();
     let (Some(folder), Some(session)) = (folder, session) else {
         return Ok(Default::default());
@@ -2050,11 +2214,16 @@ pub async fn build_agent_status(app: AppHandle, state: State<'_, AgentBridgeStat
                 .unwrap_or(false)
         })
         .unwrap_or(false);
-    Ok(json!({ "running": running, "sessionId": session, "folder": folder, "tools": tools }))
+    // The level the session works with now: a page that comes back to it
+    // shows that one.
+    let level = state.permission_mode.lock().await.clone();
+    let copy = state.copy.lock().await.as_ref().map(crate::project_copies::shown);
+    Ok(json!({ "running": running, "sessionId": session, "folder": folder, "copy": copy, "tools": tools, "permissionMode": level }))
 }
 
 /// Kill the agent on app exit (called from the RunEvent::ExitRequested handler).
 pub fn kill_on_exit(app_handle: &AppHandle) {
+    crate::checks::taken_back(app_handle);
     let state = app_handle.state::<AgentBridgeState>();
     let mut child = state.child.blocking_lock();
     if let Some(c) = child.take() {
@@ -2214,5 +2383,27 @@ mod context_tests {
         // No table yet: it is made.
         let made = splice_toml_key("", "[session]", "auto_compact_threshold_percent", &compact_config_line(true));
         assert!(made.contains("[session]\nauto_compact_threshold_percent = 85"));
+    }
+}
+
+#[cfg(test)]
+mod what_the_helper_is_told {
+    use super::*;
+
+    #[test]
+    fn it_is_asked_for_the_number_of_each_turn() {
+        let can = client_capabilities();
+        assert_eq!(can.pointer("/_meta/x.ai~1userMessageEcho"), Some(&json!(true)));
+        assert_eq!(can.pointer("/_meta/x.ai~1hunkTracker/mode"), Some(&json!("agent_only")));
+    }
+
+    #[test]
+    fn what_an_undo_did_is_read_from_the_helpers_answer() {
+        assert_eq!(undone_from_reply(&json!({"result": {"result": {"success": true, "affectedCount": 2}, "error": null}})), Ok(2));
+        assert_eq!(undone_from_reply(&json!({"result": {"success": true, "affectedCount": 1}})), Ok(1));
+        assert_eq!(undone_from_reply(&json!({"result": {"result": {"success": false, "error": "the file is gone"}}})), Err("the file is gone".into()));
+        assert_eq!(undone_from_reply(&json!({"result": {"result": null, "error": {"message": "no session"}}})), Err("no session".into()));
+        assert_eq!(undone_from_reply(&json!({"error": {"code": 1, "message": "unknown method"}})), Err("unknown method".into()));
+        assert!(undone_from_reply(&json!({"result": null})).is_err());
     }
 }

@@ -1,4 +1,7 @@
+import type { NextTime } from "../utils/projectAsks";
+import { useNavigate } from "@builder.io/qwik-city";
 import OnlineModelsDoor from "./OnlineModelsDoor";
+import { choosePageProject, givenLine, type InstructionsGiven } from "../utils/projectInstructions";
 import {
   component$,
   useComputed$,
@@ -22,6 +25,7 @@ import {
   LuFolderOpen,
 } from "@qwikest/icons/lucide";
 import { useAiData } from "../contexts/AiDataContext";
+import { changedIn } from "./TurnChanges";
 import { AgentPermissionCard } from "./AgentPermissionCard";
 import { AgentDiffBlock } from "./AgentDiffBlock";
 import { ActionIcon, formatElapsed, iconForKind } from "./ActionIcon";
@@ -69,10 +73,6 @@ interface AgentWorkingBoxProps {
   durationMs?: number;
   /** The turn's token count, when known - shown on the pearl and summary. */
   tokens?: number;
-  /** Undo this turn's file changes (the last finished turn only). */
-  onUndoTurn$?: QRL<() => void>;
-  /** This turn's changes were undone - the summary says so instead of offering it. */
-  undone?: boolean;
   /** Live retry text ("Retrying (7/15) - context size exceeded..") - wins
    *  over everything on the pearl. */
   retryStatus?: string;
@@ -86,8 +86,8 @@ interface AgentWorkingBoxProps {
   folderName?: string;
   /** Helpers this turn spawned and where their model calls ran (live). */
   helpers?: { device: number; online: number; server?: number };
-  /** The project's rules file the harness read ("Rules: AGENTS.md · 14 lines"). */
-  rulesFile?: { name: string; lines: number } | null;
+  /** The project's rules file the harness read ("AGENTS.md · 14 instructions"). */
+  rulesFile?: InstructionsGiven | null;
   /** Passages from the AI's documents rode with the prompt: a turn with no
    *  steps answered from them, and the summary line says so. */
   fromDocuments?: boolean;
@@ -95,7 +95,7 @@ interface AgentWorkingBoxProps {
    *  turn that used none). */
   onRetryWithTool$?: QRL<() => void>;
   onPermissionRespond$?: QRL<
-    (requestId: number, decision: "allow" | "reject", always: boolean) => void
+    (requestId: number, decision: "allow" | "reject", next?: NextTime) => void
   >;
   onPermissionOffscreen$?: QRL<(offscreen: boolean) => void>;
   /** The request whose card is shown above the message box: here it is a
@@ -306,11 +306,10 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
     onPermissionRespond$,
     onPermissionOffscreen$,
     permissionBelow,
-    onUndoTurn$,
-    undone = false,
     headline,
     showChanges,
   }) => {
+    const nav = useNavigate();
     // Read the saved choice before the first paint: a box that began as
     // Detailed and switched a moment later showed every row for an instant
     // to a person who had chosen Simple (field, 2026-12-14).
@@ -539,22 +538,7 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
       return ms >= 1000 ? formatElapsed(ms) : null;
     });
 
-    const changed = useComputed$(() => {
-      const files = new Set<string>();
-      let added = 0, removed = 0;
-      for (const item of log) {
-        if (item.type !== "action") continue;
-        const a = item.action;
-        if (a.diff) {
-          files.add(a.diff.path || a.toolCallId);
-          added += a.diff.added;
-          removed += a.diff.removed;
-        } else if ((a.icon ?? iconForKind(a.kind)) === "edit") {
-          for (const p of a.locations ?? []) files.add(p);
-        }
-      }
-      return { files: files.size, added, removed };
-    });
+    const changed = useComputed$(() => changedIn(log));
 
     const summary = useComputed$(() => summaryOf(log));
 
@@ -644,8 +628,21 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                     </>
                   ) : null}
                   {rulesFile ? (
-                    <span class="text-[var(--text-muted)]" data-testid="rules-file-chip">
-                      {" · Rules: "}{rulesFile.name}{` · ${rulesFile.lines} line${rulesFile.lines === 1 ? "" : "s"}`}
+                    <span class="text-[var(--text-muted)]">
+                      {" · "}
+                      <button
+                        type="button"
+                        class="cursor-pointer border-none bg-transparent p-0 text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:underline"
+                        data-testid="rules-file-chip"
+                        title="Open the project instructions"
+                        onClick$={async () => {
+                          // The one being worked in is the open project.
+                          choosePageProject("");
+                          await nav("/project-instructions/");
+                        }}
+                      >
+                        {givenLine(rulesFile)}
+                      </button>
                     </span>
                   ) : null}
                   {helpersText(helpers) ? (
@@ -716,28 +713,6 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
             )}
           </div>
         </div>
-
-        {/* Undo: the whole turn's file changes back to how they were. */}
-        {!working && changed.value.files > 0 && (undone || onUndoTurn$) && (
-          <div class="mt-1.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
-            {undone ? (
-              <span>This turn's file changes were undone.</span>
-            ) : (
-              <button
-                type="button"
-                onClick$={() => onUndoTurn$?.()}
-                class="btn-liquid-metal btn-secondary-metal flex items-center gap-1.5 px-3 py-1 text-xs"
-                title="Put every file this turn changed back how it was"
-              >
-                <span class="shader-inner-fill" />
-                <span class="btn-content flex items-center gap-1.5">
-                  <LuRotateCcw class="h-3 w-3" />
-                  Undo this turn's changes
-                </span>
-              </button>
-            )}
-          </div>
-        )}
 
         {/* The story: speech and work in the order they happened. Detailed
             caps the height so the reply below stays in reach. */}
@@ -823,8 +798,8 @@ export const AgentWorkingBox = component$<AgentWorkingBoxProps>(
                   onRespond$={
                     onPermissionRespond$ &&
                     // eslint-disable-next-line qwik/valid-lexical-scope
-                    ((decision: "allow" | "reject", always: boolean) =>
-                      onPermissionRespond$(el.permission.requestId, decision, always))
+                    ((decision: "allow" | "reject", next?: NextTime) =>
+                      onPermissionRespond$(el.permission.requestId, decision, next))
                   }
                   onOffscreenChange$={onPermissionOffscreen$}
                 />
@@ -1092,7 +1067,7 @@ const ActionRow = component$<ActionRowProps>(({ action: a, open, onToggle$, work
               {a.diff.removed > 0 && <span class="text-red-500 dark:text-red-400"> -{a.diff.removed}</span>}
             </span>
           ) : a.outputLines && !failed ? (
-            <span class="shrink-0 text-xs text-[var(--text-muted)]">{a.outputLines} lines</span>
+            <span class="shrink-0 text-xs text-[var(--text-muted)]">{a.outputLines} {a.outputLines === 1 ? "line" : "lines"}</span>
           ) : null}
           {!failed && a.exitCode !== undefined && (
             <span class="shrink-0 text-xs text-amber-600 dark:text-amber-400" title="The last command in this step exited with this code; what it printed is above it" data-testid="step-exit-code">exit {a.exitCode}</span>

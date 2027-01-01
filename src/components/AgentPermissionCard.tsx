@@ -1,4 +1,5 @@
 import {
+  $,
   component$,
   useSignal,
   useVisibleTask$,
@@ -13,11 +14,14 @@ import { ActionIcon } from "./ActionIcon";
 import { AgentDiffBlock } from "./AgentDiffBlock";
 import type { AgentPermission } from "../types";
 import { alwaysTick } from "../utils/alwaysLabel";
+import { nextTimeOptions, wantsTo, type NextTime } from "../utils/projectAsks";
+import { NextTimeMenu } from "./NextTimeMenu";
 
 interface AgentPermissionCardProps {
   permission: AgentPermission;
-  /** Answer with a button. `always` = the "don't ask again" checkbox. */
-  onRespond$?: QRL<(decision: "allow" | "reject", always: boolean) => void>;
+  /** Answer with a button. `next`: what was chosen for the next time, when
+   *  that is not how it already is. */
+  onRespond$?: QRL<(decision: "allow" | "reject", next?: NextTime) => void>;
   /** Reports when the PENDING card scrolls out of view (drives the jump pill). */
   onOffscreenChange$?: QRL<(offscreen: boolean) => void>;
 }
@@ -44,33 +48,32 @@ function autoStopReason(reason?: string): string | undefined {
 function verbFor(kind?: string): string {
   switch (kind) {
     case "execute":
-      return "Wants to run a command";
+      return "Your AI wants to run a command";
     case "edit":
-      return "Wants to edit files";
+      return "Your AI wants to edit files";
     case "delete":
-      return "Wants to delete files";
+      return "Your AI wants to delete files";
     case "move":
-      return "Wants to move files";
+      return "Your AI wants to move files";
     case "fetch":
-      return "Wants to fetch from the web";
+      return "Your AI wants to fetch from the web";
     case "read":
-      return "Wants to read files";
+      return "Your AI wants to read files";
     default:
-      return "Asks for permission";
+      return "Your AI asks for permission";
   }
 }
 
 /**
  * Inline permission card - the trust surface. Shows the EXACT thing the
  * agent asked to do (command never truncated, diff expandable), two buttons
- * plus a deliberate "don't ask again" checkbox whose wording matches the
- * agent's real persistence scope. Never a modal; collapses to a one-line
+ * plus "Next time", whose wording matches what is really kept. Never a modal; collapses to a one-line
  * receipt once answered. Typing a reply while pending also answers it
  * (handled by the composer, not this card).
  */
 export const AgentPermissionCard = component$<AgentPermissionCardProps>(
   ({ permission, onRespond$, onOffscreenChange$ }) => {
-    const always = useSignal(false);
+    const picked = useSignal<NextTime | null>(null);
     const showFullDiff = useSignal(false);
     const rootRef = useSignal<HTMLDivElement>();
     // Optimistic answer: the card collapses to its receipt the INSTANT the
@@ -103,8 +106,14 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
       command: permission.command,
       downloadHost: site,
       sessionOnly: alwaysOption?.name.toLowerCase().includes("session"),
+      coversMore: permission.coversMore,
     });
-    const alwaysLabel = tick.label;
+    const next = nextTimeOptions({
+      always: (alwaysOption || site) && !tick.none ? tick.label : undefined,
+      listable: !!permission.command && !!permission.inProject,
+      listed: !!permission.askedFirst,
+    });
+    const now = picked.value ?? next.now;
 
     const expired = permission.state === "expired";
     const allowed =
@@ -146,7 +155,7 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
         <div class="rounded-xl border border-[var(--border-primary)] bg-[var(--bg-card)] p-4 space-y-3">
           <div class="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
             <ActionIcon kind={permission.kind} />
-            {verbFor(permission.kind)}
+            {wantsTo(permission.command, permission.askedFirst) ?? verbFor(permission.kind)}
             {autoStopReason(permission.promptReason) && (
               <span
                 class="ml-auto shrink-0 rounded-full border border-[var(--border-subtle)] px-2 py-0.5 text-xs font-normal text-[var(--text-muted)]"
@@ -215,29 +224,12 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
             </div>
           )}
 
-          {(alwaysOption || site) && !tick.none && (
-            // A real control, not a footnote: big box, full-row hit target,
-            // and a visible checked state - the small default box was easy
-            // to miss and hard to hit.
-            <label
-              class={`flex items-center gap-3 rounded-lg border px-3 py-2.5 text-sm cursor-pointer select-none transition-colors ${
-                always.value
-                  ? "border-[var(--text-link)]/60 bg-[var(--text-link)]/10 text-[var(--text-primary)]"
-                  : "border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-main)]"
-              }`}
-            >
-              <input
-                type="checkbox"
-                data-testid="permission-always"
-                checked={always.value}
-                onChange$={(_, el) => (always.value = el.checked)}
-                class="h-5 w-5 shrink-0 rounded accent-[var(--text-link)] cursor-pointer"
-              />
-              <span>{alwaysLabel}</span>
-            </label>
-          )}
-
-          <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+          <div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-3 pt-1">
+            {next.options.length > 1 && (
+              <div class="mr-auto min-w-0">
+                <NextTimeMenu options={next.options} now={now} onPick$={$((id: NextTime) => { picked.value = id; })} />
+              </div>
+            )}
             <LiquidMetalButton
               variant="secondary"
               class="px-4 py-2 text-sm"
@@ -245,7 +237,7 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
               onClick$={() => {
                 if (localAnswer.value) return;
                 localAnswer.value = "reject";
-                onRespond$?.("reject", always.value);
+                onRespond$?.("reject", now === next.now ? undefined : now);
               }}
             >
               Don't allow
@@ -256,7 +248,7 @@ export const AgentPermissionCard = component$<AgentPermissionCardProps>(
               onClick$={() => {
                 if (localAnswer.value) return;
                 localAnswer.value = "allow";
-                onRespond$?.("allow", always.value);
+                onRespond$?.("allow", now === next.now ? undefined : now);
               }}
             >
               Allow

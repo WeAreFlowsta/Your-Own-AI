@@ -1,5 +1,7 @@
 import { $, component$, useSignal, useVisibleTask$, type QRL } from "@builder.io/qwik";
+import { useNavigate } from "@builder.io/qwik-city";
 import { invoke } from "@tauri-apps/api/core";
+import { choosePageProject } from "../utils/projectInstructions";
 import { AGENT_VIEW_EVENT, getAgentView, setAgentView, type AgentView } from "../utils/agentView";
 import {
   MANY_COMPACTIONS,
@@ -27,6 +29,8 @@ export interface ProjectControlsProps {
   autoCompact: boolean;
   onAutoCompact$: QRL<(on: boolean) => void>;
   onCompactNow$: QRL<() => void>;
+  /** The open project. */
+  folder?: string | null;
   permissionMode: "ask" | "auto" | "all";
   onSetPermissionMode$?: QRL<(mode: "ask" | "auto" | "all") => void>;
   autoPermissionsSupported: boolean;
@@ -48,6 +52,7 @@ const PANEL =
   "absolute bottom-full left-0 z-50 mb-2 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-dropdown)] p-3 text-left shadow-xl";
 
 export default component$<ProjectControlsProps>((props) => {
+  const nav = useNavigate();
   const open = useSignal<"context" | "permissions" | null>(null);
   // Sites the person ticked "don't ask again for downloads from" in this
   // project: read when the panel opens, each one removable.
@@ -225,7 +230,7 @@ export default component$<ProjectControlsProps>((props) => {
                           onClick$={() => props.onSetPermissionMode$!(mode)}
                           class={`flex-1 py-1.5 text-xs ${i > 0 ? "border-l border-[var(--border-subtle)]" : ""} ${
                             props.permissionMode === mode
-                              ? "bg-[var(--bg-dropdown-hover)] font-medium text-[var(--text-primary)]"
+                              ? "bg-[var(--bg-button-primary)] font-medium text-[var(--text-button-primary)]"
                               : "cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
@@ -237,7 +242,7 @@ export default component$<ProjectControlsProps>((props) => {
                   </>
                 ) : (
                   <p class="text-[11px] leading-snug text-[var(--text-muted)]">
-                    Ask is on. Auto needs a newer Your Own AI Build: update it in Settings, Components, then reopen the project.
+                    Ask is on. Auto needs a newer Your Own AI Build: update it under Add-ons, Components, then open the project again.
                   </p>
                 )}
                 {sites.value.length > 0 && (
@@ -258,6 +263,18 @@ export default component$<ProjectControlsProps>((props) => {
                     ))}
                   </div>
                 )}
+                <button
+                  type="button"
+                  data-testid="project-permissions-more"
+                  class="mt-2 cursor-pointer border-t border-[var(--border-subtle)] pt-2 text-left text-xs text-[var(--text-link)] hover:underline"
+                  onClick$={async () => {
+                    open.value = null;
+                    if (props.folder) choosePageProject(props.folder);
+                    await nav("/project-settings/");
+                  }}
+                >
+                  What to always ask about, and what is allowed
+                </button>
               </div>
             )}
           </div>

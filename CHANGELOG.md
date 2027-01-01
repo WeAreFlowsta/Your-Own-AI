@@ -6,6 +6,20 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 ## [0.9.9] - 2026-12-31
 
 ### Highlights
+- **Project settings.** Each project has one page for its instructions, the
+  check your AI runs after changing files, and what it may do. Everything is
+  filled in already; change only what you want. (Projects)
+- **Project instructions you can read and edit.** AGENTS.md is shown one
+  instruction at a time, and your AI can draft the first version. (Projects)
+- **Review changes.** One button has the work on a finished reply checked
+  against your instructions. (Projects)
+- **Changes: what changed, and who did it.** Every file your AIs changed in
+  a project, with who did it, what you asked, who allowed it and which
+  instructions they were given. (Projects)
+- **Work on a copy.** Your files stay as they are until you bring the
+  changes in. (Projects)
+- **Search in projects works on Windows.** Your AI could not search your
+  files there and was told nothing matched. It can now. (Projects)
 - **Projects keep to what you asked on a small context.** When a long
   session fills a 16k or 32k context, its working notes now keep your
   request in your own words. (Projects)
@@ -13,6 +27,72 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   Windows does not list correctly now updates itself. (Updates)
 
 ### Projects
+- **Project settings**, in the menu on the project's name. The command that
+  checks the work is found in the folder and runs once you turn it on; your
+  own takes its place.
+  "Always ask me before" has switches for publishing code, deleting files and
+  installing software, and holds even when everything else is allowed. These
+  choices follow you to your other devices, sealed with your own key.
+- **Project instructions.** The project's AGENTS.md, one instruction at a
+  time, each with Edit and Delete, or as plain text. Only what you change is
+  written. Nothing is written over an edit made somewhere else, and a file
+  that changed since you last saw it shows what is different. A save counts
+  from your next message, also in an open session. With no instructions yet,
+  "Draft it for me" writes a first version from what is in the folder, and
+  nothing is saved until you say so.
+- **Review changes**, on a finished reply that changed files. A model reads
+  the changes without being able to change anything, goes through your
+  project instructions one by one, and lists what was not followed and any
+  mistakes, with "Fix these". Work done entirely on your own hardware is
+  reviewed there too, unless you choose an online model for it.
+- **Changes**, in the project's menu. Each file says which AI changed it last
+  and when, or that it was changed since, deleted or undone. One file shows
+  all its changes, newest first: what you asked, with the way back to that
+  place in the conversation, the lines, who allowed it, the instructions and
+  the model, the check afterward and the review. It sees what a command
+  changed too. "Export this record" makes a file you can hand to somebody,
+  signed with Sign It if you like. The record is kept with your
+  conversations, sealed, and follows you to your other devices.
+- **Work on a copy**, a switch in Project settings for projects that use git.
+  New conversations work in a copy of the project, and nothing in your own
+  files, branches or history changes. When the work is done you bring it in
+  with one press, all of it or nothing, and Undo takes it back out. A file
+  you changed meanwhile is never written over: your AI can put the two
+  versions together, and you see the result first. Files only in the copy,
+  because git ignores them, are named.
+- **A new conversation is always listed with its project.** One started after
+  a visit to another page could be missing from the project's menu.
+- **What you allowed for good can be seen and taken back.** Project settings
+  lists each one with "Ask again". "Don't allow" now always means this once.
+- **A suggested model for project work** that fits your computer.
+- **Settings has a Projects section**, in place of Agent: your recent
+  projects, also those from your other devices.
+- **Search in projects works on Windows.** The program that searches was
+  missing from the Windows version, so every search came back with no
+  matches, also when the words were there. Your AI then had to read whole
+  files instead. A search that cannot run now says so on every system.
+- **"Undo this turn's changes" works again.** In recent versions pressing it
+  changed nothing. Files that turn made are removed and files it changed are
+  put back. A file you edited since is left alone, and the reply names it,
+  and any file a command changed that is not put back. Your AI is told with
+  your next message, so you can ask for the change again.
+- **Extras a project comes with are off until you turn them on.** Some
+  projects bring their own tools, a check for the work, or programs that
+  start by themselves. You are asked once, when you open the project, and
+  can change the answer in Project settings.
+- **What is kept in a brand-new folder stays kept.** A note or setting saved in
+  the first moments of a new project could be filed under an id that was then
+  replaced.
+- **A project recovers when the graphics card stops answering.** The model is
+  started again once by itself. If it happens again, the app says what
+  happened and what usually helps.
+- **Your AI goes on with the work after condensing.** On a small context, a
+  model could start your request over and read the same files again.
+- **Condensing takes less time and says how far it is.** A small model could
+  write the same notes again and again until it ran out of room, which took
+  minutes. It is stopped after the first complete one.
+- **The Permissions button shows the open project's own setting** after you
+  have been on another page.
 - **A long session on a small context no longer loses the task.** At 16k
   and 32k, "Condensing its working notes" left no room for the
   conversation itself, so the model could go on with work nobody asked
@@ -44,6 +124,14 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   shown as failed.
 - **A shorter notice when a model's context is tight for project work**,
   with where to change it.
+
+### Routing
+- **Questions about what has changed lately are noticed.** "Have people
+  stopped using this word as much recently?" has no news word in it, so it
+  stayed on your own hardware, which cannot know. Many more questions of this
+  kind now go to a model that searches, and fewer ordinary ones do.
+- **More ways of saying "I cannot know that" are understood**, so the
+  question is asked online when your AI may do that.
 
 ### Offline models
 - **"Fine-tune" is now "Performance".** The settings are the same: context

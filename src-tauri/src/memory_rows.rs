@@ -356,11 +356,11 @@ pub(crate) fn backup_scopes(app: &tauri::AppHandle) -> Vec<String> {
     scopes_for_backup(folders, &items)
 }
 
-/// Memory's own scope, then one scope for each project: the projects of
-/// this device's folders, and every project a kept item is for or a
-/// subject was made from.
+/// Memory's own scope and the one of what was chosen for each project, then
+/// one scope for each project: the projects of this device's folders, and
+/// every project a kept item is for or a subject was made from.
 pub(crate) fn scopes_for_backup(folder_projects: Vec<String>, items: &[crate::memory_items::Item]) -> Vec<String> {
-    let mut scopes = vec![crate::memory_items::SCOPE.to_string()];
+    let mut scopes = vec![crate::memory_items::SCOPE.to_string(), crate::project_setup::SCOPE.to_string()];
     let mut projects = folder_projects;
     for item in items {
         if let crate::memory_items::Audience::Project { project } = &item.meta.audience {
@@ -536,12 +536,36 @@ pub(crate) fn update_cache(app: &tauri::AppHandle, key: &[u8; 32], scope: &str, 
 }
 
 pub(crate) fn read_cache(app: &tauri::AppHandle, key: &[u8; 32], scope: &str) -> Vec<MemoryRow> {
-    let Some(path) = cache_path(app, scope) else { return Vec::new() };
-    let Ok(raw) = std::fs::read(&path) else { return Vec::new() };
-    let Ok(file) = serde_json::from_slice::<SealedFile>(&raw) else { return Vec::new() };
-    let (Ok(nonce), Ok(cipher)) = (hex::decode(&file.nonce), hex::decode(&file.cipher)) else { return Vec::new() };
-    let Ok(plain) = crate::transcript_crypto::decrypt(key, &nonce, &cipher) else { return Vec::new() };
-    serde_json::from_slice(&plain).unwrap_or_default()
+    try_cache(app, key, scope).ok().flatten().unwrap_or_default()
+}
+
+/// The same, and which of the two it is when there is nothing: no copy on
+/// this device yet (`None`), or one that cannot be read.
+pub(crate) fn try_cache(app: &tauri::AppHandle, key: &[u8; 32], scope: &str) -> Result<Option<Vec<MemoryRow>>, String> {
+    let path = cache_path(app, scope).ok_or("there is no place for this device's copy")?;
+    opened(&path, key)
+}
+
+fn opened(path: &std::path::Path, key: &[u8; 32]) -> Result<Option<Vec<MemoryRow>>, String> {
+    let bad = || "this device's copy cannot be read".to_string();
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(bad()),
+    };
+    let file: SealedFile = serde_json::from_slice(&raw).map_err(|_| bad())?;
+    let (nonce, cipher) = (hex::decode(&file.nonce).map_err(|_| bad())?, hex::decode(&file.cipher).map_err(|_| bad())?);
+    let plain = crate::transcript_crypto::decrypt(key, &nonce, &cipher).map_err(|_| bad())?;
+    serde_json::from_slice(&plain).map(Some).map_err(|_| bad())
+}
+
+/// A scope's rows read from the records now, through any agent here, and
+/// kept as this device's copy.
+pub(crate) async fn read_scope(app: &tauri::AppHandle, scope: &str) -> Result<Vec<MemoryRow>, String> {
+    let hc = app.state::<Arc<HolochainState>>();
+    let manager = hc.get()?;
+    let agent = any_agent(&manager).await.ok_or("no agent provisioned yet")?;
+    rows_at(app, &manager, &agent, scope).await
 }
 
 /// The scope's rows as of the last live read - instant, never waits on a
@@ -1097,7 +1121,7 @@ pub(crate) fn facts_delta(before: &[crate::memory::MemoryFact], after: &[crate::
     out
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
@@ -1426,8 +1450,8 @@ mod tests {
         };
         let items = vec![item("it-1", Audience::Project { project: "p-items".into() }), item("it-2", Audience::All), item("it-3", Audience::Project { project: "p-folder".into() })];
         let scopes = scopes_for_backup(vec!["p-folder".into(), String::new()], &items);
-        assert_eq!(scopes, vec!["memory".to_string(), "project:p-folder".to_string(), "project:p-items".to_string()], "memory's rows first; a project once, whether a folder or an item names it");
-        assert_eq!(scopes_for_backup(Vec::new(), &[]), vec!["memory".to_string()], "what was kept is in the backup before any project exists");
+        assert_eq!(scopes, vec!["memory".to_string(), "projects".to_string(), "project:p-folder".to_string(), "project:p-items".to_string()], "memory's rows first; a project once, whether a folder or an item names it");
+        assert_eq!(scopes_for_backup(Vec::new(), &[]), vec!["memory".to_string(), "projects".to_string()], "what was kept is in the backup before any project exists");
     }
 
 

@@ -160,6 +160,12 @@ export interface AttachedImage {
   sizeBytes: number;
 }
 
+/** What a turn changed: each file with its fingerprint before and after. */
+export interface TurnFiles {
+  top: string;
+  files: { path: string; was: string | null; now: string | null }[];
+}
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
@@ -249,10 +255,17 @@ export interface Message {
   /** This message's transcript action-hash hex (once recorded), so on-demand
    *  grounding can be persisted as an annotation linked to it. */
   transcriptHash?: string;
+  /** What another model said about the changes this reply made, as kept
+   *  with it (utils/review.ts). */
+  review?: import("../utils/review").KeptReview;
   /** Routing receipt: the model that actually served this assistant turn
    *  (gguf filename, "online:<id>", or "external:<id>"). Drives the hover
    *  strip under the reply. */
   servedBy?: string;
+  /** Every model that served a project turn, when more than one did. */
+  servedByAll?: string[];
+  /** It was done in a copy of the project (read back from its record). */
+  inCopy?: boolean;
   /** Why the router picked servedBy (Auto modes only; undefined = the user
    *  picked the model). */
   routingReason?: string;
@@ -286,6 +299,9 @@ export interface Message {
   promptIndex?: number;
   /** Agent turns: this turn's file changes were undone. */
   undone?: boolean;
+  /** The files it changed, as its record has them: what "Undo" looks at
+   *  after. Only while the page is open. */
+  turnFiles?: TurnFiles;
   /** Skills whose instructions rode with this chat turn (proof on the turn). */
   skills?: string[];
   /** Turn-level stats from the agent's turn_completed usage - drives the
@@ -342,6 +358,8 @@ export interface AgentAction {
    *  command of a chain failing, `git status` outside a repo): shown on
    *  the row, not a failed step. */
   exitCode?: number;
+  /** The turn ended while it ran: how it ended itself is not known. */
+  endUnknown?: boolean;
   /** A read the tool turned away for size, in the tool's own words (how
    *  much there was, how much fits): the AI was told to read a smaller
    *  part and carries on, so the row says so and is not a failed step. */
@@ -451,6 +469,12 @@ export interface AgentPermission {
   /** Why an ask reached the user while Auto was on (from the harness's
    *  prompt trigger on the request) - shown on the card. */
   promptReason?: string;
+  /** The entry of the project's "Always ask me before" list that made it ask. */
+  askedFirst?: string;
+  /** Allowing this command for good also covers it with more after it. */
+  coversMore?: boolean;
+  /** Asked in a project, which has such a list (an AI's tools in chat have none). */
+  inProject?: boolean;
 }
 
 /** Compact per-turn ledger of EVERY permission decision the harness made -
@@ -544,6 +568,8 @@ export interface HolochainTranscriptEntry {
     quote?: string | null;
     span?: [number, number] | null;
   }[] | null;
+  /** The result of "Review changes" on this reply (utils/review.ts). */
+  review?: unknown;
   runtime?: { app_version: string; online: boolean; max_tokens?: number | null } | null;
   routing_reason?: string | null;
   routing_task?: string | null;
@@ -554,7 +580,7 @@ export interface HolochainTranscriptEntry {
   given_line?: import("../utils/memory").ReplyLine | null;
   /** Agent turn: the working log ({ items, stats }) - restores the rail on
    *  resume. Client-side schema; old entries read back null. */
-  agent_log?: { items?: AgentLogItem[]; stats?: Message['agentStats']; surface?: 'project' | 'tools' } | null;
+  agent_log?: { items?: AgentLogItem[]; stats?: Message['agentStats']; surface?: 'project' | 'tools'; changes?: { copy?: string } } | null;
   /** Workspace folder the turn worked in. */
   folder_path?: string | null;
 }

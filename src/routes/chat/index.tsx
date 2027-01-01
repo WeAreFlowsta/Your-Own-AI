@@ -17,6 +17,10 @@ import { ThemeContext } from "../layout";
 import { useAiData, useAiDataActions } from "../../contexts/AiDataContext";
 import { useChat, MAX_IMAGES_PER_MESSAGE } from "../../hooks/useChat";
 import { useAgentSession, readRecentFolders, resolveBinaryPath } from "../../hooks/useAgentSession";
+import { instructionsGiven, projectName } from "../../utils/projectInstructions";
+import { chooseProjectFolder, conversationProject } from "../../utils/projectFolder";
+import { copyPlace, type BroughtNote, type WorkCopy } from "../../utils/projectCopy";
+import { REVIEW_ASK_EVENT, REVIEW_FIX_EVENT, startReview } from "../../utils/review";
 import { permissionModeForTools, setPermissionModeForTools, type AgentPermissionMode } from "../../utils/agentPermissions";
 import { ConversationsDrawer } from "../../components/ConversationsDrawer";
 import { useTurns } from "../../contexts/TurnsContext";
@@ -248,6 +252,7 @@ export default component$(() => {
   const {
     agentState,
     openFolder$,
+    discardCopy$,
     openToolsSession$,
     closeFolder$,
     sendPrompt$: sendAgentPrompt$,
@@ -396,7 +401,7 @@ export default component$(() => {
     // The bridge owns the workspace: after navigating away and back (the
     // route remounts), pick the open folder back up from its status.
     if (!agentState.folderPath) {
-      invoke<{ running: boolean; sessionId: string | null; folder: string | null; tools?: boolean }>(
+      invoke<{ running: boolean; sessionId: string | null; folder: string | null; copy?: WorkCopy | null; tools?: boolean; permissionMode?: AgentPermissionMode }>(
         "build_agent_status",
       )
         .then((status) => {
@@ -409,8 +414,16 @@ export default component$(() => {
               return;
             }
             agentState.folderPath = status.folder;
+            agentState.copy = status.copy ?? null;
             agentState.mode = isTools ? "tools" : "project";
             agentState.sessionAiId = selectedAi.value.aiConfig?.id ?? null;
+            // The level the session works with, which may have been changed
+            // on another page.
+            if (status.permissionMode) agentState.permissionMode = status.permissionMode;
+            if (!isTools) {
+              const folder = status.folder;
+              instructionsGiven(folder).then((given) => { if (agentState.folderPath === folder) agentState.rulesFile = given; }).catch(() => {});
+            }
             // Mid-startup remount keeps the starting state; the hook's own
             // agent-ready listener flips it live.
             // A turn adopted from the root already says "working".
@@ -460,7 +473,7 @@ export default component$(() => {
   // A folder the resumed conversation worked in (ask before switching).
   const resumeFolderAsk = useSignal<string | null>(null);
   // A resumed conversation whose project folder is not on this computer.
-  const folderElsewhere = useSignal<{ hash: string; path: string; device: string | null } | null>(null);
+  const folderElsewhere = useSignal<{ hash: string; path: string; device: string | null; project: string | null; wrong?: string } | null>(null);
   // A resume that is waiting out the records warmup (drives the hero
   // Continue line's state so the click never looks dead).
   /** Hero "Continue" line state. Set on the CLICK itself - the resume then
@@ -525,6 +538,17 @@ export default component$(() => {
   // the helper is in place, so there is no second trip to the door.
   const BROWSE = "\u0000browse";
   const pendingProject = useSignal<string | null>(null);
+
+  /** The copy's card asks the AI for something, as a message of its own. */
+  const askInCopy$ = $((text: string) => {
+    sendAgentPrompt$(text);
+  });
+
+  /** What the project brings along was turned on: a session has it from its start. */
+  const withExtras$ = $(async () => {
+    const folder = agentState.folderPath;
+    if (folder && agentState.status !== "working") await openFolder$(folder);
+  });
 
   const openFolderGuarded = $(async (path: string) => {
     if (!buildInstalled.value) {
@@ -1147,7 +1171,11 @@ export default component$(() => {
         }).catch(() => null);
         if (found) folder = found;
       }
-      if (folder && !folder.includes("tool-sessions") && folder !== agentState.folderPath && resumeGeneration.value === gen) {
+      // The same project, but this conversation works in a copy of its own
+      // (or in the project itself, after one that works in a copy).
+      const copy = folder && folder === agentState.folderPath ? await copyPlace(folder, target.hash, "opening").then((p) => p.copy, () => null) : null;
+      const elsewhere = folder !== agentState.folderPath || copy?.id !== agentState.copy?.id;
+      if (folder && !folder.includes("tool-sessions") && elsewhere && resumeGeneration.value === gen) {
         if (await here(folder)) {
           // Opening a conversation is the person saying which project they
           // want: it opens at once. The one time it asks first is while
@@ -1173,7 +1201,7 @@ export default component$(() => {
           // an error.
           const arrival = await getConversationArrival(target.agentKey, target.hash);
           uiLog(`resume ${who}: its project folder is not on this computer`);
-          folderElsewhere.value = { hash: target.hash, path: folder, device: arrival.device };
+          folderElsewhere.value = { hash: target.hash, path: folder, device: arrival.device, project: await conversationProject(target.agentKey, target.hash) };
         }
       }
     },
@@ -2409,6 +2437,58 @@ export default component$(() => {
     }
   });
 
+  // What came into the project from this conversation's copy of it is kept
+  // with the newest reply, once that reply has its record.
+  const keepBrought$ = $(async (brought: BroughtNote) => {
+    const agentKey = selectedAi.value.aiConfig?.agentPubKey;
+    const conversation = chatState.conversationHash;
+    const last = [...chatState.messages].reverse().find((m) => m.role === "assistant");
+    if (!agentKey || !conversation || !last) return;
+    const reply = () => chatState.messages.find((m) => m.id === last.id)?.transcriptHash ?? getTurn(last.id)?.assistant.transcriptHash ?? last.transcriptHash;
+    for (let i = 0; i < 40 && !reply(); i++) await new Promise((r) => setTimeout(r, 250));
+    const target = reply();
+    if (!target) return uiLog("[copy] what came in is not in the record: the reply has none");
+    await invoke("record_brought", { agentKey, conversationHash: conversation, targetHash: target, brought }).catch((e) => uiLog(`[copy] what came in could not be recorded: ${e}`));
+  });
+
+  // "Review changes" under a reply, and "Fix these" on what it found.
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(({ cleanup }) => {
+    const askFor = (e: Event) => {
+      const at = chatState.messages.findIndex((m) => m.id === (e as CustomEvent<string>).detail);
+      const m = chatState.messages[at];
+      const folder = agentState.folderPath;
+      const ai = selectedAi.value.aiConfig?.id;
+      if (!m || !folder || !ai || typeof m.promptIndex !== "number" || chatState.isLoading) return;
+      const asked = chatState.messages[at - 1];
+      uiLog(`[review] asked for on ${m.id.slice(0, 8)}, done by ${m.servedBy ?? "-"}`);
+      const agentKey = selectedAi.value.aiConfig?.agentPubKey;
+      const conversation = chatState.conversationHash;
+      void startReview(m.id, { folder, ai, promptIndex: m.promptIndex, asked: asked?.role === "user" ? asked.content : "", did: m.servedBy ?? "" }).then(async (review) => {
+        // Kept with the reply, also when this page shows another conversation by now.
+        const reply = chatState.messages.find((x) => x.id === m.id)?.transcriptHash ?? getTurn(m.id)?.assistant.transcriptHash ?? m.transcriptHash;
+        if (!review || !agentKey || !conversation || !reply) return;
+        await invoke("record_review", { agentKey, conversationHash: conversation, targetHash: reply, review }).catch((e) => uiLog(`[review] could not be kept with the reply: ${e}`));
+      });
+    };
+    const fix = async (e: Event) => {
+      if (chatState.isLoading) return;
+      const typed = input.value;
+      input.value = (e as CustomEvent<string>).detail;
+      try {
+        await handleSubmit();
+      } finally {
+        if (typed && !input.value) input.value = typed;
+      }
+    };
+    window.addEventListener(REVIEW_ASK_EVENT, askFor);
+    window.addEventListener(REVIEW_FIX_EVENT, fix);
+    cleanup(() => {
+      window.removeEventListener(REVIEW_ASK_EVENT, askFor);
+      window.removeEventListener(REVIEW_FIX_EVENT, fix);
+    });
+  });
+
   // The reply has ended (stopped at its sentence, run to its end, or Stop):
   // the waiting message goes now, through the same path as any other send.
   // eslint-disable-next-line qwik/no-use-visible-task
@@ -2461,14 +2541,14 @@ export default component$(() => {
     end.scrollIntoView({ behavior, block: "end" });
   });
 
-  const handleNewQuestion = $(() => {
+  const handleNewQuestion = $(async () => {
     queuedMessage.value = null; // it belonged to the conversation being left
     // An open still reading its records (a slow read can take seconds) must
     // not finish onto the new page: New outranks it (10-22: a page that
     // mounted twice started two reads; the second landed after New and put
     // the conversation just left back on screen, its question doubled).
     resumeGeneration.value++;
-    resetChat();
+    const cleared = resetChat();
     input.value = "";
     selectedAction.value = null;
     sidePanelContent.value = null;
@@ -2478,6 +2558,9 @@ export default component$(() => {
     // fresh agent session in the same folder. (Process restart for now -
     // the generation guard makes it safe; session-in-place later.) A tools
     // session simply ends - the next tool-carrying turn starts a fresh one.
+    // AWAITED: the folder opens in the copy of the conversation on the page,
+    // so the one just left must be off it first.
+    await cleared;
     if (agentState.mode === "tools") closeFolder$();
     else if (agentState.folderPath) openFolder$(agentState.folderPath);
   });
@@ -2499,7 +2582,7 @@ export default component$(() => {
       }
       await invoke("open_in_terminal", {
         command,
-        cwd: agentState.folderPath ?? null,
+        cwd: agentState.copy?.folder ?? agentState.folderPath ?? null,
         immediate,
       });
     } catch (err) {
@@ -2805,10 +2888,21 @@ export default component$(() => {
                       autoCompact: autoCompact.value,
                       onAutoCompact$: setAutoCompact$,
                       onCompactNow$: compactNow$,
+                      folder: agentState.folderPath,
                       permissionMode: agentState.permissionMode,
                       onSetPermissionMode$: setPermissionMode$,
                       autoPermissionsSupported: agentState.autoPermissionsSupported,
                     }
+                  : undefined
+              }
+              brings={
+                agentState.mode === "project" && agentState.folderPath
+                  ? { folder: agentState.folderPath, busy: chatState.isLoading, onUsed$: withExtras$ }
+                  : undefined
+              }
+              workCopy={
+                agentState.mode === "project" && agentState.copy
+                  ? { copy: agentState.copy, busy: chatState.isLoading, onDiscard$: discardCopy$, onAsk$: askInCopy$, onBrought$: keepBrought$ }
                   : undefined
               }
               earlierBeingRead={earlier.reading && earlier.hash === chatState.conversationHash}
@@ -3679,8 +3773,8 @@ export default component$(() => {
           computers: point at it here, or read without it. */}
       <ConfirmModal
         isOpen={folderElsewhere.value !== null}
-        title="This project's folder is not on this computer"
-        message={`This conversation worked in the folder ${folderElsewhere.value?.path ?? ""}${
+        title={folderElsewhere.value?.wrong ? "That folder is another project" : "This project's folder is not on this computer"}
+        message={folderElsewhere.value?.wrong ? `${projectName(folderElsewhere.value.wrong)} is not the project this conversation worked in, so nothing was opened. Choose the folder that holds it on this computer, or read the conversation without it.` : `This conversation worked in the folder ${folderElsewhere.value?.path ?? ""}${
           folderElsewhere.value?.device ? ` on ${folderElsewhere.value.device}` : " on another of your computers"
         }. Files do not travel between your computers yet. If you have the project here too, choose its folder to keep building. You can read the conversation either way.`}
         confirmLabel="Choose its folder on this computer"
@@ -3694,12 +3788,14 @@ export default component$(() => {
             return;
           }
           try {
-            const { open } = await import("@tauri-apps/plugin-dialog");
-            const selected = await open({ directory: true, title: "New project: choose its folder" });
-            if (typeof selected === "string" && selected) {
-              rememberConversationFolder(ask.hash, selected);
-              await openFolder$(selected);
+            const got = await chooseProjectFolder(ask.project);
+            if (!got) return;
+            if (!got.same) {
+              folderElsewhere.value = { ...ask, wrong: got.folder };
+              return;
             }
+            rememberConversationFolder(ask.hash, got.folder);
+            await openFolder$(got.folder);
           } catch (err) {
             console.error("[ChatPage] Folder picker error:", err);
           }

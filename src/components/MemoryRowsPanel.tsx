@@ -31,6 +31,7 @@ const LAYER1_KINDS: { kind: string; heading: string }[] = [
   { kind: "decision", heading: "Decisions" },
 ];
 const isLayer1 = (r: MemoryRow) => LAYER1_KINDS.some((k) => k.kind === r.kind);
+const shownIn = (all: MemoryRow[], withoutRules?: boolean) => all.filter((r) => isLayer1(r) && !(withoutRules && r.kind === "rule"));
 
 interface Props {
   /** The scope to show: `person`, or an AI's by founding key. When `aiId`
@@ -45,6 +46,8 @@ interface Props {
   refresh?: number;
   /** Heading for the rules group ("Rules your AIs follow" / "Rules this AI follows"). */
   rulesHeading?: string;
+  /** Leave the rules out: they are shown in another place. */
+  withoutRules?: boolean;
 }
 
 const RULES_MOVED_EVENT = "yoai-rules-moved";
@@ -72,12 +75,12 @@ export default component$<Props>((props) => {
       // while when the records are busy, and until it did, a project's
       // Sessions did not show at all (10-19).
       const cached = await listMemoryRowsCached(scope.value);
-      rows.value = cached.filter(isLayer1);
+      rows.value = shownIn(cached, props.withoutRules);
       episodes.value = cached.filter((r) => r.kind === "episode" && !r.deleted).sort((a, b) => b.as_of - a.as_of);
     } catch { /* older backend */ }
     try {
       const all = await listMemoryRows(scope.value, props.agentKey);
-      rows.value = all.filter(isLayer1);
+      rows.value = shownIn(all, props.withoutRules);
       episodes.value = all.filter((r) => r.kind === "episode" && !r.deleted).sort((a, b) => b.as_of - a.as_of);
     } catch (e) {
       console.warn("[MemoryRows] rows did not answer (cached shown):", e);

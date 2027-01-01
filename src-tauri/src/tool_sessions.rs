@@ -122,16 +122,18 @@ pub(crate) fn folder_here(
     known.iter().find(|f| is_folder(f) && identity_of(f) == project).cloned()
 }
 
+/// The project a conversation was held in, where its record says so.
+#[tauri::command]
+pub fn conversation_project(app: tauri::AppHandle, agent_key: String, conversation_hash: String) -> Option<String> {
+    crate::conversation_cache::read_cache(&app, &agent_key).unwrap_or_default().into_iter().find(|c| c.hash == conversation_hash).and_then(|c| c.project)
+}
+
 /// See `folder_here`. `known_folders`: the project folders opened on this
 /// computer before.
 #[tauri::command]
 pub fn conversation_project_folder(app: tauri::AppHandle, agent_key: String, conversation_hash: String, known_folders: Vec<String>) -> Option<String> {
     let records = crate::profile::root(&app).map(|root| load(&root)).unwrap_or_default();
-    let project = crate::conversation_cache::read_cache(&app, &agent_key)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|c| c.hash == conversation_hash)
-        .and_then(|c| c.project);
+    let project = conversation_project(app, agent_key, conversation_hash.clone());
     folder_here(
         &records,
         &conversation_hash,

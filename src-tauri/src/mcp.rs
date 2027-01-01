@@ -494,6 +494,16 @@ pub(crate) fn quiet(cmd: &mut std::process::Command) -> &mut std::process::Comma
     crate::webview_env::strip(cmd)
 }
 
+/// git in a person's folder. A folder's own settings can name a program for
+/// git to start at every look at its files (`core.fsmonitor`); ours never do.
+pub(crate) const GIT_PLAIN: [&str; 2] = ["-c", "core.fsmonitor=false"];
+
+pub(crate) fn git_in(folder: &std::path::Path) -> Option<std::process::Command> {
+    let mut command = std::process::Command::new(which_sync("git")?);
+    quiet(&mut command).args(GIT_PLAIN).arg("-C").arg(folder);
+    Some(command)
+}
+
 pub(crate) fn which_sync(program: &str) -> Option<String> {
     let p = program.trim();
     if p.is_empty() {

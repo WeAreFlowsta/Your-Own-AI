@@ -1,3 +1,4 @@
+import type { NextTime } from "../utils/projectAsks";
 import {
   component$,
   useSignal,
@@ -25,8 +26,13 @@ import { MemoryDownload } from './memory/MemoryDownload';
 import { MemoryHere } from './memory/MemoryHere';
 import { SentLine } from './memory/SentLine';
 import { KeptLine } from './KeptLine';
+import { ReviewCard } from './ReviewCard';
+import { changedIn, TurnChanges } from './TurnChanges';
+import { REVIEW_ASK_EVENT } from '../utils/review';
 import { KEPT_EVENT, keysOf, type Kept, type KeptEventDetail } from '../utils/memoryKeep';
-import { answerOffer, openProjectId, ruleKeptWords, type RuleFor } from '../utils/ruleOffers';
+import { useNavigate } from '@builder.io/qwik-city';
+import { answerOffer, openProjectFolder, openProjectId, ruleKeptWords, type RuleFor } from '../utils/ruleOffers';
+import { addProjectRule, choosePageProject, givenLine, undoProjectRule, type InstructionsGiven, type RuleInProject } from '../utils/projectInstructions';
 import { helpersText } from '../utils/agentSummary';
 
 // Markdown rendering imported from shared utility (renderMarkdown)
@@ -130,7 +136,7 @@ interface ChatMessageProps {
   aiImageUrl?: string | null;
   setSidePanelContent$: QRL<(content: { messageId: string; codeString: string; language: string } | null) => void>;
   /** Answer a permission ask inside this message's agent working log. */
-  onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', always: boolean) => void>;
+  onPermissionRespond$?: QRL<(requestId: number, decision: 'allow' | 'reject', next?: NextTime) => void>;
   /** The pending permission card reporting its viewport visibility. */
   onPermissionOffscreen$?: QRL<(offscreen: boolean) => void>;
   /** The request whose card is shown above the message box. */
@@ -146,7 +152,7 @@ interface ChatMessageProps {
   agentFolderName?: string;
   /** Live helper counts for the running agent turn (header note). */
   agentHelpers?: { device: number; online: number; server?: number };
-  agentRulesFile?: { name: string; lines: number } | null;
+  agentRulesFile?: InstructionsGiven | null;
   isDesktop: boolean;
   theme: 'light' | 'dark';
   isSidePanelVisible: boolean;
@@ -287,11 +293,11 @@ const isInsideIncompleteCodeBlock = (text: string): boolean => {
 /** What a project turn is working with, beside its status: the rules file
  *  in use and the helpers running. Empty when there is neither. */
 export function workingWith(
-  rulesFile?: { name: string; lines: number } | null,
+  rulesFile?: InstructionsGiven | null,
   helpers?: { device: number; online: number; server?: number },
 ): string {
   const parts: string[] = [];
-  if (rulesFile) parts.push(`Rules: ${rulesFile.name} · ${rulesFile.lines} line${rulesFile.lines === 1 ? "" : "s"}`);
+  if (rulesFile) parts.push(givenLine(rulesFile));
   const ran = helpersText(helpers);
   if (ran) parts.push(ran);
   return parts.join(" · ");
@@ -1056,8 +1062,12 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
     window.addEventListener('rule-offer', onOffer);
     cleanup(() => window.removeEventListener('rule-offer', onOffer));
   });
+  const nav = useNavigate();
   /** Whom the rule just kept is for. */
   const ruleFor = useSignal<RuleFor>('all');
+  /** It went into the project's own instructions: what Undo and Open need. */
+  const ruleInFile = useSignal<RuleInProject | null>(null);
+  const ruleUndone = useSignal('');
   /** A project is open: the offer has a fourth answer. */
   const inProject = useSignal(false);
   // eslint-disable-next-line qwik/no-use-visible-task
@@ -1082,6 +1092,15 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
       } else if (whom === 'project') {
         const project = openProjectId();
         if (!project) throw new Error('no project is open');
+        ruleInFile.value = await addProjectRule({ folder: openProjectFolder(), id: project }, text);
+        ruleUndone.value = '';
+        if (ruleInFile.value) {
+          clearRuleOffer(props.message.content);
+          void answerOffer(text, 'kept');
+          ruleFor.value = whom;
+          captureState.value = 'saved-rule';
+          return;
+        }
         scope = projectScope(project);
       }
       clearRuleOffer(props.message.content);
@@ -1097,6 +1116,16 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
       captureState.value = 'error';
       setTimeout(() => (captureState.value = ''), 2500);
     }
+  });
+  const undoRuleInFile = $(async () => {
+    const was = ruleInFile.value;
+    if (!was) return;
+    const undone = await undoProjectRule(was).catch(() => false);
+    ruleUndone.value = undone ? 'Taken out again.' : 'The file has changed since, so it was left as it is.';
+  });
+  const openInstructions = $(async () => {
+    choosePageProject(ruleInFile.value?.folder ?? '');
+    await nav('/project-instructions/');
   });
   const declineRule = $(async () => {
     const text = (offeredRule.value ?? props.message.content).trim();
@@ -1552,7 +1581,23 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
       {props.message.content && captureState.value !== 'dismissed' && (captureState.value || offeredRule.value) && (
         <div class="mt-1 pr-1 text-[11px] text-[var(--text-muted)] flex items-center gap-2" data-testid="own-message-capture">
           {captureState.value === 'saved-rule' ? (
-            <span data-testid="rule-kept" data-for={ruleFor.value}>{ruleKeptWords(ruleFor.value, props.turnAiName || '')}</span>
+            ruleInFile.value ? (
+              <>
+                <span data-testid="rule-kept" data-for="project">
+                  {ruleUndone.value || (ruleInFile.value.rule.added ? "Added to this project's instructions." : "This project's instructions say that already.")}
+                </span>
+                {ruleInFile.value.rule.added && !ruleUndone.value && (
+                  <button type="button" class="underline hover:text-[var(--text-primary)]" data-testid="rule-kept-undo" onClick$={undoRuleInFile}>
+                    Undo
+                  </button>
+                )}
+                <button type="button" class="underline hover:text-[var(--text-primary)]" data-testid="rule-kept-open" onClick$={openInstructions}>
+                  Open
+                </button>
+              </>
+            ) : (
+              <span data-testid="rule-kept" data-for={ruleFor.value}>{ruleKeptWords(ruleFor.value, props.turnAiName || '')}</span>
+            )
           ) : captureState.value === 'saved-note' && keptOwn.value ? (
             <KeptLine kept={keptOwn} />
           ) : captureState.value === 'error' ? (
@@ -1749,12 +1794,6 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                     folderName={props.message.isLoading ? props.agentFolderName : undefined}
                     helpers={props.message.isLoading ? props.agentHelpers : undefined}
                     rulesFile={props.message.isLoading ? props.agentRulesFile : undefined}
-                    undone={!!props.message.undone}
-                    onUndoTurn$={
-                      props.isLast && props.onUndoTurn$ && !props.message.undone
-                        ? $(() => props.onUndoTurn$!(props.message.id))
-                        : undefined
-                    }
                     onPermissionRespond$={props.onPermissionRespond$}
                     onPermissionOffscreen$={props.onPermissionOffscreen$}
                     permissionBelow={props.permissionBelow}
@@ -1794,6 +1833,21 @@ const ChatMessage = component$<ChatMessageProps>((props) => {
                 <p class="mt-1 pl-0 md:pl-10 lg:pl-10 text-xs text-[var(--text-muted)]">
                   Stopped here - kept in your records as far as it got.
                 </p>
+              )}
+              {props.message.agentTurn && !props.message.isLoading && (props.message.undone || props.isLast) && changedIn(props.message.agentLog ?? []).files > 0 && (
+                <TurnChanges
+                  messageId={props.message.id}
+                  undone={!!props.message.undone}
+                  onUndo$={props.onUndoTurn$ && typeof props.message.promptIndex === "number" ? $(() => props.onUndoTurn$!(props.message.id)) : undefined}
+                  onReview$={
+                    projectTurn && typeof props.message.promptIndex === "number"
+                      ? $(() => { window.dispatchEvent(new CustomEvent(REVIEW_ASK_EVENT, { detail: props.message.id })); })
+                      : undefined
+                  }
+                />
+              )}
+              {projectTurn && !props.message.isLoading && props.message.id && (
+                <ReviewCard messageId={props.message.id} kept={props.message.review} canFix={!!props.isLast && !props.message.undone && !!props.agentFolderName} canRetry={!!props.isLast && typeof props.message.promptIndex === "number"} />
               )}
               {/* An open offer (utils/openOffer.ts) at the end of the reply
                   it belongs to: one button, no sentence; pressing sends its

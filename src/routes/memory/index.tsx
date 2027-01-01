@@ -42,6 +42,7 @@ import { ExportConversationModal } from "../../components/ExportConversationModa
 import { RememberEntryButton } from "../../components/RememberEntryButton";
 import { Callout } from "../../components/Callout";
 import { emptyMayBeWarmup, noteRecordsSeen, WARMUP_POLL_MS } from "../../utils/recordsWarmup";
+import { copiesDeleted, copiesGoingToo } from "../../utils/projectCopy";
 
 /**
  * Header subtitle in its own component so the signal reads get a clean
@@ -274,12 +275,16 @@ export default component$(() => {
   const deleteModalConv = useSignal<HolochainConversation | null>(null);
   /** How many memory items were made from the conversation about to be deleted. */
   const deleteModalItems = useSignal(0);
+  /** Files changed in a copy of a project that go with it. */
+  const deleteModalCopies = useSignal("");
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(async ({ track }) => {
     const conv = track(() => deleteModalConv.value);
     deleteModalItems.value = 0;
+    deleteModalCopies.value = "";
     if (!conv) return;
     const { invoke } = await import("@tauri-apps/api/core");
+    void copiesGoingToo([conv.hash]).then((line) => (deleteModalCopies.value = line));
     deleteModalItems.value = await invoke<number>("memory_delete_preview", { startedAt: conv.started_at }).catch(() => 0);
   });
   const deletingConv = useSignal(false);
@@ -817,7 +822,7 @@ export default component$(() => {
         isOpen={deleteModalConv.value !== null}
         testId="conversation-delete-confirm"
         title="Delete this conversation?"
-        message={`This removes the conversation and all its messages from your records, on this computer and on your other devices when they next connect. ${deleteModalItems.value > 0 ? `${deleteModalItems.value} memory ${deleteModalItems.value === 1 ? "item" : "items"} made from it will be deleted too. ` : ""}Replies in other conversations that quote it are not rewritten. This cannot be undone.`}
+        message={`This removes the conversation and all its messages from your records, on this computer and on your other devices when they next connect. ${deleteModalItems.value > 0 ? `${deleteModalItems.value} memory ${deleteModalItems.value === 1 ? "item" : "items"} made from it will be deleted too. ` : ""}${deleteModalCopies.value}Replies in other conversations that quote it are not rewritten. This cannot be undone.`}
         confirmLabel="Delete conversation"
         cancelLabel="Cancel"
         variant="danger"
@@ -835,6 +840,7 @@ export default component$(() => {
             // What memory kept from it goes with it.
             const { invoke: call } = await import("@tauri-apps/api/core");
             await call("memory_conversation_deleted", { startedAt: conv.started_at }).catch(() => undefined);
+            await copiesDeleted(conv.hash);
             conversations.value = conversations.value.filter(
               (c) => c.hash !== conv.hash,
             );

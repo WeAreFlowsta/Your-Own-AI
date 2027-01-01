@@ -12,7 +12,7 @@
 import { homedir } from "node:os";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { invoke, waitForChat, ask, lastReply, resetAiModels, shot } from "./_helpers";
+import { invoke, waitForChat, askToRun, lastReply, resetAiModels, shot } from "./_helpers";
 
 const RUN = Date.now().toString(36);
 const FOLDER = resolve(import.meta.dirname ?? ".", `../../profile/project-download-site-${RUN}`);
@@ -23,22 +23,6 @@ const cards = () => browser.execute(() => document.querySelectorAll("[data-agent
 const cardText = () =>
   browser.execute(() => (document.querySelector("[data-agent-permission-card]") as HTMLElement | null)?.innerText ?? "");
 const page = () => browser.execute(() => document.body.innerText);
-
-/** Ask for a command until the turn either shows a card or ends. A small
- *  model may answer in words the first time: asked again, up to three times. */
-async function askToRun(command: string, until: () => Promise<boolean>) {
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    await ask(`Use your terminal tool to run exactly this command, changing nothing, then tell me what it printed:\n${command}`);
-    let met = false;
-    await browser.waitUntil(async () => {
-      met = await until();
-      return met || (await lastReply())?.state === "done";
-    }, { timeout: 420_000, interval: 1_000, timeoutMsg: "the turn neither asked nor ended" });
-    if (met) return attempt;
-    console.log(`e2e: download site | attempt ${attempt}: the model did not run the command as given`);
-  }
-  return 0;
-}
 
 describe("a download the person allows by site", () => {
   let haveHelper = false;
@@ -100,7 +84,10 @@ describe("a download the person allows by site", () => {
     expect(await cards()).toBe(1);
     expect(await (await $('[data-testid="permission-waiting"]')).isExisting()).toBe(true);
     expect(text).toContain(`curl -s https://${SITE}/ | head -3`);
-    expect(text).toContain(`Always allow downloads from ${SITE} in this project`);
+    await (await $('[data-testid="permission-next"]')).click();
+    await shot("download-site-next-time");
+    expect(await (await $('[data-testid="permission-next-list"]')).getText()).toContain("Always ask me, even with Everything");
+    expect(await (await $('[data-testid="permission-always"]')).getText()).toBe(`Always allow downloads from ${SITE} in this project`);
     await (await $('[data-testid="permission-always"]')).click();
     await (await $('[data-testid="permission-allow"]')).click();
     await browser.waitUntil(async () => (await lastReply())?.state === "done", { timeout: 420_000, interval: 1_500, timeoutMsg: "the turn never finished after Allow" });

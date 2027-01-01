@@ -40,3 +40,20 @@ test("a refusal is not one, and neither is an answer with a no in it", () => {
     assert.equal(saysItDoesNotKnow(r), false, r);
   }
 });
+
+test("it cannot see the present, in the words local models used (2026-12-31 and 2027-01-01)", () => {
+  for (const r of [
+    "I don't have real-time tracking of how people use slang, so I can't say for sure.",
+    "As of January 1, 2027, I don\u2019t have real-time access to business statuses. Check their social media or website for updates!",
+    "I don\u2019t track real-time trains. Check your local railway app or website for updates. Have a great day!",
+    "That's a fun question! My knowledge is cut off on December 31, 2026, so I can't tell you if they have released new albums.",
+    "As of my last update, the ban was still in place.",
+    "I have no live information on that.",
+  ]) assert.equal(saysItDoesNotKnow(r), true, r);
+  for (const r of [
+    "The concert was live, and I have no doubt it was good.",
+    "I don't have a live plant in mind, but ferns do well in shade.",
+    "Use a WebSocket when you need real-time updates in the page.",
+    "My knowledge of Spanish helps here: it means owl.",
+  ]) assert.equal(saysItDoesNotKnow(r), false, r);
+});

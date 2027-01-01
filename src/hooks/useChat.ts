@@ -1331,6 +1331,9 @@ export function useChat(props: UseChatProps) {
             abortWith(
               `${selectedAi.label}'s model file couldn't be opened from disk. Downloading it again from the Offline Models page usually fixes this - if it keeps happening, the log file shows why.`
             );
+          } else if (errorMessage.includes("Your graphics card stopped answering")) {
+            // Said in full by the core (card_lost.rs).
+            abortWith(errorMessage);
           } else {
             if (errorMessage.includes("Model file not found") && holdForFirstModel()) return;
             abortWith(
@@ -2761,6 +2764,8 @@ export function useChat(props: UseChatProps) {
             errorMsg.includes("No model loaded");
 
           const isModelLoadError =
+            // The core's own load for this reply failed (llamaServerApi.ts).
+            errorMsg.startsWith("MODEL_") ||
             errorMsg.includes("Model loading") ||
             errorMsg.includes("Model is taking too long") ||
             errorMsg.includes("Server not ready") ||

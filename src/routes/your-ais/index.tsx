@@ -36,6 +36,7 @@ import { useHeaderWorkspace } from "../../hooks/useHeaderWorkspace";
 import AiFormModal from "../../components/AiFormModal";
 import DeleteAiModal from "../../components/DeleteAiModal";
 import { aiKeptWords } from "../../utils/memoryDeleteWords";
+import { conversationsOf, copiesGoingToo } from "../../utils/projectCopy";
 import ConfirmModal from "../../components/ConfirmModal";
 import LastActiveAiModal from "../../components/LastActiveAiModal";
 import LiquidMetalButton from "../../components/LiquidMetalButton";
@@ -379,12 +380,16 @@ export default component$(() => {
   const archivedToPurge = useSignal<UserDefinedAI | null>(null);
   /** What the AI about to be deleted kept: how much stays and how much goes. */
   const purgeKept = useSignal<{ stay: number; go: number } | null>(null);
+  /** Work of its conversations in copies of projects that goes with it. */
+  const purgeCopies = useSignal("");
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(async ({ track }) => {
     const archived = track(() => archivedToPurge.value);
     const asked = track(() => aiToDelete.value?.id);
     const ai = archived ?? (asked ? aiData.userDefinedAis.find((a) => a.id === asked) : undefined);
     purgeKept.value = null;
+    purgeCopies.value = "";
+    if (ai?.agentPubKey) void conversationsOf([ai.agentPubKey]).then(copiesGoingToo).then((line) => (purgeCopies.value = line));
     const founding = ai ? ai.foundingKey || ai.agentPubKey || "" : "";
     if (!founding) return;
     const { invoke } = await import("@tauri-apps/api/core");
@@ -823,7 +828,7 @@ export default component$(() => {
         onArchive$={handleArchiveConfirm}
         onPurge$={handlePurgeConfirm}
         aiName={aiToDelete.value?.name || ""}
-        keptWords={aiKeptWords(aiToDelete.value?.name || "It", purgeKept.value)}
+        keptWords={aiKeptWords(aiToDelete.value?.name || "It", purgeKept.value) + purgeCopies.value}
         busyAction={deleteBusyAction.value}
       />
 
@@ -842,7 +847,7 @@ export default component$(() => {
         isOpen={!!archivedToPurge.value}
         variant="danger"
         title={`Permanently delete ${archivedToPurge.value?.name ?? "this AI"}?`}
-        message={`This erases ${archivedToPurge.value?.name ?? "this AI"}'s conversations, on this computer and on your other devices when they next connect. ${aiKeptWords(archivedToPurge.value?.name ?? "It", purgeKept.value)}It can't be undone.`}
+        message={`This erases ${archivedToPurge.value?.name ?? "this AI"}'s conversations, on this computer and on your other devices when they next connect. ${aiKeptWords(archivedToPurge.value?.name ?? "It", purgeKept.value)}${purgeCopies.value}It can't be undone.`}
         confirmLabel="Delete permanently"
         busy={!!archivedToPurge.value && deletingAiId.value === archivedToPurge.value?.id}
         onConfirm$={doPurgeArchivedAi}

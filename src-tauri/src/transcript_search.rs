@@ -108,7 +108,7 @@ const TABLES: &str = "CREATE TABLE IF NOT EXISTS convs (
            listed INTEGER NOT NULL DEFAULT 0
          );";
 
-fn open_cache(app: &AppHandle) -> Result<Connection, String> {
+pub(crate) fn open_cache(app: &AppHandle) -> Result<Connection, String> {
     let conn = Connection::open(cache_path(app)?).map_err(|e| format!("search cache: {e}"))?;
     let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap_or(0);
@@ -125,7 +125,7 @@ fn open_cache(app: &AppHandle) -> Result<Connection, String> {
     Ok(conn)
 }
 
-fn enc(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn enc(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
     let (nonce, cipher) = crate::transcript_crypto::encrypt(key, plain)?;
     let mut out = Vec::with_capacity(24 + cipher.len());
     out.extend_from_slice(&nonce);
@@ -133,7 +133,7 @@ fn enc(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn dec(key: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn dec(key: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>, String> {
     if blob.len() < 24 {
         return Err("search cache: blob too short".into());
     }
@@ -141,11 +141,11 @@ fn dec(key: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// A row key nobody can turn back into a record id without the data key.
-fn keyed(key: &[u8; 32], id: &str) -> String {
+pub(crate) fn keyed(key: &[u8; 32], id: &str) -> String {
     blake3::keyed_hash(key, id.as_bytes()).to_hex().to_string()
 }
 
-fn data_key(app: &AppHandle) -> Result<[u8; 32], String> {
+pub(crate) fn data_key(app: &AppHandle) -> Result<[u8; 32], String> {
     let hc: State<'_, Arc<HolochainState>> = app.state();
     hc.get()?.data_key()
 }
@@ -816,7 +816,7 @@ fn release(k: &str) {
 
 /// This AI's conversations are read a page at a time: it lives on the 0.7
 /// line alone (with a 0.6 cell the whole read falls back on it).
-async fn reads_by_page(app: &AppHandle, agent_key: &str) -> bool {
+pub(crate) async fn reads_by_page(app: &AppHandle, agent_key: &str) -> bool {
     let hc: State<'_, Arc<HolochainState>> = app.state();
     let Ok(manager) = hc.get() else { return false };
     !manager.is_provisioned(agent_key).await && crate::conductor::ports(flowsta_hc_lines::Line::V07).is_some()
@@ -1074,6 +1074,7 @@ pub async fn conversation_text_fill(app: AppHandle, agent_key: String, conversat
 /// index at the same moment - a hit must never open a conversation whose
 /// records are gone (the deleted ones were found by searching, 2026-09-22).
 pub fn forget_conversation(app: &AppHandle, hash: &str) {
+    crate::project_changes::forget_conversation(app, hash);
     let Ok(key) = data_key(app) else { return };
     let k = keyed(&key, hash);
     if let Ok(cache) = open_cache(app) {

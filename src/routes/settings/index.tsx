@@ -37,12 +37,12 @@ import {
 } from "../../utils/medicalModel";
 import { modelManager } from "../../utils/modelManager";
 import {
-  PERMISSION_MODE_COPY,
   defaultPermissionMode,
   setDefaultPermissionMode,
   type AgentPermissionMode,
 } from "../../utils/agentPermissions";
 import { LuChevronDown, LuChevronLeft } from "@qwikest/icons/lucide";
+import { ProjectsSection } from "../../components/project/ProjectsSection";
 import { AutoRoutingModels } from "../../components/AutoRoutingModels";
 import { RoutingBreakdown } from "../../components/RoutingBreakdown";
 import { RoutingJobs } from "../../components/RoutingJobs";
@@ -58,7 +58,7 @@ const SECTIONS = [
   { id: "settings-memory", label: "Memory" },
   { id: "settings-imports", label: "Imports" },
   { id: "settings-routing", label: "Routing" },
-  { id: "settings-agent", label: "Agent" },
+  { id: "settings-projects", label: "Projects" },
   { id: "settings-components", label: "Storage" },
   { id: "settings-engines", label: "Engines" },
   { id: "settings-external", label: "External access" },
@@ -1408,46 +1408,7 @@ export default component$(() => {
                   Both switches are OFF unless the user turns them on: the
                   cautious default. Per-project choice lives on the project
                   chip in the header and wins over the default here. */}
-              <section
-                id="settings-agent"
-                class="scroll-mt-[9.5rem] bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-subtle)]"
-              >
-                <h2 class="text-2xl font-bold text-[var(--text-primary)] font-varela mb-2">
-                  Agent
-                </h2>
-                <p class="text-sm text-[var(--text-secondary)] mb-4">
-                  The default for projects you open from now on. Each project
-                  can choose its own from the project name in the header - and
-                  a project that has chosen keeps its choice, whatever changes
-                  here.
-                </p>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {(["ask", "auto", "all"] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      onClick$={() => setAgentPermMode(mode)}
-                      class={`text-left rounded-xl p-3 border transition-colors ${
-                        agentPermMode.value === mode
-                          ? "bg-[var(--bg-button-primary)] text-[var(--text-button-primary)] border-[var(--border-subtle)]"
-                          : "bg-[var(--bg-main)] text-[var(--text-primary)] border-[var(--border-subtle)] hover:opacity-90"
-                      }`}
-                      aria-pressed={agentPermMode.value === mode}
-                    >
-                      <div class="font-semibold text-sm">{PERMISSION_MODE_COPY[mode].label}</div>
-                      <div
-                        class={`text-xs mt-1 ${
-                          agentPermMode.value === mode ? "" : "text-[var(--text-secondary)]"
-                        }`}
-                      >
-                        {PERMISSION_MODE_COPY[mode].hint}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-                <p class="text-xs text-[var(--text-muted)] mt-2">
-                  Whatever you choose, every action goes in your records.
-                </p>
-              </section>
+              <ProjectsSection openFolder={headerWs.folderPath.value ?? null} level={agentPermMode.value} onLevel$={setAgentPermMode} />
 
               {/* Storage: location + what is installed (get more in Add-ons > Components) */}
               <div id="settings-components" class="scroll-mt-[9.5rem]">

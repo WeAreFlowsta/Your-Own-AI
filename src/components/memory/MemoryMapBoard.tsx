@@ -15,6 +15,7 @@ import type { KeptItem } from '../../utils/memoryKeep';
 import { dayOf } from '../../utils/memoryKeep';
 import { broughtInFrom } from '../../utils/toolImports';
 import { NoteRow } from './NoteRow';
+import type { RuleInProject } from '../../utils/projectInstructions';
 
 interface Ai {
   id: string;
@@ -888,7 +889,8 @@ const SubjectItems = component$<{ subject: MapSubject; subjects: MapSubject[]; a
   const busy = useSignal('');
   const problem = useSignal('');
   /** Items made a rule for their project on this visit. */
-  const ruled = useSignal<string[]>([]);
+  // Each with its place in the project's file; null when it is kept in Memory.
+  const ruled = useSignal<Record<string, RuleInProject | null>>({});
   const nav = useNavigate();
   const more = useMoreMemoryControls();
 
@@ -920,13 +922,36 @@ const SubjectItems = component$<{ subject: MapSubject; subjects: MapSubject[]; a
     busy.value = id;
     problem.value = '';
     try {
-      const { saveMemoryRow, newRow, projectScope } = await import('../../utils/memoryRows');
-      await saveMemoryRow(newRow(projectScope(project), 'rule', text, { pinned: true }));
-      ruled.value = [...ruled.value, id];
+      const { addProjectRule } = await import('../../utils/projectInstructions');
+      const put = await addProjectRule({ id: project }, text);
+      if (!put) {
+        const { saveMemoryRow, newRow, projectScope } = await import('../../utils/memoryRows');
+        await saveMemoryRow(newRow(projectScope(project), 'rule', text, { pinned: true }));
+      }
+      ruled.value = { ...ruled.value, [id]: put };
     } catch (e) {
       problem.value = `The rule could not be saved just now. ${String(e)}`;
     }
     busy.value = '';
+  });
+
+  const unruleIt = $(async (id: string) => {
+    const was = ruled.value[id];
+    if (!was) return;
+    const { undoProjectRule } = await import('../../utils/projectInstructions');
+    if (!(await undoProjectRule(was).catch(() => false))) {
+      problem.value = 'The file has changed since, so it was left as it is.';
+      return;
+    }
+    const { [id]: _gone, ...rest } = ruled.value;
+    ruled.value = rest;
+  });
+  const openRule = $(async (id: string) => {
+    const was = ruled.value[id];
+    if (!was) return;
+    const { choosePageProject } = await import('../../utils/projectInstructions');
+    choosePageProject(was.folder);
+    await nav('/project-instructions/');
   });
 
   const change = $(async (id: string, edit: Record<string, unknown>) => {
@@ -1120,9 +1145,21 @@ const SubjectItems = component$<{ subject: MapSubject; subjects: MapSubject[]; a
                   {more.value && (() => {
                     const project = i.item.audience?.kind === 'project' ? i.item.audience.project : props.subject.project;
                     if (!project) return null;
-                    return ruled.value.includes(i.id) ? (
-                      <span class="text-xs text-[var(--text-muted)]" data-testid="item-ruled">
-                        Now a rule for this project.
+                    return i.id in ruled.value ? (
+                      <span class="flex items-center gap-3 text-xs text-[var(--text-muted)]" data-testid="item-ruled">
+                        {!ruled.value[i.id] ? 'Kept as a rule for this project.' : ruled.value[i.id]!.rule.added ? "Added to this project's instructions." : "This project's instructions say that already."}
+                        {ruled.value[i.id] && (
+                          <>
+                            {ruled.value[i.id]!.rule.added && (
+                              <button type="button" class={act} data-testid="item-rule-undo" onClick$={() => unruleIt(i.id)}>
+                                Undo
+                              </button>
+                            )}
+                            <button type="button" class={act} data-testid="item-rule-open" onClick$={() => openRule(i.id)}>
+                              Open
+                            </button>
+                          </>
+                        )}
                       </span>
                     ) : (
                       <button type="button" class={act} data-testid="item-make-rule" disabled={busy.value === i.id} onClick$={() => makeRule(i.id, i.text, project)}>
