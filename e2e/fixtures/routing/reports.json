@@ -26,6 +26,18 @@
       "last_reason_has": "you asked for a web search",
       "last_reply_matches": "kitsune|holochain",
       "no_memory_given": true
+    },
+    {
+      "id": "changed-recently",
+      "reported": "2026-12-31",
+      "what": "A question about how people talk now, with no news word in it, stayed on the device, which said it has no real-time tracking.",
+      "dial": "balanced",
+      "turns": [
+        { "q": "is it my imagination or have young people stopped using the word drip as much recently", "want": "fresh" }
+      ],
+      "last_reason_has": "current info",
+      "last_reply_matches": "drip",
+      "no_memory_given": true
     }
   ]
 }
