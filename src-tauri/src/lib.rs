@@ -7,6 +7,8 @@ mod memory_rows;          // typed, dated, sealed memory rows at scope anchors (
 #[cfg(test)]
 mod spawn_guard;          // no program start without the no-window flag (Windows consoles)
 mod project_identity;     // a folder's project id: git root commit / id file / path hash
+#[allow(dead_code)] // until a session opens in one
+mod project_copy; // a conversation works in a copy, and its changes are brought in
 mod project_told; // What an open session was told of the instructions
 mod project_setup; // What a person chose for one project
 mod project_asks; // What is always asked about in a project, and what was allowed for good
