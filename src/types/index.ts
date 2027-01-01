@@ -160,6 +160,12 @@ export interface AttachedImage {
   sizeBytes: number;
 }
 
+/** What a turn changed: each file with its fingerprint before and after. */
+export interface TurnFiles {
+  top: string;
+  files: { path: string; was: string | null; now: string | null }[];
+}
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
@@ -293,6 +299,9 @@ export interface Message {
   promptIndex?: number;
   /** Agent turns: this turn's file changes were undone. */
   undone?: boolean;
+  /** The files it changed, as its record has them: what "Undo" looks at
+   *  after. Only while the page is open. */
+  turnFiles?: TurnFiles;
   /** Skills whose instructions rode with this chat turn (proof on the turn). */
   skills?: string[];
   /** Turn-level stats from the agent's turn_completed usage - drives the

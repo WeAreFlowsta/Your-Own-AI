@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bothLine, bothWords, broughtLine, copyTrouble, goingTooLine, isFirstMessage, togetherAsk, undoneLine, waitingLine } from "../src/utils/projectCopy.ts";
+import { bothLine, bothWords, broughtLine, copyTrouble, goingTooLine, isFirstMessage, staysLine, togetherAsk, undoneLine, waitingLine } from "../src/utils/projectCopy.ts";
 
 const asked = { role: "user", content: "Add a search box" };
 const answer = (content, agentLog) => ({ role: "assistant", content, agentLog });
@@ -49,4 +49,10 @@ test("work that could not be counted is still said to go", () => {
   const w = (changes, project = "site") => ({ changes, project });
   assert.equal(goingTooLine([w(null), w(2)]), "Work for site that was not brought in yet will be deleted too. ");
   assert.equal(goingTooLine([]), "");
+});
+
+test("what stays in the copy is named, and why", () => {
+  assert.equal(staysLine([]), "");
+  assert.equal(staysLine([".env"]), "Only in the copy, because git ignores it: .env. It is not brought in.");
+  assert.equal(staysLine(["a", "b/", "c", "d", "e", "f"]), "Only in the copy, because git ignores them: a, b/, c, d, e and 1 more. They are not brought in.");
 });

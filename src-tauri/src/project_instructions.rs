@@ -605,8 +605,9 @@ fn git_ignores(top: &Path, file: &Path) -> bool {
     if !top.join(".git").exists() {
         return false;
     }
-    let Some(git) = crate::mcp::which_sync("git") else { return false };
-    crate::mcp::quiet(std::process::Command::new(git).arg("-C").arg(top).args(["check-ignore", "-q", "--"]).arg(file))
+    let Some(mut git) = crate::mcp::git_in(top) else { return false };
+    git.args(["check-ignore", "-q", "--"])
+        .arg(file)
         .status()
         .is_ok_and(|s| s.success())
 }

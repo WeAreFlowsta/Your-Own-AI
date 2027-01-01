@@ -274,9 +274,62 @@ pub async fn project_turn_changed(app: tauri::AppHandle, edited: Vec<Edited>, co
     .map_err(|e| e.to_string())?
 }
 
+/// A file of a turn's record.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Was {
+    path: String,
+    was: Option<String>,
+    now: Option<String>,
+}
+
+/// Files that are not as they were before the turn, after it was undone.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct AfterUndo {
+    /// Changed after the turn by somebody, and left alone.
+    left: Vec<String>,
+    /// Still as the turn left them: no step that can be taken back did it.
+    stays: Vec<String>,
+}
+
+fn after_undo(top: &Path, files: Vec<Was>) -> AfterUndo {
+    let mut out = AfterUndo::default();
+    for f in files {
+        let now = crate::project_look::print_now(top, &f.path);
+        if now == f.was {
+            continue;
+        }
+        if now == f.now { out.stays.push(f.path) } else { out.left.push(f.path) }
+    }
+    out
+}
+
+/// The turn was undone: which of its files are not as they were.
+#[tauri::command]
+pub async fn project_turn_undone(top: String, files: Vec<Was>) -> Result<AfterUndo, String> {
+    tokio::task::spawn_blocking(move || after_undo(Path::new(&top), files)).await.map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn after_an_undo_it_is_known_what_is_not_as_it_was() {
+        let top = tempfile::tempdir().unwrap();
+        let print = |text: &str| Some(crate::project_look::print_text(text));
+        let of = |path: &str, was: Option<String>, now: Option<String>| Was { path: path.into(), was, now };
+        for (name, text) in [("back.txt", "one"), ("since.txt", "mine"), ("built.txt", "two")] {
+            std::fs::write(top.path().join(name), text).unwrap();
+        }
+        let files = vec![
+            of("back.txt", print("one"), print("two")),
+            of("made.txt", None, print("two")),
+            of("since.txt", print("one"), print("two")),
+            of("built.txt", print("one"), print("two")),
+            of("deleted.txt", print("one"), None),
+        ];
+        assert_eq!(after_undo(top.path(), files), AfterUndo { left: vec!["since.txt".into()], stays: vec!["built.txt".into(), "deleted.txt".into()] });
+    }
 
     fn edit(path: String, lines: Option<(u32, u32)>) -> Edited {
         Edited { path, added: lines.map(|l| l.0), removed: lines.map(|l| l.1) }

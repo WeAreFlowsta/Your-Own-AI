@@ -79,6 +79,9 @@ pub(crate) struct Here {
     /// What the person last saw of the project's instructions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<crate::project_seen::Seen>,
+    /// What the project brings along that the person was asked about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brings: Option<crate::project_brings::Answered>,
     /// Kept as read: a newer version's choices survive this one.
     #[serde(flatten)]
     pub more: BTreeMap<String, Value>,
@@ -164,6 +167,16 @@ fn here_at(app: &tauri::AppHandle) -> Result<(std::path::PathBuf, [u8; 32]), Str
 pub(crate) fn seen(app: &tauri::AppHandle, folder: &str) -> Result<crate::project_seen::Seen, String> {
     let (path, key) = here_at(app)?;
     Ok(read_here(&path, &key)?.remove(&folder_key(folder)).and_then(|h| h.instructions).unwrap_or_default())
+}
+
+pub(crate) fn answered(app: &tauri::AppHandle, folder: &str) -> Result<Option<crate::project_brings::Answered>, String> {
+    let (path, key) = here_at(app)?;
+    Ok(read_here(&path, &key)?.remove(&folder_key(folder)).and_then(|h| h.brings))
+}
+
+pub(crate) fn set_answered(app: &tauri::AppHandle, folder: &str, answer: crate::project_brings::Answered) -> Result<(), String> {
+    let (path, key) = here_at(app)?;
+    change_here(&path, &key, |all| all.entry(folder_key(folder)).or_default().brings = Some(answer))
 }
 
 pub(crate) fn change_seen(app: &tauri::AppHandle, folder: &str, change: impl FnOnce(&mut crate::project_seen::Seen)) -> Result<(), String> {
@@ -259,11 +272,54 @@ pub(crate) fn chosen(app: &tauri::AppHandle, project: &str, choice: &str) -> Opt
     choices_of(&crate::memory_rows::read_cache(app, &key, SCOPE)).remove(project)?.remove(choice)
 }
 
+/// What the person always wants to be asked about in this project. What
+/// cannot be read is an error and never "nothing chosen".
+async fn asks_of(app: &tauri::AppHandle, id: &str) -> Result<Option<Value>, String> {
+    let key = crate::conversation_cache::data_key(app)?;
+    let rows = match crate::memory_rows::try_cache(app, &key, SCOPE) {
+        Ok(Some(rows)) => rows,
+        // Not read on this device yet, or not readable: the records
+        // themselves are asked, which a project does not wait for long.
+        none => match (tokio::time::timeout(std::time::Duration::from_secs(5), crate::memory_rows::read_scope(app, SCOPE)).await, none) {
+            (Ok(Ok(rows)), _) => rows,
+            // A new device, or a new person: `keep_asks_current` looks again.
+            (_, Ok(_)) => Vec::new(),
+            (_, Err(e)) => return Err(e),
+        },
+    };
+    Ok(choices_of(&rows).remove(id).and_then(|mut c| c.remove("ask")))
+}
+
 /// Tell the helper what to always ask about in this folder, and in the
 /// copy of it the session works in.
-pub(crate) async fn hand_over_asks(app: &tauri::AppHandle, binary: &str, folder: &str, copy: Option<&str>) -> Result<(), String> {
+pub(crate) async fn hand_over_asks(app: &tauri::AppHandle, binary: &str, folder: &str, copy: Option<&str>) -> Result<Option<crate::project_brings::Brings>, String> {
     let id = crate::project_identity::identity_without_writing(Path::new(folder));
-    crate::project_asks::hand_over(app, binary, folder, copy, chosen(app, &id, "ask")).await
+    crate::project_asks::hand_over(app, binary, folder, copy, asks_of(app, &id).await?).await
+}
+
+/// Another device may have changed the list since this one last read it: a
+/// project that opened goes by the newest as soon as the records answer.
+pub(crate) fn keep_asks_current(app: &tauri::AppHandle, folder: &str) {
+    use tauri::Manager;
+    let (app, folder) = (app.clone(), folder.to_string());
+    tauri::async_runtime::spawn(async move {
+        let id = crate::project_identity::identity_without_writing(Path::new(&folder));
+        let of = |rows: &[MemoryRow]| choices_of(rows).remove(&id).and_then(|mut c| c.remove("ask"));
+        let had = crate::conversation_cache::data_key(&app).ok().and_then(|key| of(&crate::memory_rows::read_cache(&app, &key, SCOPE)));
+        for wait in [0, 10, 30, 60] {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            let Ok(rows) = crate::memory_rows::read_scope(&app, SCOPE).await else { continue };
+            let state = app.state::<crate::agent_bridge::AgentBridgeState>();
+            if of(&rows) == had || state.open_folder().await.as_deref() != Some(folder.as_str()) {
+                return;
+            }
+            match hand_over_asks(&app, &state.helper_binary().await, &folder, state.copy_folder().await.as_deref()).await {
+                Ok(_) => log::info!("[projects] what to always ask about was changed on another device; the open session has it"),
+                Err(e) => log::warn!("[projects] the open session was not told what another device changed: {e}"),
+            }
+            return;
+        }
+    });
 }
 
 /// Tell the helper's check what this project's is.

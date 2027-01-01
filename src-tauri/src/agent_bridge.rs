@@ -167,6 +167,9 @@ pub struct AgentBridgeState {
     /// the helper has nothing to apply it to then, so it is read from here
     /// once the session exists.
     permission_mode: Mutex<String>,
+    /// The helper could not be told what this project always asks about: the
+    /// session asks about everything, and no wider level is taken.
+    asks_all: std::sync::atomic::AtomicBool,
     /// The helper this session runs on.
     binary: Mutex<String>,
     /// The copy of the project the session works in. `folder` stays the
@@ -240,6 +243,7 @@ impl AgentBridgeState {
             ready_held: Mutex::new(None),
             tools_up: std::sync::atomic::AtomicBool::new(false),
             permission_mode: Mutex::new("ask".to_string()),
+            asks_all: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -757,6 +761,9 @@ mod tool_result_cap_tests {
             // With a session it goes to the helper, which is not running here.
             *bridge.session_id.lock().await = Some("a-session".to_string());
             assert!(super::switch_permission_mode(&bridge, "ask").await.is_err());
+            // What this project always asks about is not held: no wider level.
+            bridge.asks_all.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert!(super::switch_permission_mode(&bridge, "all").await.unwrap_err().starts_with("This session asks"));
             assert_eq!(bridge.permission_mode.lock().await.as_str(), "ask");
         });
     }
@@ -937,7 +944,7 @@ pub async fn start_build_agent(
     }
 
     let copy = match copy {
-        Some(id) => Some(crate::project_copies::to_open(&app_handle, &id)?),
+        Some(id) => Some(crate::project_copies::to_open(&app_handle, &id, &cwd)?),
         None => None,
     };
     // Where the helper works: the copy, else the folder itself.
@@ -948,13 +955,20 @@ pub async fn start_build_agent(
     if let Err(e) = crate::checks::install_check_hooks(&app_handle) {
         log::warn!("[checks] hook install failed: {e}");
     }
+    state.asks_all.store(false, Ordering::SeqCst);
     if !is_app_workspace(&app_handle, &cwd) {
         *state.binary.lock().await = binary.clone();
         crate::project_setup::hand_over_check(&app_handle, &work).await;
         // A helper that cannot hold "Always ask me before" asks about everything instead.
-        if let Err(e) = crate::project_setup::hand_over_asks(&app_handle, &binary, &cwd, copy.as_ref().map(|_| work.as_str())).await {
-            log::warn!("[projects] what to always ask about was not handed over, so this session asks every time: {e}");
-            *state.permission_mode.lock().await = "ask".to_string();
+        match crate::project_setup::hand_over_asks(&app_handle, &binary, &cwd, copy.as_ref().map(|_| work.as_str())).await {
+            Ok(brings) => crate::project_brings::before_session(&app_handle, &binary, &cwd, brings)
+                .await
+                .map_err(|e| format!("What this project brings along could not be looked at, so it was not opened: {e}"))?,
+            Err(e) => {
+                log::warn!("[projects] what to always ask about was not handed over, so this session asks every time: {e}");
+                state.asks_all.store(true, Ordering::SeqCst);
+                *state.permission_mode.lock().await = "ask".to_string();
+            }
         }
     }
     // The model must exist in the agent's config catalog before the process
@@ -1243,6 +1257,8 @@ pub async fn start_build_agent(
         .args(["--disallowed-tools", &disallowed, "agent", "stdio"])
         // The helper reads its settings where the app wrote them.
         .env(HELPER_HOME_VAR, helper_home(&app_handle)?)
+        // git run from there starts no program a folder's own settings name.
+        .envs([("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "core.fsmonitor"), ("GIT_CONFIG_VALUE_0", "false")])
         .current_dir(std::path::PathBuf::from(&work));
     if copy.is_some() {
         command = command.env(COPY_OF_VAR, &cwd);
@@ -1266,6 +1282,9 @@ pub async fn start_build_agent(
     *state.folder.lock().await = Some(cwd.clone());
     *state.copy.lock().await = copy;
     crate::project_copies::tidy_soon(&app_handle);
+    if !is_app_workspace(&app_handle, &cwd) {
+        crate::project_setup::keep_asks_current(&app_handle, &cwd);
+    }
     state.next_id.store(4, Ordering::SeqCst); // 1..=3 = handshake requests
     {
         // A fresh gate per session; the old session's allow-set goes with it.
@@ -2059,6 +2078,9 @@ pub async fn set_agent_permission_mode(
 }
 
 async fn switch_permission_mode(state: &AgentBridgeState, mode: &str) -> Result<(), String> {
+    if mode != "ask" && state.asks_all.load(Ordering::SeqCst) {
+        return Err("This session asks about everything, because what this project always asks about could not be handed over. Close the project and open it again.".into());
+    }
     let mut chosen = state.permission_mode.lock().await;
     *chosen = mode.to_string();
     if state.session_id.lock().await.is_none() {

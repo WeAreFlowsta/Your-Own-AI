@@ -4,8 +4,9 @@ import { $, component$, useSignal, useStore, useVisibleTask$, type QRL } from "@
 import { LuCheck } from "@qwikest/icons/lucide";
 import LiquidMetalButton from "../LiquidMetalButton";
 import ConfirmModal from "../ConfirmModal";
+import { said } from "../../utils/said";
 import {
-  COPY_CHANGED_EVENT, bothLine, bothWords, bringIn, broughtLine, chooseVersion, copyNow, copyTrouble, putTogether, togetherAsk, undoBringIn, undoneLine, waitingLine,
+  COPY_CHANGED_EVENT, bothLine, bothWords, bringIn, broughtLine, chooseVersion, copyNow, copyTrouble, putTogether, staysLine, togetherAsk, undoBringIn, undoneLine, waitingLine,
   type BroughtNote, type CopyChange, type WorkCopy,
 } from "../../utils/projectCopy";
 
@@ -24,6 +25,8 @@ export interface CopyCardProps {
 
 interface State {
   changes: CopyChange[];
+  behind: string[];
+  top: string;
   /** "both": the person pressed Bring changes in, and some were changed in both. */
   stage: "waiting" | "both" | "unfinished";
   /** Not text, or deleted in one of the two: one of them has to be chosen. */
@@ -46,7 +49,7 @@ const Lines = component$<{ change: CopyChange }>(({ change: { kind, lines } }) =
 });
 
 export const CopyCard = component$<CopyCardProps>((props) => {
-  const s = useStore<State>({ changes: [], stage: "waiting", choose: [], unfinished: [], line: "", undo: false, trouble: "" });
+  const s = useStore<State>({ changes: [], behind: [], top: "", stage: "waiting", choose: [], unfinished: [], line: "", undo: false, trouble: "" });
   const working = useSignal(false);
   const sure = useSignal(false);
 
@@ -54,6 +57,8 @@ export const CopyCard = component$<CopyCardProps>((props) => {
     try {
       const now = await copyNow(props.copy.id);
       s.changes = now.changes;
+      s.behind = now.staysBehind;
+      s.top = now.top;
       if (!now.changes.some((c) => c.both) && s.stage === "both") s.stage = "waiting";
       // After a restart, what came in last can still be undone.
       if (!now.changes.length && now.cameIn && !s.line) {
@@ -110,7 +115,8 @@ export const CopyCard = component$<CopyCardProps>((props) => {
     act(async () => {
       const b = await bringIn(props.copy.id);
       if (b.is === "done") {
-        Object.assign(s, { stage: "waiting", line: broughtLine(b.files), undo: b.files > 0 });
+        // The card goes as the line comes, not when the copy was looked at again.
+        Object.assign(s, { stage: "waiting", line: broughtLine(b.files), undo: b.files > 0, changes: [] });
         if (b.files) void props.onBrought$({ copy: props.copy.id, files: b.prints });
       }
       else if (b.is === "both") {
@@ -136,6 +142,11 @@ export const CopyCard = component$<CopyCardProps>((props) => {
       void props.onBrought$({ copy: props.copy.id, files: u.left.map((path) => [path, null]), undone: true });
     }),
   );
+
+  const show = $(async () => {
+    const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+    await revealItemInDir(`${s.top}/${s.behind[0].replace(/\/$/, "")}`).catch((e) => (s.trouble = said("The folder could not be opened.", e)));
+  });
 
   const quiet = "px-1 text-sm text-[var(--text-muted)]";
   const plain = <p class={quiet} data-testid="copy-quiet">Working on a copy of the project. Your own files stay as they are.</p>;
@@ -230,12 +241,20 @@ export const CopyCard = component$<CopyCardProps>((props) => {
           </div>
         </section>
       )}
+      {s.behind.length > 0 && (
+        <p class="flex flex-wrap items-baseline gap-x-3 px-1 text-sm text-[var(--text-secondary)]" data-testid="copy-stays-behind">
+          <span class="min-w-0 break-words">{staysLine(s.behind)}</span>
+          <button type="button" class="font-medium text-[var(--highlight-solid)] hover:underline" onClick$={show} data-testid="copy-show-folder">
+            Show in folder
+          </button>
+        </p>
+      )}
       {s.trouble && <p role="alert" class="px-1 text-sm text-red-500" data-testid="copy-trouble">{s.trouble}</p>}
       <ConfirmModal
         isOpen={sure.value}
         testId="copy-discard-confirm"
         title="Discard these changes?"
-        message={`What changed in the copy is deleted (${s.changes.length} ${s.changes.length === 1 ? "file" : "files"}). Your own files stay as they are. This cannot be undone.`}
+        message={`What changed in the copy is deleted (${s.changes.length + s.behind.length} ${s.changes.length + s.behind.length === 1 ? "file" : "files"}). Your own files stay as they are. This cannot be undone.`}
         confirmLabel="Discard"
         cancelLabel="Keep them"
         variant="danger"
@@ -245,6 +264,7 @@ export const CopyCard = component$<CopyCardProps>((props) => {
           try {
             await props.onDiscard$();
             s.changes = [];
+            s.behind = [];
           } catch (e) {
             s.trouble = copyTrouble(e);
           }

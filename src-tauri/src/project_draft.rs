@@ -65,8 +65,7 @@ fn files_in(folder: &Path) -> Vec<String> {
         if !crate::project_instructions::in_git(folder) {
             return None;
         }
-        let git = crate::mcp::which_sync("git")?;
-        let out = crate::mcp::quiet(std::process::Command::new(git).arg("-C").arg(folder).args(["-c", "core.quotepath=off", "ls-files", "--cached", "--others", "--exclude-standard"])).output().ok()?;
+        let out = crate::mcp::git_in(folder)?.args(["-c", "core.quotepath=off", "ls-files", "--cached", "--others", "--exclude-standard"]).output().ok()?;
         out.status.success().then(|| String::from_utf8_lossy(&out.stdout).lines().take(MOST_FILES).map(String::from).collect())
     };
     by_git().unwrap_or_else(|| walked(folder))
@@ -90,8 +89,16 @@ fn outline(files: &[String]) -> Vec<String> {
     folders.chain(top).take(MOST_NAMES).collect()
 }
 
+/// A link can lead to a file that is not the project's.
+fn is_link(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
+}
+
 fn start_of(path: &Path, most: usize) -> Option<String> {
     use std::io::Read;
+    if is_link(path) {
+        return None;
+    }
     let mut raw = Vec::new();
     std::fs::File::open(path).ok()?.take((most * 4) as u64).read_to_end(&mut raw).ok()?;
     let text: String = String::from_utf8_lossy(&raw).chars().take(most).collect();
@@ -99,6 +106,9 @@ fn start_of(path: &Path, most: usize) -> Option<String> {
 }
 
 fn package(folder: &Path) -> Option<(String, BTreeSet<String>)> {
+    if is_link(&folder.join("package.json")) {
+        return None;
+    }
     let v: Value = serde_json::from_str(std::fs::read_to_string(folder.join("package.json")).ok()?.trim_start_matches('\u{feff}')).ok()?;
     let names = |k: &str| -> Vec<String> { v[k].as_object().map(|o| o.keys().take(40).cloned().collect()).unwrap_or_default() };
     let scripts = v["scripts"].as_object().cloned().unwrap_or_default();
@@ -312,6 +322,15 @@ mod tests {
             (".secret/b", "x".into()),
         ] {
             std::fs::write(d.join(p), t).unwrap();
+        }
+        // A link leads to a file that is not the project's.
+        #[cfg(unix)]
+        {
+            let outside = d.with_extension("outside");
+            std::fs::write(&outside, "the person's own notes").unwrap();
+            std::os::unix::fs::symlink(&outside, d.join("CONTRIBUTING.md")).unwrap();
+            assert!(!facts_of(&d).text.contains("own notes"));
+            let _ = std::fs::remove_file(&outside);
         }
         let f = facts_of(&d);
         for has in ["src/ (1 file)", "src/pages/ (1 file)", "README.md", "npm run check: tsc", "uses: qwik", "For old phones"] {

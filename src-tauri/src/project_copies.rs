@@ -36,10 +36,23 @@ fn copies_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(crate::profile::root(app)?.join("project-copies"))
 }
 
+/// An error for the app's log: what went wrong, without the file's name.
+fn nameless(error: &str) -> String {
+    let what = |mark: &str| error.find(mark).map(|i| error[i..].split([')', '\n']).next().unwrap_or_default().to_string());
+    what("os error").or_else(|| error.starts_with("git ").then(|| error.split(':').next().unwrap_or_default().to_string())).unwrap_or_else(|| "see what the page says".into())
+}
+
 /// Every copy there is on this computer.
 fn every(copies: &Path) -> Vec<WorkCopy> {
     let Ok(found) = std::fs::read_dir(copies) else { return Vec::new() };
     found.flatten().filter_map(|e| WorkCopy::open(&e.path())).collect()
+}
+
+/// Is this a copy of the project in `folder`, opened at that same place? The
+/// two are written differently on Windows, and a link leads to one folder.
+fn is_of(copy: &WorkCopy, folder: &Path) -> bool {
+    let whole = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    whole(&copy.project.join(&copy.inside)) == whole(folder)
 }
 
 /// A copy by its id.
@@ -49,8 +62,8 @@ fn one(copies: &Path, id: &str) -> Option<WorkCopy> {
 }
 
 /// The copy a session is to open in, and that its files are there.
-pub(crate) fn to_open(app: &tauri::AppHandle, id: &str) -> Result<WorkCopy, String> {
-    one(&copies_dir(app)?, id).filter(|c| c.folder().is_dir()).ok_or_else(|| "The copy this conversation works in is not on this computer any more.".into())
+pub(crate) fn to_open(app: &tauri::AppHandle, id: &str, folder: &str) -> Result<WorkCopy, String> {
+    one(&copies_dir(app)?, id).filter(|c| c.folder().is_dir() && is_of(c, Path::new(folder))).ok_or_else(|| "The copy this conversation works in is not on this computer any more.".into())
 }
 
 /// Conversations whose copy is gone: each is one empty file, by its hash.
@@ -86,7 +99,7 @@ pub enum Moment {
 /// had is gone. `worked_in_one`: its records say it had one, which may have
 /// been on another computer. Anything else works in the project itself.
 fn place_in(copies: &Path, folder: &Path, conversation: Option<&str>, moment: Moment, wanted: bool, worked_in_one: bool) -> Result<Place, String> {
-    let its: Vec<WorkCopy> = conversation.map(|c| every(copies).into_iter().filter(|w| w.conversation.as_deref() == Some(c)).collect()).unwrap_or_default();
+    let its: Vec<WorkCopy> = conversation.map(|c| every(copies).into_iter().filter(|w| w.conversation.as_deref() == Some(c) && is_of(w, folder)).collect()).unwrap_or_default();
     if let Some(copy) = its.iter().find(|w| w.folder().is_dir()) {
         return Ok(Place { copy: Some(shown(copy)), why_not: None });
     }
@@ -166,13 +179,17 @@ pub async fn project_copy_belongs(app: tauri::AppHandle, id: String, conversatio
 #[serde(rename_all = "camelCase")]
 pub struct CopyNow {
     changes: Vec<Change>,
+    /// The copy's top folder, which every path here starts from.
+    top: String,
+    /// In the copy, and never brought in: git ignores these.
+    stays_behind: Vec<String>,
     /// How many files came into the project last, while it can be undone.
     came_in: Option<usize>,
 }
 
 #[tauri::command]
 pub async fn project_copy_now(app: tauri::AppHandle, id: String) -> Result<CopyNow, String> {
-    with_one(app, id, |copy| Ok(CopyNow { changes: copy.changes()?, came_in: copy.came_in() })).await
+    with_one(app, id, |copy| Ok(CopyNow { changes: copy.changes()?, top: copy.files().to_string_lossy().into_owned(), stays_behind: copy.stays_behind()?, came_in: copy.came_in() })).await
 }
 
 /// What came of "Bring changes in".
@@ -193,7 +210,7 @@ pub async fn project_copy_bring_in(app: tauri::AppHandle, id: String) -> Result<
             Ok(Brought::Done { files }) => log::info!("[copy] {files} files brought into the project"),
             Ok(Brought::Both { files, ready }) => log::info!("[copy] nothing brought in: {} files were changed in both, {ready} could come in", files.len()),
             Ok(Brought::Unfinished { files }) => log::info!("[copy] nothing brought in: {} files still hold both versions", files.len()),
-            Err(e) => log::warn!("[copy] nothing brought in: {e}"),
+            Err(e) => log::warn!("[copy] nothing brought in: {}", nameless(e)),
         }
         let brought = brought?;
         let prints = if matches!(brought, Brought::Done { files } if files > 0) { copy.prints_in_project() } else { Vec::new() };
@@ -248,10 +265,15 @@ pub struct Waiting {
     agent_key: Option<String>,
 }
 
+/// How many files are in a copy and nowhere else.
+fn held(copy: &WorkCopy) -> Result<usize, String> {
+    Ok(copy.changes()?.len() + copy.stays_behind()?.len())
+}
+
 fn waiting(copies: &Path, of: impl Fn(&WorkCopy) -> bool) -> Vec<Waiting> {
     let of_it = |w: WorkCopy| {
         // One that cannot be read is shown too: it is the person's work.
-        let changes = w.changes().map_err(|e| log::warn!("[copy] what changed in a copy could not be read: {e}")).map(|c| c.len()).ok();
+        let changes = held(&w).map_err(|e| log::warn!("[copy] what changed in a copy could not be read: {}", nameless(&e))).ok();
         (changes != Some(0)).then(|| Waiting { project: w.project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), id: w.id, conversation: w.conversation, changes, title: None, ai_name: None, agent_key: None })
     };
     every(copies).into_iter().filter(|w| of(w)).filter_map(of_it).collect()
@@ -264,8 +286,7 @@ pub async fn project_copies(app: tauri::AppHandle, folder: String) -> Result<Vec
     // The first turn of a conversation is still being made in this one.
     let in_use = app.state::<crate::agent_bridge::AgentBridgeState>().copy_id().await;
     work(app, move |app, copies| {
-        let at = Path::new(&folder).canonicalize().map_err(|e| e.to_string())?;
-        let mut all = waiting(copies, |w| at.starts_with(&w.project) && at.ends_with(&w.inside));
+        let mut all = waiting(copies, |w| is_of(w, Path::new(&folder)));
         all.retain(|w| w.conversation.is_some() || in_use.as_ref() != Some(&w.id));
         if !all.is_empty() {
             let known = crate::transcript_search::cached_conversations(app)?;
@@ -317,8 +338,8 @@ const UNDO_FOR: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 /// changes came in and can be put back.
 fn tidy(copies: &Path, in_use: Option<&str>, settled: std::time::Duration) -> usize {
     let old = |w: &WorkCopy| std::fs::metadata(copies.join(&w.id).join("copy.json")).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() >= settled);
-    let empty = |w: &WorkCopy| !w.can_undo(UNDO_FOR.min(settled * 1000)) && w.changes().is_ok_and(|c| c.is_empty());
-    every(copies).iter().filter(|w| Some(w.id.as_str()) != in_use && old(w) && empty(w)).filter(|w| end(copies, w).map_err(|e| log::warn!("[copy] an empty copy stays: {e}")).is_ok()).count()
+    let empty = |w: &WorkCopy| !w.can_undo(UNDO_FOR.min(settled * 1000)) && held(w) == Ok(0);
+    every(copies).iter().filter(|w| Some(w.id.as_str()) != in_use && old(w) && empty(w)).filter(|w| end(copies, w).map_err(|e| log::warn!("[copy] an empty copy stays: {}", nameless(&e))).is_ok()).count()
 }
 
 /// After a session ended or moved on.
@@ -342,6 +363,44 @@ mod tests {
         let git = crate::mcp::which_sync("git").unwrap();
         let out = crate::mcp::quiet(std::process::Command::new(git).arg("-C").arg(at).args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args)).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    fn the_log_never_names_a_file() {
+        assert_eq!(nameless("Invoice Smith.docx could not be written (Access is denied. (os error 5)), so nothing was brought in."), "os error 5");
+        assert_eq!(nameless("git add: fatal: letters/Smith.docx: unable to index"), "git add");
+        assert_eq!(nameless("Your own version of this could not be put back either: Smith.docx."), "see what the page says");
+    }
+
+    #[test]
+    fn a_copy_is_only_for_its_own_project_and_waits_while_something_is_only_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let copies = dir.path().join("copies");
+        let make = |name: &str| {
+            let at = dir.path().join(name);
+            std::fs::create_dir_all(at.join("web")).unwrap();
+            std::fs::write(at.join("web/a.txt"), "one\n").unwrap();
+            git(&at, &["init", "-q"]);
+            std::fs::write(at.join(".git/info/exclude"), "*.key\n").unwrap();
+            git(&at, &["add", "-A"]);
+            git(&at, &["commit", "-qm", "one"]);
+            at
+        };
+        let (project, other) = (make("project"), make("other"));
+        let opening = |folder: &Path| place_in(&copies, folder, Some("talk"), Moment::Opening, true, false).unwrap().copy;
+        let its = place_in(&copies, &project, Some("talk"), Moment::First, true, false).unwrap().copy.unwrap();
+        assert_eq!(opening(&project).as_ref(), Some(&its));
+        assert_eq!(opening(&other), None, "the conversation was given another folder");
+        assert_eq!(opening(&project.join("web")), None, "or a part of the same one");
+        // The same folder by another name, as Windows and links have them.
+        assert_eq!(opening(&other.join("../project")).as_ref(), Some(&its));
+
+        // Nothing to bring in, but something git ignores: it is not tidied away.
+        std::fs::write(Path::new(&its.folder).join("site.key"), "made\n").unwrap();
+        assert_eq!(tidy(&copies, None, std::time::Duration::ZERO), 0);
+        assert_eq!(waiting(&copies, |w| is_of(w, &project)).iter().map(|w| w.changes).collect::<Vec<_>>(), [Some(1)]);
+        std::fs::remove_file(Path::new(&its.folder).join("site.key")).unwrap();
+        assert_eq!(tidy(&copies, None, std::time::Duration::ZERO), 1);
     }
 
     #[test]

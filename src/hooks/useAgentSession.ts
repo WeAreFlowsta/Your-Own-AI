@@ -82,6 +82,7 @@ import { resolveBinaryPath } from "../utils/helperBinary";
 import { condensingLabel } from "../utils/condensingLabel";
 import type { NextTime } from "../utils/projectAsks";
 import { turnChanged } from "../utils/projectChanges";
+import { turnFilesOf, undoneWords, type AfterUndo } from "../utils/turnUndo";
 import { COPY_CHANGED_EVENT, copyBelongs, copyPlace, isFirstMessage, type WorkCopy } from "../utils/projectCopy";
 
 export { resolveBinaryPath };
@@ -467,6 +468,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
   });
   // The message id of the current turn's reply bubble.
   const turnId = useSignal<string | null>(null);
+  /** Counts the projects opened: a slower one before the last gives way. */
+  const opening = useSignal(0);
   // This hook instance's token for the agent session (see utils/turns.ts):
   // the live agent turn is handled by whichever mounted hook holds it.
   const ownerId = useSignal(0);
@@ -491,7 +494,14 @@ export function useAgentSession(props: UseAgentSessionProps) {
       return;
     }
     const model = ai.aiConfig?.model || "agent";
-    if (!props.chatState.conversationHash) {
+    // Starting a conversation can take a while. Another one can be on
+    // screen by then, in another project: nothing of this one is for it.
+    const turn = turnId.value;
+    const onScreen = () => !turn || props.chatState.messages.some((m) => m.id === turn);
+    const inProject = state.mode === "project" ? state.folderPath : null;
+    let conversation = props.chatState.conversationHash;
+    let seq = props.chatState.messageSequence;
+    if (!conversation) {
       const title = text.length > 80 ? text.slice(0, 80) + "..." : text;
       // Right after launch the conductor may still be starting; a record
       // that lands late beats a conversation that never exists. This runs
@@ -499,25 +509,28 @@ export function useAgentSession(props: UseAgentSessionProps) {
       await waitForHolochainReady(90_000);
       // The project's id is asked for when its session opens. A page that
       // was left and came back to has missed that.
-      const folder = state.mode === "project" ? state.folderPath : null;
-      const project = folder ? projectId.value || (await invoke<string>("project_identity_for", { folder }).catch(() => "")) : "";
+      const folder = inProject;
+      const project = folder ? (onScreen() && projectId.value) || (await invoke<string>("project_identity_for", { folder }).catch(() => "")) : "";
       const hash = await startConversation(agentKey, ai.label, model, title, undefined, project || undefined);
       if (!hash) {
         console.error("[Agent] User turn NOT recorded - starting the conversation failed (see warning above)");
         return;
       }
-      props.chatState.conversationHash = hash;
-      props.chatState.messageSequence = 0;
-      if (turnId.value) updateTurn(turnId.value, { conversationHash: hash });
-      if (state.folderPath && state.mode === "project") rememberConversationFolder(hash, state.folderPath);
-      if (state.copy && state.mode === "project") void copyBelongs(state.copy, hash);
-      rememberLastConversation({ hash, agentKey, aiId: ai.id, title });
+      conversation = hash;
+      seq = 0;
+      if (turn) updateTurn(turn, { conversationHash: hash });
+      if (folder) rememberConversationFolder(hash, folder);
+      if (onScreen()) {
+        props.chatState.conversationHash = hash;
+        props.chatState.messageSequence = 0;
+        if (state.copy && folder && state.folderPath === folder) void copyBelongs(state.copy, hash);
+        rememberLastConversation({ hash, agentKey, aiId: ai.id, title });
+      }
     }
-    const seq = props.chatState.messageSequence;
-    props.chatState.messageSequence = seq + 1;
+    if (onScreen()) props.chatState.messageSequence = seq + 1;
     const actionHash = await recordMessage(
       agentKey,
-      props.chatState.conversationHash!,
+      conversation,
       "user",
       text,
       seq,
@@ -552,7 +565,11 @@ export function useAgentSession(props: UseAgentSessionProps) {
     // A message sent while the AI works ends this record before the helper
     // says which models served the turn: then the one of its last call.
     const served = bubble.servedBy || (state.mode === "project" ? state.servedNow : "") || ai.aiConfig?.model || "agent";
-    if (changes) changes.models = bubble.servedByAll?.length ? bubble.servedByAll : [served];
+    if (changes) {
+      changes.models = bubble.servedByAll?.length ? bubble.servedByAll : [served];
+      const turnFiles = { top: changes.top ?? "", files: changes.files.map(({ path, was, now }) => ({ path, was, now })) };
+      if (turnFiles.top) props.chatState.messages = props.chatState.messages.map((m) => (m.id === bubble.id ? { ...m, turnFiles } : m));
+    }
     const tokens = bubble.tokens;
     // Persist the working log WITHOUT step outputs (labels, statuses,
     // receipts, thoughts, counts are the audit trail; raw outputs are
@@ -1001,10 +1018,20 @@ export function useAgentSession(props: UseAgentSessionProps) {
     if (outgoing && sessionTurns.value > 0) {
       reviseMemory$(outgoing).catch(() => {});
     }
-    // A conversation without its record yet keeps the copy it was given.
-    const conversation = props.chatState.conversationHash ?? null;
-    const unnamed = !conversation && state.folderPath === path && props.chatState.messages.length ? state.copy : null;
-    state.copy = made ?? (conversation ? await copyPlace(path, conversation, "opening").then((p) => p.copy, () => null) : unnamed);
+    const me = ++opening.value;
+    let copy = made ?? null;
+    if (!made) {
+      // While the copy is looked for, another conversation can come on
+      // screen: then it is that one's copy the session works in.
+      for (let whose: string | null | undefined; whose !== (props.chatState.conversationHash ?? null); ) {
+        whose = props.chatState.conversationHash ?? null;
+        // One without its record yet keeps the copy it was given.
+        const unnamed = !whose && state.folderPath === path && props.chatState.messages.length ? state.copy : null;
+        copy = whose ? await copyPlace(path, whose, "opening").then((p) => p.copy, () => null) : unnamed;
+      }
+      if (me !== opening.value) return;
+    }
+    state.copy = copy;
     state.folderPath = path;
     state.mode = "project";
     // The session is started for THIS AI (its model, its tools). Recorded
@@ -1081,9 +1108,19 @@ export function useAgentSession(props: UseAgentSessionProps) {
   const giveItsCopy = $(async (): Promise<boolean> => {
     const folder = state.folderPath;
     if (!folder || state.mode !== "project" || state.copy) return true;
+    const turn = turnId.value;
+    // Making a copy can take a while, and the person may have gone on to
+    // another conversation or project: that one keeps its own place.
+    const onScreen = () => state.folderPath === folder && (!turn || props.chatState.messages.some((m) => m.id === turn));
     let why = "";
     try {
       const place = await copyPlace(folder, props.chatState.conversationHash ?? null, isFirstMessage(props.chatState.messages) ? "first" : "later", props.chatState.messages.some((m) => m.inCopy));
+      if (!onScreen()) {
+        if (turn) dropTurn(turn);
+        if (turnId.value === turn) turnId.value = null;
+        uiLog("[copy] another conversation is on screen now: nothing was sent");
+        return false;
+      }
       if (!place.copy && !place.whyNot) return true;
       if (place.copy) {
         state.liveStatus = "Making a copy to work on..";
@@ -1527,6 +1564,8 @@ export function useAgentSession(props: UseAgentSessionProps) {
       try {
         await invokeTauri("set_agent_permission_mode", { mode });
       } catch (err) {
+        // It goes on asking about everything; the choice itself is kept.
+        if (String(err).startsWith("This session asks")) state.permissionMode = "ask";
         console.warn("[Agent] permission mode switch did not reach the agent:", err);
       }
     }
@@ -3439,17 +3478,11 @@ export function useAgentSession(props: UseAgentSessionProps) {
       for (const part of agentKey && conversation ? parts : []) {
         void invokeTauri("record_undone", { agentKey, conversationHash: conversation, targetHash: part.transcriptHash }).catch((e) => uiLog(`[changes] the undo is not in the record: ${e}`));
       }
+      const turnFiles = turnFilesOf(props.chatState.messages.filter((x) => x.role === "assistant" && x.promptIndex === m.promptIndex).map((x) => x.turnFiles));
+      const after = turnFiles ? ((await invokeTauri("project_turn_undone", { ...turnFiles }).catch((e) => void uiLog(`[changes] the files were not looked at after the undo: ${e}`))) as AfterUndo | undefined) ?? null : null;
+      const nothing = n === 0 && !!after && after.left.length + after.stays.length > 0;
       props.chatState.messages = props.chatState.messages.map((x) =>
-        x.id === messageId
-          ? {
-              ...x,
-              undone: true,
-              agentLog: [
-                ...(x.agentLog ?? []),
-                { id: uuidv4(), type: "notice" as const, text: n > 0 ? `Undone: ${n} change${n === 1 ? "" : "s"} from this turn put back the way they were.` : "Undone: nothing was left to put back (the files already matched)." },
-              ],
-            }
-          : x,
+        x.id === messageId ? { ...x, undone: !nothing, agentLog: [...(x.agentLog ?? []), { id: uuidv4(), type: "notice" as const, text: undoneWords(n, after) }] } : x,
       );
     } catch (e) {
       const text = typeof e === "string" ? e : "Couldn't undo this turn.";

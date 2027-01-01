@@ -3010,6 +3010,8 @@ pub async fn reviewer(app: &AppHandle, ai: &str, did: &str, home: bool) -> Resul
             let worker = pool.iter().find(|m| same(&m.id, did));
             let id = match chosen.filter(|c| pool.iter().any(|m| same(&m.id, c))) {
                 Some(c) => Some(c),
+                // The person allowed that one model for work done at home, not another.
+                None if home => None,
                 None => fallback_model(&pool, did, worker, "code", 32_000, false).or_else(|| worker.map(|m| m.id.clone())),
             };
             if let Some(m) = id.and_then(|id| pool.iter().find(|m| same(&m.id, &id))) {

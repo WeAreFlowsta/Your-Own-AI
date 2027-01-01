@@ -251,21 +251,32 @@ static WORKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 /// A new turn starts: it has done nothing yet.
 pub(crate) fn turn_began(app: &AppHandle) {
     WORKED.store(false, std::sync::atomic::Ordering::SeqCst);
+    *CAN_CHANGE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if let Ok(dir) = hooks_dir(app) {
         let _ = std::fs::remove_file(dir.join(WORKED_FILE));
     }
 }
 
-/// Did this step of the AI's possibly change the folder? Everything but
-/// reading, searching, fetching and thinking counts: a command can change
-/// files too, and a check too many is better than one missed.
-fn may_change(msg: &serde_json::Value) -> bool {
+/// The steps of this turn that can change a file, by id. What a step is
+/// comes after its first message, and whether it was done comes last.
+static CAN_CHANGE: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
+/// Did this message end a step that may have changed the folder: an edit, or
+/// a command, that was done? One the person refused was not.
+fn changed_by(msg: &serde_json::Value, can_change: &mut std::collections::HashSet<String>) -> bool {
     let Some(update) = msg.pointer("/params/update") else { return false };
-    update["sessionUpdate"].as_str() == Some("tool_call") && !matches!(update["kind"].as_str(), Some("read" | "search" | "fetch" | "think"))
+    let (Some("tool_call" | "tool_call_update"), Some(id)) = (update["sessionUpdate"].as_str(), update["toolCallId"].as_str()) else { return false };
+    match update["kind"].as_str() {
+        Some("edit" | "delete" | "move" | "execute") => _ = can_change.insert(id.to_string()),
+        Some(_) => _ = can_change.remove(id),
+        None => {}
+    }
+    update["status"].as_str() == Some("completed") && can_change.remove(id)
 }
 
 pub(crate) fn note_step(app: &AppHandle, msg: &serde_json::Value) {
-    if may_change(msg) && !WORKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    let changed = changed_by(msg, CAN_CHANGE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default());
+    if changed && !WORKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         if let Ok(dir) = hooks_dir(app) {
             let _ = std::fs::write(dir.join(WORKED_FILE), b"");
         }
@@ -366,12 +377,21 @@ mod tests {
         assert_eq!(serde_json::from_str::<Choice>("{}").unwrap(), on, "nothing said is on, with what is found");
     }
 
+    /// The messages as the helper sends them: the first names no kind.
     #[test]
-    fn a_step_that_only_reads_is_not_work() {
-        let step = |kind: &str| serde_json::json!({ "params": { "update": { "sessionUpdate": "tool_call", "kind": kind } } });
-        assert!(!may_change(&step("read")) && !may_change(&step("search")) && !may_change(&step("fetch")));
-        assert!(may_change(&step("edit")) && may_change(&step("execute")) && may_change(&step("other")));
-        assert!(!may_change(&serde_json::json!({ "params": { "update": { "sessionUpdate": "agent_message_chunk" } } })));
+    fn only_a_finished_edit_or_command_is_work() {
+        use serde_json::json;
+        let of = |kind: &str, end: &str| {
+            let mut can = Default::default();
+            let send = |update: serde_json::Value, can: &mut _| changed_by(&json!({ "params": { "update": update } }), can);
+            let first = send(json!({ "sessionUpdate": "tool_call", "toolCallId": "a", "title": "x", "rawInput": {} }), &mut can);
+            let second = send(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "a", "kind": kind }), &mut can);
+            assert!(!first && !second, "nothing is done yet");
+            send(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "a", "status": end }), &mut can)
+        };
+        assert!(of("edit", "completed") && of("execute", "completed") && of("delete", "completed"));
+        assert!(!of("read", "completed") && !of("search", "completed") && !of("other", "completed"));
+        assert!(!of("execute", "failed"), "refused by the person");
     }
 
     /// The real script, in a real folder, through every outcome.

@@ -2,6 +2,7 @@ import type { NextTime } from "../utils/projectAsks";
 import { component$, useSignal, useVisibleTask$, type Signal, type QRL, $, useTask$ } from '@builder.io/qwik';
 import ProjectControls, { type ProjectControlsProps } from "./ProjectControls";
 import { CopyCard, type CopyCardProps } from "./project/CopyCard";
+import { BringsCard, type BringsCardProps } from "./project/BringsCard";
 import { anchorTop, atRest, moveList, restingTop } from "../utils/viewFollow";
 import type { AgentPermissionMode } from '../utils/agentPermissions';
 import type { UserDefinedAI, AgentPermission } from '../types';
@@ -97,6 +98,8 @@ interface ChatContainerProps {
   projectControls?: ProjectControlsProps;
   /** The copy of the project this conversation works in. */
   workCopy?: CopyCardProps;
+  /** The open project, for what it brings along. */
+  brings?: BringsCardProps;
   onOpenPartial$?: QRL<() => void>;
   onContinueLast$?: QRL<() => void>;
 }
@@ -272,7 +275,7 @@ export default component$<ChatContainerProps>((props) => {
           contextCeiling={props.contextCeiling}
           onAttachFiles$={props.onAttachFiles$}
           onOpenFolder$={props.onOpenFolder$}
-          projectFolder={props.projectControls?.folder ?? undefined}
+          brings={props.brings}
           carry={props.carry}
           onCarryChanged$={props.onCarryChanged$}
           onToolsPermission$={props.onToolsPermission$}
@@ -357,6 +360,7 @@ export default component$<ChatContainerProps>((props) => {
             />
           </div>
         )}
+        {props.brings && <BringsCard {...props.brings} />}
         {props.workCopy && <CopyCard key={props.workCopy.copy.id} {...props.workCopy} />}
         <ChatInputBar
           carry={props.carry}

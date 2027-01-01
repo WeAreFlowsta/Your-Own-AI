@@ -215,6 +215,8 @@ describe("work on a copy", () => {
     expect(s.copy!.id).not.toBe(copy.id);
     copy = s.copy!;
     const there = (n: string) => existsSync(resolve(copy.folder, n));
+    // A small model can do something else the first time.
+    if (!there("hello.txt")) await turn("That is not what I asked for. Write a file named hello.txt in this folder. Its only content is the word: hi");
     if (!there("hello.txt")) throw new Error("the model did not write the file in the copy");
     expect(there("checked.txt")).toBe(true);
     expect(existsSync(at("hello.txt"))).toBe(false);

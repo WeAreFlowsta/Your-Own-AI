@@ -29,6 +29,18 @@ const LINKED: [&str; 4] = ["node_modules", ".venv", "venv", "vendor"];
 /// A file git ignores (`.env` and the like) comes along up to this size.
 const IGNORED_FILE_AT_MOST: u64 = 1024 * 1024;
 const IGNORED_FILES_AT_MOST: usize = 500;
+/// What tools leave behind in a folder git ignores: nobody asked for it.
+const LEFTOVERS: [&str; 22] = [
+    "node_modules", ".venv", "venv", "vendor", "target", "dist", "build", "coverage", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".cache", "__pycache__", ".pytest_cache",
+    ".mypy_cache", ".ruff_cache", ".tox", ".gradle", ".DS_Store", "Thumbs.db",
+];
+const LEFTOVER_KINDS: [&str; 9] = [".pyc", ".pyo", ".log", ".tmp", ".swp", ".tsbuildinfo", ".o", ".class", ".pid"];
+/// So many of the files that stay behind are named.
+const NAMED_AT_MOST: usize = 50;
+/// A text up to this size keeps the line endings of the file it replaces.
+const ENDINGS_AT_MOST: u64 = 16 * 1024 * 1024;
+/// A file on its way in, beside the one it becomes.
+const PART: &str = ".yoai-part";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WorkCopy {
@@ -39,6 +51,9 @@ pub(crate) struct WorkCopy {
     pub inside: PathBuf,
     /// What is a link into the project, from the top folder on.
     links: Vec<String>,
+    /// What git ignores and came along, each with its fingerprint then.
+    #[serde(default)]
+    brought: BTreeMap<String, String>,
     /// The conversation that works in it, once that has its record.
     #[serde(default)]
     pub conversation: Option<String>,
@@ -87,6 +102,8 @@ pub(crate) struct Undone {
 /// A file as git knows it: mode and content.
 type Entry = (String, String);
 type Entries = BTreeMap<String, Option<Entry>>;
+/// A file that should come in: its entry in the base, and in the copy.
+type Wanted<'a> = (&'a str, &'a (Option<Entry>, Option<Entry>));
 
 #[derive(Serialize, Deserialize)]
 struct Before {
@@ -100,13 +117,16 @@ struct BeforeFile {
     path: String,
     /// The file's place under `before/`, when it was there.
     kept: Option<String>,
-    /// What was brought in.
-    after: Option<Entry>,
+    /// The fingerprint of what came in; `None`: the file was deleted.
+    /// Anything else in its place is the person's, and stays.
+    print: Option<String>,
 }
 
-/// The files that are still to be put back as they were, because that did
-/// not work the first time.
+/// What is to be put back as it was. It is there from before the first file
+/// is written until the last one is, so a crash in between is mended too.
 const OWED: &str = "owed.json";
+/// The same list, once all of it came in: what "Undo" goes by.
+const CAME_IN: &str = "before.json";
 /// How many bare `=======` lines each file put together may hold.
 const TOGETHER: &str = "together.json";
 
@@ -132,12 +152,9 @@ impl<'a> Git<'a> {
     }
 
     fn output(self, args: &[&str]) -> Result<std::process::Output, String> {
-        let git = crate::mcp::which_sync("git").ok_or("git is not installed on this computer.")?;
-        let mut command = std::process::Command::new(git);
-        crate::mcp::quiet(&mut command);
+        let mut command = crate::mcp::git_in(self.at).ok_or("git is not installed on this computer.")?;
         // The project's own hooks are for the person's commits, not for this.
         let no_hooks = if cfg!(windows) { "core.hooksPath=NUL" } else { "core.hooksPath=/dev/null" };
-        command.arg("-C").arg(self.at);
         for setting in [no_hooks, "core.quotePath=false", "core.safecrlf=false", "core.longpaths=true", "advice.addEmbeddedRepo=false", "gc.auto=0"] {
             command.args(["-c", setting]);
         }
@@ -179,8 +196,9 @@ fn names(bytes: &[u8]) -> Result<Vec<String>, String> {
 }
 
 /// Everything in `top` as it is now, as a tree. The folder's own index is
-/// read and never written.
-fn snapshot(top: &Path, scratch: &Path, leave_out: &[String]) -> Result<String, String> {
+/// read and never written. `also`: files to look at whatever git is told to
+/// do with them (ignore them, or take them for unchanged).
+fn snapshot(top: &Path, scratch: &Path, leave_out: &[String], also: &[String]) -> Result<String, String> {
     let index = scratch.join(format!("index-{}", rand::random::<u64>()));
     let own = PathBuf::from(Git::at(top).line(&["rev-parse", "--git-path", "index"])?);
     let own = if own.is_absolute() { own } else { top.join(own) };
@@ -200,9 +218,33 @@ fn snapshot(top: &Path, scratch: &Path, leave_out: &[String]) -> Result<String, 
     let left_out: Vec<String> = leave_out.iter().map(|l| format!(":(top,exclude,literal){l}")).collect();
     let mut add = vec!["add", "-A", "--", ":/"];
     add.extend(left_out.iter().map(String::as_str));
-    let tree = Git::at(top).index(&index).run(&add).and_then(|_| Git::at(top).index(&index).line(&["write-tree"]));
+    let tree = Git::at(top)
+        .index(&index)
+        .run(&add)
+        .and_then(|_| look_at(top, &index, also))
+        .and_then(|_| Git::at(top).index(&index).line(&["write-tree"]));
     let _ = std::fs::remove_file(&index);
     tree
+}
+
+fn look_at(top: &Path, index: &Path, also: &[String]) -> Result<(), String> {
+    // A folder in a file's place is in the tree by its files, and what is
+    // behind a link is not in this project.
+    let behind_a_link = |path: &str| Path::new(path).ancestors().skip(1).any(|a| !a.as_os_str().is_empty() && top.join(a).symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()));
+    let here: Vec<&str> = also.iter().map(String::as_str).filter(|p| !top.join(p).symlink_metadata().is_ok_and(|m| m.is_dir()) && !behind_a_link(p)).collect();
+    if here.is_empty() {
+        return Ok(());
+    }
+    let list = |paths: &[&str]| paths.iter().flat_map(|p| p.bytes().chain([0])).collect::<Vec<u8>>();
+    let marked = names(&Git::at(top).index(index).run(&["ls-files", "-z", "-v"])?)?;
+    let marked: std::collections::HashSet<&str> = marked.iter().filter(|l| l.starts_with(|c: char| c == 'S' || c.is_ascii_lowercase())).filter_map(|l| l.get(2..)).collect();
+    let marked: Vec<&str> = here.iter().copied().filter(|p| marked.contains(p)).collect();
+    if !marked.is_empty() {
+        for mark in ["--no-skip-worktree", "--no-assume-unchanged"] {
+            Git::at(top).index(index).input(list(&marked)).run(&["update-index", mark, "-z", "--stdin"])?;
+        }
+    }
+    Git::at(top).index(index).input(list(&here)).run(&["update-index", "--add", "--remove", "--replace", "-z", "--stdin"]).map(|_| ())
 }
 
 /// What differs between two trees: each path with its entry in the second.
@@ -231,14 +273,25 @@ pub(crate) fn why_not(folder: &Path) -> Option<&'static str> {
     if Git::at(&top).run(&["rev-parse", "--verify", "-q", "HEAD"]).is_err() {
         return Some("This project has no commit yet.");
     }
-    if top.join(".gitmodules").exists() {
+    if top.join(".gitmodules").exists() || holds_another(&top) {
         return Some("This project has other git projects inside it.");
+    }
+    if Git::at(&top).line(&["config", "--bool", "core.sparseCheckout"]).is_ok_and(|on| on == "true") {
+        return Some("Only a part of this project is in its folder.");
     }
     let half_done = ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
     if half_done.iter().any(|f| Git::at(&top).line(&["rev-parse", "--git-path", f]).is_ok_and(|p| top.join(p).exists())) {
         return Some("A merge or rebase is not finished in this project.");
     }
     None
+}
+
+/// A git project inside this one that it does not say it has: git keeps
+/// only a pointer to it, so a copy would have an empty folder there.
+fn holds_another(top: &Path) -> bool {
+    let pointer = || Git::at(top).run(&["ls-files", "-s", "-z"]).is_ok_and(|out| out.split(|b| *b == 0).any(|l| l.starts_with(b"160000 ")));
+    let found = || names(&Git::at(top).run(&["ls-files", "-o", "--exclude-standard", "--directory", "-z"]).unwrap_or_default()).unwrap_or_default();
+    pointer() || found().iter().any(|p| p.ends_with('/') && top.join(p).join(".git").exists())
 }
 
 fn top_of(folder: &Path) -> Result<PathBuf, String> {
@@ -287,7 +340,7 @@ impl WorkCopy {
     }
     pub fn save(&self) -> Result<(), String> {
         let text = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(self.place.join("copy.json"), text).map_err(|e| e.to_string())
+        flowsta_hc_lines::files::write_atomic_private(&self.place.join("copy.json"), &text).map_err(|e| e.to_string())
     }
 
     pub fn open(place: &Path) -> Option<WorkCopy> {
@@ -311,7 +364,7 @@ impl WorkCopy {
             return Err("There is a copy with this id already.".into());
         }
         std::fs::create_dir_all(&place).map_err(|e| format!("The copy could not be made: {e}"))?;
-        let mut copy = WorkCopy { id: id.into(), project, inside: PathBuf::from(inside.trim_end_matches('/')), links: Vec::new(), conversation: None, place };
+        let mut copy = WorkCopy { id: id.into(), project, inside: PathBuf::from(inside.trim_end_matches('/')), links: Vec::new(), brought: BTreeMap::new(), conversation: None, place };
         match copy.fill() {
             Ok(()) => Ok(copy),
             Err(why) => {
@@ -323,7 +376,11 @@ impl WorkCopy {
 
     fn fill(&mut self) -> Result<(), String> {
         let head = Git::at(&self.project).line(&["rev-parse", "HEAD"])?;
-        let tree = snapshot(&self.project, &self.place, &[])?;
+        let tree = snapshot(&self.project, &self.place, &[], &[])?;
+        // One in a folder that is all new is only seen here.
+        if Git::at(&self.project).run(&["ls-tree", "-r", "-z", &tree])?.split(|b| *b == 0).any(|l| l.starts_with(b"160000 ")) {
+            return Err("This project has other git projects inside it.".into());
+        }
         self.set_base(&tree)?;
         self.save()?;
         let files = self.files();
@@ -357,28 +414,63 @@ impl WorkCopy {
                 }
             } else if brought < IGNORED_FILES_AT_MOST && from.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= IGNORED_FILE_AT_MOST) {
                 brought += 1;
-                let _ = std::fs::copy(&from, &to);
+                if std::fs::copy(&from, &to).is_ok() {
+                    if let Some(print) = crate::project_look::print_now(files, path) {
+                        self.brought.insert(path.to_string(), print);
+                    }
+                }
             }
         }
         Ok(())
     }
 
+    /// The copy as it is now, as a tree. A file the copy's own `.gitignore`
+    /// covers since is still one of its files, not a deleted one.
+    fn mine(&self) -> Result<String, String> {
+        let now = snapshot(&self.files(), &self.place, &self.links, &[])?;
+        let hidden: Vec<String> = differs(&self.project, &self.base()?, &now)?
+            .into_iter()
+            .filter(|(path, _, now)| now.is_none() && self.files().join(path).symlink_metadata().is_ok_and(|m| !m.is_dir()))
+            .map(|(path, _, _)| path)
+            .collect();
+        if hidden.is_empty() { Ok(now) } else { snapshot(&self.files(), &self.place, &self.links, &hidden) }
+    }
+
     /// Every difference from the base: path, entry in the base, entry now.
     fn work(&self) -> Result<Vec<(String, Option<Entry>, Option<Entry>)>, String> {
-        let now = snapshot(&self.files(), &self.place, &self.links)?;
-        differs(&self.project, &self.base()?, &now)
+        differs(&self.project, &self.base()?, &self.mine()?)
     }
 
     /// What the project itself holds now for what differs from the base.
-    fn theirs(&self) -> Result<Entries, String> {
-        let now = snapshot(&self.project, &self.place, &[])?;
+    /// `also`: files that are looked at there even when git does not.
+    fn theirs(&self, also: &[String]) -> Result<Entries, String> {
+        let now = snapshot(&self.project, &self.place, &[], also)?;
         Ok(differs(&self.project, &self.base()?, &now)?.into_iter().map(|(path, _, now)| (path, now)).collect())
     }
 
+    /// What is in the copy and never comes in, because git ignores it: new
+    /// since, or changed. Packages and what tools leave behind are not named.
+    pub fn stays_behind(&self) -> Result<Vec<String>, String> {
+        let files = self.files();
+        let ignored = names(&Git::at(&files).run(&["ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z"])?)?;
+        let known = names(&Git::at(&self.project).run(&["ls-tree", "-r", "-z", "--name-only", &self.base()?])?)?;
+        let known: std::collections::HashSet<&str> = known.iter().map(String::as_str).collect();
+        let leftover = |path: &str| path.split('/').any(|part| LEFTOVERS.contains(&part)) || LEFTOVER_KINDS.iter().any(|kind| path.ends_with(kind));
+        Ok(ignored
+            .into_iter()
+            .filter(|path| {
+                let bare = path.trim_end_matches('/');
+                let same = || self.brought.get(bare).is_some_and(|print| crate::project_look::print_now(&files, bare).as_ref() == Some(print));
+                !leftover(bare) && !self.links.iter().any(|l| l == bare) && !known.contains(bare) && !same()
+            })
+            .take(NAMED_AT_MOST)
+            .collect())
+    }
+
     pub fn changes(&self) -> Result<Vec<Change>, String> {
-        let theirs = self.theirs()?;
-        let now = snapshot(&self.files(), &self.place, &self.links)?;
-        let base = self.base()?;
+        let (base, now) = (self.base()?, self.mine()?);
+        let differing = differs(&self.project, &base, &now)?;
+        let theirs = self.theirs(&differing.iter().map(|(path, _, _)| path.clone()).collect::<Vec<_>>())?;
         let counted = names(&Git::at(&self.project).run(&["diff-tree", "-r", "-z", "--numstat", "--no-renames", &base, &now])?)?;
         let lines: BTreeMap<&str, Option<(u32, u32)>> = counted
             .iter()
@@ -388,7 +480,7 @@ impl WorkCopy {
                 Some((path, added.parse().ok().zip(removed.parse().ok())))
             })
             .collect();
-        Ok(differs(&self.project, &base, &now)?
+        Ok(differing
             .into_iter()
             .filter(|(path, _, now)| theirs.get(path) != Some(now))
             .map(|(path, was, now)| Change {
@@ -423,92 +515,167 @@ impl WorkCopy {
         if !unfinished.is_empty() {
             return Ok(Brought::Unfinished { files: unfinished });
         }
-        let now: Entries = self.work()?.into_iter().map(|(path, _, now)| (path, now)).collect();
-        let mut wanted: Vec<(&Change, Option<Entry>)> = changes.iter().filter_map(|c| Some((c, now.get(&c.path)?.clone()))).collect();
+        let work: BTreeMap<String, (Option<Entry>, Option<Entry>)> = self.work()?.into_iter().map(|(path, was, now)| (path, (was, now))).collect();
+        let mut wanted: Vec<Wanted> = changes.iter().filter_map(|c| Some((c.path.as_str(), work.get(&c.path)?))).collect();
         // A file can have taken the place of a folder: what goes, goes first.
-        wanted.sort_by_key(|(_, entry)| entry.is_some());
+        wanted.sort_by_key(|(_, (_, now))| now.is_some());
 
         if wanted.is_empty() {
             // What came in before this can still be undone.
             return Ok(Brought::Done { files: 0 });
         }
         // The new starting point, before anything is written.
-        let next = self.base_with(&now)?;
-        let kept = self.place.join("before");
-        let _ = std::fs::remove_dir_all(&kept);
-        std::fs::create_dir_all(&kept).map_err(|e| format!("The changes could not be brought in: {e}"))?;
-        let mut before = Before { base: self.base()?, files: Vec::new() };
+        let next = self.base_with(&work.iter().map(|(path, (_, now))| (path.clone(), now.clone())).collect())?;
         let inside = self.project.canonicalize().map_err(|e| format!("The project's folder cannot be read: {e}"))?;
-        for (n, (change, entry)) in wanted.iter().enumerate() {
-            let to = self.project.join(&change.path);
-            let was = to.symlink_metadata().is_ok().then(|| n.to_string());
+        let before = self.keep_first(&wanted)?;
+        for (path, (was, now)) in &wanted {
+            let (from, to) = (self.files().join(path), self.project.join(path));
             let step = || -> std::io::Result<()> {
-                if let Some(was) = &was {
-                    put(&to, &kept.join(was))?;
+                let Some((mode, _)) = now else { return take_away(&to, &self.project) };
+                let above = to.parent().unwrap_or(&self.project);
+                std::fs::create_dir_all(above)?;
+                if !above.canonicalize()?.starts_with(&inside) {
+                    return Err(std::io::Error::other("it leads outside the project"));
                 }
-                if entry.is_some() {
-                    let above = to.parent().unwrap_or(&self.project);
-                    std::fs::create_dir_all(above)?;
-                    if !above.canonicalize()?.starts_with(&inside) {
-                        return Err(std::io::Error::other("it leads outside the project"));
-                    }
-                    put(&self.files().join(&change.path), &to)
-                } else {
-                    take_away(&to, &self.project)
-                }
+                // Only a change of it in the copy changes who may run it.
+                let runs = was.as_ref().is_none_or(|(had, _)| had != mode).then(|| mode == "100755");
+                put_whole(&from, self.with_its_endings(path).as_deref(), &to, runs)
             };
-            let done = step();
-            before.files.push(BeforeFile { path: change.path.clone(), kept: was, after: entry.clone() });
-            if let Err(e) = done {
-                before.files.reverse();
-                self.put_all_back(before.files).map_err(|left| format!("{} could not be written ({e}). {left}", change.path))?;
-                return Err(format!("{} could not be written ({e}), so nothing was brought in.", change.path));
+            if let Err(e) = step() {
+                self.put_all_back(before).map_err(|left| format!("{path} could not be written ({e}). {left}"))?;
+                return Err(format!("{path} could not be written ({e}), so nothing was brought in."));
             }
         }
-        let noted = serde_json::to_vec(&before).map_err(|e| e.to_string()).and_then(|text| std::fs::write(kept.join("before.json"), text).map_err(|e| e.to_string()));
-        if let Err(e) = noted.and_then(|()| self.set_base(&next)) {
-            before.files.reverse();
-            self.put_all_back(before.files).map_err(|left| format!("{e} {left}"))?;
+        // From here on it came in: one name for the list, in one step.
+        let kept = self.place.join("before");
+        if let Err(e) = self.set_base(&next).and_then(|()| std::fs::rename(kept.join(OWED), kept.join(CAME_IN)).map_err(|e| e.to_string())) {
+            self.put_all_back(before).map_err(|left| format!("{e} {left}"))?;
             return Err(format!("The changes could not be brought in: {e}"));
         }
         let _ = std::fs::remove_file(self.place.join(TOGETHER));
         Ok(Brought::Done { files: wanted.len() })
     }
 
+    /// The project's own version of every file that is about to change, and
+    /// the list to put them back by, whole and on the disk before the first
+    /// of them is touched.
+    fn keep_first(&self, wanted: &[Wanted]) -> Result<Before, String> {
+        let (kept, fresh) = (self.place.join("before"), self.place.join("before-new"));
+        let not = |what: &str, e: &dyn std::fmt::Display| format!("{what} could not be kept safe first ({e}), so nothing was brought in.");
+        let all = || -> Result<Before, String> {
+            let _ = std::fs::remove_dir_all(&fresh);
+            std::fs::create_dir_all(&fresh).map_err(|e| not("Your own version", &e))?;
+            let mut before = Before { base: self.base()?, files: Vec::new() };
+            for (n, (path, (_, after))) in wanted.iter().enumerate() {
+                let at = self.project.join(path);
+                let there = at.symlink_metadata().is_ok_and(|m| !m.is_dir());
+                if there {
+                    let safe = fresh.join(n.to_string());
+                    put(&at, &safe).and_then(|()| on_the_disk(&safe)).map_err(|e| not(path, &e))?;
+                }
+                let print = match (after, self.with_its_endings(path)) {
+                    (None, _) => None,
+                    (_, Some(text)) => Some(crate::project_look::print_bytes(&text)),
+                    _ => Some(crate::project_look::print_now(&self.files(), path).ok_or_else(|| not(path, &"it cannot be read in the copy"))?),
+                };
+                before.files.push(BeforeFile { path: path.to_string(), kept: there.then(|| n.to_string()), print });
+            }
+            let list = serde_json::to_vec(&before).map_err(|e| e.to_string())?;
+            flowsta_hc_lines::files::write_atomic_private(&fresh.join(OWED), &list).map_err(|e| not("Your own version", &e))?;
+            let _ = std::fs::remove_dir_all(&kept);
+            std::fs::rename(&fresh, &kept).map_err(|e| not("Your own version", &e))?;
+            Ok(before)
+        };
+        all().inspect_err(|_| _ = std::fs::remove_dir_all(&fresh))
+    }
+
+    /// The copy's text with the line endings of the project's own file, when
+    /// git gave the copy others and the AI did not change them. `None`: as it is.
+    fn with_its_endings(&self, path: &str) -> Option<Vec<u8>> {
+        let text = |at: PathBuf| at.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= ENDINGS_AT_MOST).then(|| std::fs::read(at).ok()).flatten();
+        let (here, there) = (text(self.files().join(path))?, text(self.project.join(path))?);
+        let (ours, theirs) = (endings(&here)?, endings(&there)?);
+        if ours == theirs {
+            return None;
+        }
+        let given = Git::at(&self.files()).run(&["cat-file", "--filters", &format!("{}:{path}", self.holds())]).ok()?;
+        (endings(&given)? == ours).then(|| with_endings(&here, theirs))
+    }
+
     /// These files as they were. What cannot be written now stays kept, and
-    /// is the first thing done the next time.
-    fn put_all_back(&self, files: Vec<BeforeFile>) -> Result<(), String> {
+    /// is the first thing done the next time. Returns those left alone,
+    /// because something newer is in their place.
+    fn put_all_back(&self, mut before: Before) -> Result<Vec<String>, String> {
+        self.set_base(&before.base)?;
+        // New files first: one may stand where a folder has to come back.
+        before.files.sort_by_key(|f| f.kept.is_some());
+        let (mut alone, mut left) = (Vec::new(), Vec::new());
+        for file in before.files {
+            match self.put_back(&file) {
+                Ok(true) => {}
+                Ok(false) => alone.push(file.path),
+                Err(_) => left.push(file),
+            }
+        }
         let kept = self.place.join("before");
-        let left: Vec<BeforeFile> = files.into_iter().filter(|f| self.put_back(f).is_err()).collect();
         if left.is_empty() {
             let _ = std::fs::remove_dir_all(&kept);
-            return Ok(());
+            return Ok(alone);
         }
         let names = left.iter().map(|f| f.path.as_str()).collect::<Vec<_>>().join(", ");
-        let noted = serde_json::to_vec(&left).map_err(|e| e.to_string()).and_then(|t| std::fs::write(kept.join(OWED), t).map_err(|e| e.to_string()));
-        let _ = std::fs::remove_file(kept.join("before.json"));
-        if let Err(e) = noted {
+        // Without the new list the one from before stands, which does no harm twice.
+        if let Err(e) = self.note_owed(&Before { base: before.base, files: left }) {
             log::error!("[copy] what is still to be put back could not be noted: {e}");
         }
         Err(format!("Your own version of this could not be put back either: {names}. It is kept in {}, and goes back when you try again.", kept.display()))
     }
 
-    /// Finish putting back what could not be written the last time.
-    fn mend(&self) -> Result<(), String> {
-        let Ok(owed) = std::fs::read(self.place.join("before").join(OWED)) else { return Ok(()) };
-        self.put_all_back(serde_json::from_slice(&owed).map_err(|e| e.to_string())?)
+    fn note_owed(&self, before: &Before) -> Result<(), String> {
+        let kept = self.place.join("before");
+        let list = serde_json::to_vec(before).map_err(|e| e.to_string())?;
+        flowsta_hc_lines::files::write_atomic_private(&kept.join(OWED), &list).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(kept.join(CAME_IN));
+        Ok(())
     }
 
-    fn put_back(&self, file: &BeforeFile) -> std::io::Result<()> {
+    /// Finish putting back what could not be written the last time, or what
+    /// a crash left half done.
+    fn mend(&self) -> Result<(), String> {
+        let Ok(owed) = std::fs::read(self.place.join("before").join(OWED)) else { return Ok(()) };
+        let alone = self.put_all_back(serde_json::from_slice(&owed).map_err(|e| e.to_string())?)?;
+        log::info!("[copy] what was brought in by half is put back; {} files were changed since and stay", alone.len());
+        Ok(())
+    }
+
+    /// False: something else is there now, which the person made. It stays.
+    fn put_back(&self, file: &BeforeFile) -> std::io::Result<bool> {
         let to = self.project.join(&file.path);
-        match &file.kept {
-            Some(kept) => {
-                let from = self.place.join("before").join(kept);
-                // Not kept means it was never touched.
-                if from.symlink_metadata().is_err() || same(&from, &to) { Ok(()) } else { to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| put(&from, &to)) }
+        let _ = std::fs::remove_file(to.with_file_name(PART));
+        let there = to.symlink_metadata().ok();
+        let ours = || crate::project_look::print_now(&self.project, &file.path) == file.print;
+        let Some(kept) = &file.kept else {
+            return match there {
+                None => Ok(true),
+                Some(_) if ours() => take_away(&to, &self.project).map(|()| true),
+                Some(_) => Ok(false),
+            };
+        };
+        let from = self.place.join("before").join(kept);
+        if !same(&from, &to) {
+            // Changed since, or deleted.
+            if !there.as_ref().is_some_and(|m| m.is_dir()) && !ours() {
+                return Ok(false);
             }
-            None => take_away(&to, &self.project),
+            if let Some(above) = to.parent() {
+                std::fs::create_dir_all(above)?;
+            }
+            put_whole(&from, None, &to, None)?;
         }
+        // Who may read and run it, too: that can have come in.
+        if let Some(had) = from.symlink_metadata().ok().filter(|m| m.is_file()) {
+            std::fs::set_permissions(&to, had.permissions())?;
+        }
+        Ok(true)
     }
 
     /// Is there something that was brought in this lately and can be put
@@ -516,18 +683,18 @@ impl WorkCopy {
     pub fn can_undo(&self, lately: std::time::Duration) -> bool {
         let before = self.place.join("before");
         let fresh = |t: std::time::SystemTime| t.elapsed().unwrap_or_default() < lately;
-        before.join(OWED).exists() || before.join("before.json").metadata().and_then(|m| m.modified()).is_ok_and(fresh)
+        before.join(OWED).exists() || before.join(CAME_IN).metadata().and_then(|m| m.modified()).is_ok_and(fresh)
     }
 
     /// How many files came in last, while that can be undone.
     pub fn came_in(&self) -> Option<usize> {
-        let before: Before = serde_json::from_slice(&std::fs::read(self.place.join("before/before.json")).ok()?).ok()?;
+        let before: Before = serde_json::from_slice(&std::fs::read(self.place.join("before").join(CAME_IN)).ok()?).ok()?;
         Some(before.files.len())
     }
 
     /// The files that came in last, each with its fingerprint in the project.
     pub fn prints_in_project(&self) -> Vec<(String, Option<String>)> {
-        let before: Option<Before> = std::fs::read(self.place.join("before/before.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        let before: Option<Before> = std::fs::read(self.place.join("before").join(CAME_IN)).ok().and_then(|b| serde_json::from_slice(&b).ok());
         before.into_iter().flat_map(|b| b.files).map(|f| (f.path.clone(), crate::project_look::print_now(&self.project, &f.path))).collect()
     }
 
@@ -535,20 +702,16 @@ impl WorkCopy {
     pub fn undo(&self) -> Result<Undone, String> {
         self.mend()?;
         let kept = self.place.join("before");
-        let before: Before = std::fs::read(kept.join("before.json"))
+        let before: Before = std::fs::read(kept.join(CAME_IN))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .ok_or("There is nothing to undo.")?;
-        // The base holds what was brought in, so what differs from it in
-        // the project was changed by the person since.
-        let since = self.theirs()?;
-        let (mut mine, left): (Vec<BeforeFile>, Vec<BeforeFile>) = before.files.into_iter().partition(|f| since.get(&f.path).is_none_or(|now| *now == f.after));
-        // New files first: one may stand where a folder has to come back.
-        mine.sort_by_key(|f| f.kept.is_some());
-        let undone = Undone { files: mine.len(), left: left.into_iter().map(|f| f.path).collect() };
-        self.set_base(&before.base)?;
-        self.put_all_back(mine)?;
-        Ok(undone)
+        let files = before.files.len();
+        // From here on a crash is finished the next time.
+        std::fs::rename(kept.join(CAME_IN), kept.join(OWED)).map_err(|e| format!("This could not be undone: {e}"))?;
+        // What the person changed since stays as it is.
+        let left = self.put_all_back(before)?;
+        Ok(Undone { files: files - left.len(), left })
     }
 
     /// The two versions of a text put together. `None`: not both of them
@@ -563,11 +726,25 @@ impl WorkCopy {
         let was = self.place.join(format!("was-{}", rand::random::<u64>()));
         let base = Git::at(&self.files()).run(&["cat-file", "--filters", &format!("{}:{path}", self.holds())]).unwrap_or_default();
         std::fs::write(&was, base).map_err(|e| e.to_string())?;
+        // Line endings git gave the copy are no difference between the two.
+        let ends = |at: &Path| std::fs::read(at).ok().and_then(|t| Some((endings(&t)?, t)));
+        let alike = match (ends(&here), ends(&there)) {
+            (Some((ours, _)), Some((theirs, text))) if ours != theirs => {
+                let at = was.with_extension("alike");
+                std::fs::write(&at, with_endings(&text, ours)).map_err(|e| e.to_string())?;
+                Some(at)
+            }
+            _ => None,
+        };
+        let there = alike.as_ref().unwrap_or(&there);
         let out = Git::at(&self.project).output(&[
             "merge-file", "-p", "-L", THEIRS, "-L", BEFORE, "-L", OURS,
             &there.to_string_lossy(), &was.to_string_lossy(), &here.to_string_lossy(),
         ]);
         let _ = std::fs::remove_file(&was);
+        if let Some(alike) = &alike {
+            let _ = std::fs::remove_file(alike);
+        }
         let out = out?;
         Ok(match out.status.code() {
             Some(0) => Some(out.stdout),
@@ -595,9 +772,19 @@ impl WorkCopy {
     /// starting point, and the copy's file is what should come in. `text`:
     /// what the copy's file becomes, when it changes.
     fn settle(&self, path: &str, text: Option<&[u8]>) -> Result<(), String> {
-        let theirs = self.theirs()?.remove(path).ok_or("This file was not changed in the project.")?;
-        if let Some(text) = text {
-            std::fs::write(self.files().join(path), text).map_err(|e| e.to_string())?;
+        let theirs = self.theirs(&[path.to_string()])?.remove(path).ok_or("This file was not changed in the project.")?;
+        let at = self.files().join(path);
+        // The person made it a program, or no longer one: that is not for
+        // the copy to take back.
+        let was = Git::at(&self.project).line(&["ls-tree", &self.base()?, "--", path])?;
+        let was = was.split(' ').next().unwrap_or_default();
+        #[cfg(unix)]
+        let same_as_was = at.symlink_metadata().is_ok_and(|m| m.is_file() && (std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o100 != 0) == (was == "100755"));
+        #[cfg(not(unix))]
+        let same_as_was = true;
+        let runs = theirs.as_ref().filter(|(mode, _)| mode.starts_with("100") && *mode != was && same_as_was).map(|(mode, _)| mode == "100755");
+        if text.is_some() || runs.is_some() {
+            put_whole(&at, text, &at, runs).map_err(|e| format!("{path} could not be written: {e}"))?;
         }
         self.set_base(&self.base_with(&BTreeMap::from([(path.to_string(), theirs)]))?)
     }
@@ -616,7 +803,7 @@ impl WorkCopy {
                     let mut together = self.together();
                     together.insert(change.path.clone(), bare_lines(&text).saturating_sub(places));
                     let noted = serde_json::to_vec(&together).map_err(|e| e.to_string())?;
-                    std::fs::write(self.place.join(TOGETHER), noted).map_err(|e| e.to_string())?;
+                    flowsta_hc_lines::files::write_atomic_private(&self.place.join(TOGETHER), &noted).map_err(|e| e.to_string())?;
                     self.settle(&change.path, Some(&text))?;
                     marked.push(change.path);
                 }
@@ -635,7 +822,7 @@ impl WorkCopy {
         if the_projects {
             let (from, to) = (self.project.join(path), self.files().join(path));
             let done = if from.symlink_metadata().is_ok() {
-                to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| put(&from, &to))
+                to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| put_whole(&from, None, &to, None))
             } else {
                 take_away(&to, &self.files())
             };
@@ -646,6 +833,10 @@ impl WorkCopy {
 
     /// The copy and its starting point are gone; the project is not touched.
     pub fn discard(&self) -> Result<(), String> {
+        // A file of the person's may still be kept here and nowhere else.
+        if self.project.is_dir() {
+            self.mend()?;
+        }
         let files = self.files();
         // The links first, by themselves, so nothing follows one of them
         // into the project's own folders.
@@ -667,11 +858,109 @@ impl WorkCopy {
             }
         }
         if self.project.is_dir() {
-            let _ = Git::at(&self.project).run(&["worktree", "prune"]);
+            self.forget_record();
             let _ = Git::at(&self.project).run(&["update-ref", "-d", &self.holds()]);
         }
         Ok(())
     }
+}
+
+impl WorkCopy {
+    /// git's own note of this copy, when git did not take it away itself.
+    /// Never of another one: a folder on a drive that is not connected now
+    /// is missing too.
+    fn forget_record(&self) {
+        let Ok(common) = Git::at(&self.project).line(&["rev-parse", "--git-common-dir"]) else { return };
+        let Ok(all) = std::fs::read_dir(self.project.join(common).join("worktrees")) else { return };
+        let here = self.files().join(".git").to_string_lossy().replace('\\', "/");
+        for record in all.flatten().map(|e| e.path()) {
+            if std::fs::read_to_string(record.join("gitdir")).is_ok_and(|at| at.trim().replace('\\', "/") == here) {
+                let _ = std::fs::remove_dir_all(&record);
+            }
+        }
+    }
+}
+
+/// How the lines of a text end: `true` for Windows' way. `None`: both ways,
+/// one line, or no text.
+fn endings(text: &[u8]) -> Option<bool> {
+    if text.contains(&0) {
+        return None;
+    }
+    let (mut windows, mut plain) = (0usize, 0usize);
+    for (i, _) in text.iter().enumerate().filter(|(_, b)| **b == b'\n') {
+        if i > 0 && text[i - 1] == b'\r' { windows += 1 } else { plain += 1 }
+    }
+    match (windows, plain) {
+        (0, 0) => None,
+        (_, 0) => Some(true),
+        (0, _) => Some(false),
+        _ => None,
+    }
+}
+
+/// A text whose lines all end one way, with the other.
+fn with_endings(text: &[u8], windows: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() + text.len() / 20);
+    for line in text.split_inclusive(|b| *b == b'\n') {
+        match line.strip_suffix(b"\n") {
+            Some(words) => {
+                out.extend_from_slice(words.strip_suffix(b"\r").unwrap_or(words));
+                out.extend_from_slice(if windows { b"\r\n" } else { b"\n" });
+            }
+            None => out.extend_from_slice(line),
+        }
+    }
+    out
+}
+
+/// A file into the project, whole or not at all: written beside the one it
+/// becomes, and then in its place. `text`: what it holds, when that is not
+/// `from` as it is. The file that was there says who may read it; `runs`:
+/// whether it is a program now, when that changed.
+fn put_whole(from: &Path, text: Option<&[u8]>, to: &Path, runs: Option<bool>) -> std::io::Result<()> {
+    let was = to.symlink_metadata().ok();
+    if was.as_ref().is_some_and(|m| m.is_dir()) {
+        return Err(std::io::Error::other("a folder is in its place"));
+    }
+    if was.as_ref().is_some_and(|m| m.is_file() && m.permissions().readonly()) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "it is read-only"));
+    }
+    let part = to.with_file_name(PART);
+    let _ = std::fs::remove_file(&part);
+    let all = || -> std::io::Result<()> {
+        match text {
+            Some(text) => std::fs::write(&part, text)?,
+            None => put(from, &part)?,
+        }
+        if part.symlink_metadata()?.is_file() {
+            // On the disk before it takes the other one's place.
+            on_the_disk(&part)?;
+            if let Some(had) = was.as_ref().filter(|m| m.is_file()) {
+                std::fs::set_permissions(&part, had.permissions())?;
+            }
+            #[cfg(unix)]
+            if let Some(runs) = runs {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = part.metadata()?.permissions().mode();
+                // Whoever may read a program may run it.
+                let mode = if runs { mode | ((mode & 0o444) >> 2) } else { mode & !0o111 };
+                std::fs::set_permissions(&part, std::fs::Permissions::from_mode(mode))?;
+            }
+            #[cfg(not(unix))]
+            let _ = runs;
+        }
+        std::fs::rename(&part, to)
+    };
+    all().inspect_err(|_| _ = std::fs::remove_file(&part))
+}
+
+/// Not only on its way there. A read-only file cannot be asked that.
+fn on_the_disk(file: &Path) -> std::io::Result<()> {
+    if !file.symlink_metadata()?.is_file() {
+        return Ok(());
+    }
+    std::fs::File::options().write(true).open(file).map_or(Ok(()), |f| f.sync_all())
 }
 
 fn lines_of(text: &[u8]) -> impl Iterator<Item = &[u8]> {

@@ -15,6 +15,15 @@ const at = (name: string) => resolve(FOLDER, name);
 const read = (name: string) => readFileSync(at(name), "utf8");
 const BEFORE = "apples\npears\nplums\n";
 
+/** The helper from 0.5.3 on: an undo there looks at the file first. */
+const helperKnowsFolders = () => {
+  try {
+    return execFileSync(HELPER, ["permissions", "--folder", FOLDER, "list"], { env: { ...process.env, YOUR_OWN_AI_BUILD_HOME: resolve(FOLDER, "../undo-helper-home") } }).toString().includes('"brings"');
+  } catch {
+    return false;
+  }
+};
+
 describe("a turn's file changes are put back", () => {
   let ready = false;
 
@@ -79,5 +88,23 @@ describe("a turn's file changes are put back", () => {
     // The project's changes list both, and say they were undone.
     const listed = async () => (await invoke<{ path: string; state: string }[]>("project_changes", { folder: FOLDER })).map((f) => `${f.path} ${f.state}`).sort().join();
     await browser.waitUntil(async () => (await listed()) === "fruit.txt undone,list.txt undone", { timeout: 20_000, timeoutMsg: `the project's changes do not say undone: ${await listed()}` });
+  });
+
+  it("leaves a file alone that the person changed since, and says so", async function () {
+    const newer = ready && helperKnowsFolders();
+    if (!newer) this.skip();
+    this.timeout(1_000_000);
+    await ask("Do two things in this folder. First create a file named shop.txt with the one line: milk. Then change the file fruit.txt so that the word pears becomes cherries.");
+    await browser.waitUntil(async () => (await lastReply())?.state === "done", { timeout: 900_000, interval: 1_500, timeoutMsg: "the turn never finished" });
+    if (!existsSync(at("shop.txt")) || !read("fruit.txt").includes("cherries")) throw new Error("the model did not do both");
+    const mine = `${read("fruit.txt")}figs, from me\n`;
+    writeFileSync(at("fruit.txt"), mine);
+    const undo = await $('[data-testid="turn-undo"]');
+    await undo.waitForClickable({ timeout: 30_000 });
+    await undo.click();
+    await browser.waitUntil(async () => !existsSync(at("shop.txt")), { timeout: 30_000, timeoutMsg: "the new file is still there" });
+    await browser.waitUntil(async () => (await browser.execute(() => document.body.innerText)).includes("Left alone, because you changed it since: fruit.txt."), { timeout: 15_000, timeoutMsg: "it does not say what was left alone" });
+    await shot("turn-undone-left-alone");
+    expect(read("fruit.txt")).toBe(mine);
   });
 });

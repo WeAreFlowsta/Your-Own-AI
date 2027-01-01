@@ -173,6 +173,30 @@ describe("a project's settings and instructions", () => {
     expect(readFileSync(FILE, "utf8")).toBe(BEFORE);
   });
 
+  it("gives a deleted instruction back when the file was changed since", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(120_000);
+    await (await $$('[data-testid="instruction-delete"]'))[1].click();
+    await (await q("instruction-undo")).waitForClickable({ timeout: 10_000, timeoutMsg: "no way back after the delete" });
+    const newer = `${readFileSync(FILE, "utf8").trimEnd()}\n- Written elsewhere.\n`;
+    expect(newer).not.toContain("Use TypeScript.");
+    writeFileSync(FILE, newer);
+    await click("instruction-undo");
+    await (await q("instruction-field")).waitForDisplayed({ timeout: 10_000, timeoutMsg: "the deleted words are gone" });
+    expect(await (await q("instruction-field")).getValue()).toBe("Use TypeScript.");
+    expect(readFileSync(FILE, "utf8")).toBe(newer);
+    await shot("project-instructions-undo-newer");
+    await click("instruction-save");
+    await browser.waitUntil(() => readFileSync(FILE, "utf8").includes("Use TypeScript."), { timeout: 10_000, timeoutMsg: "the words were not put back" });
+    expect(readFileSync(FILE, "utf8")).toContain("- Written elsewhere.");
+    // As it was, for what follows.
+    writeFileSync(FILE, BEFORE);
+    await click("page-back");
+    await click("project-open-instructions");
+    await click("instructions-keep");
+    await (await q("instructions-changed")).waitForExist({ reverse: true, timeout: 15_000 });
+  });
+
   it("tells the open session of a change with the next message, once", async function () {
     if (!haveHelper) this.skip();
     this.timeout(1_200_000);

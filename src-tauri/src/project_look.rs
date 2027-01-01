@@ -66,8 +66,12 @@ fn top_of(folder: &Path) -> (PathBuf, bool) {
 }
 
 fn git(at: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let git = crate::mcp::which_sync("git")?;
-    let out = crate::mcp::quiet(std::process::Command::new(git).arg("-C").arg(at).args(["-c", "core.quotePath=false"]).args(args).env("LC_ALL", "C").env_remove("GIT_DIR").env_remove("GIT_INDEX_FILE"))
+    let out = crate::mcp::git_in(at)?
+        .args(["-c", "core.quotePath=false"])
+        .args(args)
+        .env("LC_ALL", "C")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
         .output()
         .ok()?;
     out.status.success().then_some(out.stdout)
@@ -235,8 +239,12 @@ pub(crate) fn top(folder: &Path) -> PathBuf {
 
 /// The fingerprint of a text, the same way as of a file that holds it.
 pub(crate) fn print_text(text: &str) -> String {
+    print_bytes(text.as_bytes())
+}
+
+pub(crate) fn print_bytes(bytes: &[u8]) -> String {
     use sha2::Digest;
-    hex::encode(sha2::Sha256::digest(text.as_bytes()))
+    hex::encode(sha2::Sha256::digest(bytes))
 }
 
 /// A file's fingerprint now, for "Changed since". `None`: not there.
@@ -268,6 +276,28 @@ mod tests {
     }
     fn names(moved: &[Moved]) -> Vec<(&str, bool, bool)> {
         moved.iter().map(|m| (m.path.as_str(), m.was.is_some(), m.now.is_some())).collect()
+    }
+
+    /// A folder can come with a `.git` of its own that names a program.
+    #[cfg(unix)]
+    #[test]
+    fn looking_at_a_folder_starts_no_program_it_names() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = std::env::temp_dir().join(format!("yoai-look-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&d).unwrap();
+        let run = |args: &[&str]| assert!(crate::mcp::quiet(std::process::Command::new("git").arg("-C").arg(&d).args(args)).output().unwrap().status.success());
+        run(&["init", "-q"]);
+        std::fs::write(d.join("x.sh"), "#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n").unwrap();
+        std::fs::set_permissions(d.join("x.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        run(&["config", "core.fsmonitor", d.join("x.sh").to_str().unwrap()]);
+        run(&["add", "x.sh"]);
+        std::fs::write(d.join("a.txt"), "a").unwrap();
+        let _ = std::fs::remove_file(d.join("ran"));
+        assert_eq!(look(&d, None).files.len(), 2);
+        assert!(!d.join("ran").exists());
+        run(&["ls-files", "--others"]);
+        assert!(d.join("ran").exists(), "the test itself shows nothing otherwise");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -107,6 +107,10 @@ export function copyTrouble(e: unknown): string {
 
 export interface CopyNow {
   changes: CopyChange[];
+  /** The copy's top folder, which every path here starts from. */
+  top: string;
+  /** In the copy, and never brought in: git ignores these. */
+  staysBehind: string[];
   /** How many files came into the project last, while it can be undone. */
   cameIn: number | null;
 }
@@ -142,6 +146,13 @@ export function bothLine(both: number, ready: number): string {
   const these = `${one ? "This one was" : "These were"} changed here and in your project:`;
   if (!ready) return these;
   return `${ready === 1 ? "One file" : `${ready} files`} can come in as ${ready === 1 ? "it is" : "they are"}. ${these}`;
+}
+
+/** What is only in the copy, or nothing. Folders end with "/". */
+export function staysLine(names: string[]): string {
+  if (!names.length) return "";
+  const some = names.length > 5 ? `${names.slice(0, 5).join(", ")} and ${names.length - 5} more` : names.join(", ");
+  return `Only in the copy, because git ignores ${names.length === 1 ? "it" : "them"}: ${some}. ${names.length === 1 ? "It is" : "They are"} not brought in.`;
 }
 
 export const broughtLine = (n: number) => `${files(n)} brought into your project.`;

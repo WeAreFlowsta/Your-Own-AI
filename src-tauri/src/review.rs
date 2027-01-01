@@ -95,13 +95,18 @@ pub struct Review {
 
 // ---- what the turn changed ----
 
+/// A file outside the folder by its name: the computer's own path is nobody else's.
+fn outside(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
+}
+
 fn hunks_of(result: &Value, prompt_index: u64, folder: &Path) -> Vec<Hunk> {
     let list = result.pointer("/result/hunks").or_else(|| result.get("hunks")).and_then(Value::as_array).cloned().unwrap_or_default();
     list.iter()
         .filter(|h| h.pointer("/source/prompt_index").or_else(|| h.pointer("/source/promptIndex")).and_then(Value::as_u64) == Some(prompt_index))
         .filter_map(|h| {
             let path = h.get("path")?.as_str()?;
-            let file = Path::new(path).strip_prefix(folder).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| path.to_string());
+            let file = Path::new(path).strip_prefix(folder).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| outside(path));
             Some(Hunk {
                 file: file.replace('\\', "/"),
                 old: h.get("oldText").or_else(|| h.get("old_text")).and_then(Value::as_str).map(String::from),
@@ -478,6 +483,8 @@ async fn check(
     did: Did,
 ) -> Result<Review, String> {
     let got = crate::agent_bridge::changes_of_session(&state).await?;
+    // In a copy of the project the changes are in the copy.
+    let folder = state.work_folder().await.unwrap_or(folder);
     let dir = Path::new(&folder).to_path_buf();
     let hunks = hunks_of(&got, prompt_index, &dir);
     if hunks.is_empty() {

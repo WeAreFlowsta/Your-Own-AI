@@ -536,12 +536,27 @@ pub(crate) fn update_cache(app: &tauri::AppHandle, key: &[u8; 32], scope: &str, 
 }
 
 pub(crate) fn read_cache(app: &tauri::AppHandle, key: &[u8; 32], scope: &str) -> Vec<MemoryRow> {
-    let Some(path) = cache_path(app, scope) else { return Vec::new() };
-    let Ok(raw) = std::fs::read(&path) else { return Vec::new() };
-    let Ok(file) = serde_json::from_slice::<SealedFile>(&raw) else { return Vec::new() };
-    let (Ok(nonce), Ok(cipher)) = (hex::decode(&file.nonce), hex::decode(&file.cipher)) else { return Vec::new() };
-    let Ok(plain) = crate::transcript_crypto::decrypt(key, &nonce, &cipher) else { return Vec::new() };
-    serde_json::from_slice(&plain).unwrap_or_default()
+    try_cache(app, key, scope).ok().flatten().unwrap_or_default()
+}
+
+/// The same, and which of the two it is when there is nothing: no copy on
+/// this device yet (`None`), or one that cannot be read.
+pub(crate) fn try_cache(app: &tauri::AppHandle, key: &[u8; 32], scope: &str) -> Result<Option<Vec<MemoryRow>>, String> {
+    let path = cache_path(app, scope).ok_or("there is no place for this device's copy")?;
+    opened(&path, key)
+}
+
+fn opened(path: &std::path::Path, key: &[u8; 32]) -> Result<Option<Vec<MemoryRow>>, String> {
+    let bad = || "this device's copy cannot be read".to_string();
+    let raw = match std::fs::read(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(bad()),
+    };
+    let file: SealedFile = serde_json::from_slice(&raw).map_err(|_| bad())?;
+    let (nonce, cipher) = (hex::decode(&file.nonce).map_err(|_| bad())?, hex::decode(&file.cipher).map_err(|_| bad())?);
+    let plain = crate::transcript_crypto::decrypt(key, &nonce, &cipher).map_err(|_| bad())?;
+    serde_json::from_slice(&plain).map(Some).map_err(|_| bad())
 }
 
 /// A scope's rows read from the records now, through any agent here, and

@@ -544,6 +544,12 @@ export default component$(() => {
     sendAgentPrompt$(text);
   });
 
+  /** What the project brings along was turned on: a session has it from its start. */
+  const withExtras$ = $(async () => {
+    const folder = agentState.folderPath;
+    if (folder && agentState.status !== "working") await openFolder$(folder);
+  });
+
   const openFolderGuarded = $(async (path: string) => {
     if (!buildInstalled.value) {
       pendingProject.value = path;
@@ -2887,6 +2893,11 @@ export default component$(() => {
                       onSetPermissionMode$: setPermissionMode$,
                       autoPermissionsSupported: agentState.autoPermissionsSupported,
                     }
+                  : undefined
+              }
+              brings={
+                agentState.mode === "project" && agentState.folderPath
+                  ? { folder: agentState.folderPath, busy: chatState.isLoading, onUsed$: withExtras$ }
                   : undefined
               }
               workCopy={

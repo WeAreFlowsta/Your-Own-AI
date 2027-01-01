@@ -313,7 +313,7 @@ fn a_change_within_the_same_second_is_seen() {
         std::fs::write(&file, text).unwrap();
         at_then(&file);
     }
-    assert!(copy.theirs().unwrap().contains_key("old.txt"), "in the project");
+    assert!(copy.theirs(&[]).unwrap().contains_key("old.txt"), "in the project");
     assert_eq!(copy.changes().unwrap().iter().map(|c| (c.path.as_str(), c.both)).collect::<Vec<_>>(), [("old.txt", true)], "in the copy");
 }
 
@@ -326,7 +326,7 @@ fn what_could_not_be_put_back_is_said_kept_and_put_back_first_the_next_time() {
     write(&kept, "0", "one\n");
     // A folder stands where the file has to go: it cannot be written.
     write(&w.project, "src/other.txt/in the way.txt", "x\n");
-    let why = copy.put_all_back(vec![BeforeFile { path: "src/other.txt".into(), kept: Some("0".into()), after: None }]).unwrap_err();
+    let why = copy.put_all_back(Before { base: copy.base().unwrap(), files: vec![BeforeFile { path: "src/other.txt".into(), kept: Some("0".into()), print: None }] }).unwrap_err();
     assert!(why.contains("src/other.txt") && why.contains("kept in"), "{why}");
     assert!(copy.can_undo(std::time::Duration::ZERO), "a copy that owes a file is never tidied away");
     let why = copy.bring_in().unwrap_err();
@@ -365,4 +365,214 @@ fn a_file_deleted_in_the_project_and_changed_in_the_copy_is_said_to_be() {
     std::fs::remove_file(w.project.join("old.txt")).unwrap();
     let change = copy.changes().unwrap().remove(0);
     assert!(change.both && change.gone && change.kind == Kind::Changed);
+}
+
+/// A copy whose "Bring changes in" stopped after `written` files: the
+/// computer went off.
+fn stopped_halfway(w: &World, id: &str, written: usize) -> WorkCopy {
+    let copy = WorkCopy::make(&w.project, &w.copies, id).unwrap();
+    write(&copy.files(), "a-new.txt", "new\n");
+    write(&copy.files(), "src/home.txt", "from the copy\n");
+    write(&copy.files(), "src/theme.txt", "blue\n");
+    let work: BTreeMap<String, (Option<Entry>, Option<Entry>)> = copy.work().unwrap().into_iter().map(|(p, was, now)| (p, (was, now))).collect();
+    let wanted: Vec<Wanted> = work.iter().map(|(p, e)| (p.as_str(), e)).collect();
+    copy.keep_first(&wanted).unwrap();
+    for (path, _) in wanted.iter().take(written) {
+        put_whole(&copy.files().join(path), None, &w.project.join(path), None).unwrap();
+    }
+    write(&w.project, &format!("src/{PART}"), "half a fi");
+    copy
+}
+
+#[test]
+fn what_a_crash_left_half_done_is_put_back_by_whatever_comes_next() {
+    for (n, next) in ["bring in", "undo", "discard"].into_iter().enumerate() {
+        for written in 0..=3 {
+            let w = world();
+            let before = what_git_sees(&w.project);
+            let copy = stopped_halfway(&w, &format!("d{n}{written}"), written);
+            assert!(copy.can_undo(std::time::Duration::ZERO), "never tidied away like this");
+            match next {
+                "bring in" => {
+                    assert_eq!(copy.bring_in().unwrap(), Brought::Done { files: 3 });
+                    assert_eq!(read(&w.project, "src/theme.txt"), "blue\n");
+                    assert_eq!(copy.undo().unwrap(), Undone { files: 3, left: vec![] });
+                }
+                "undo" => assert!(copy.undo().is_err(), "nothing came in, so nothing is undone"),
+                _ => copy.discard().unwrap(),
+            }
+            assert_eq!(what_git_sees(&w.project), before, "{next} after {written}");
+            assert_eq!(read(&w.project, "src/theme.txt"), "dark red\n");
+            assert!(read(&w.project, "src/home.txt").starts_with("one\n"));
+            assert!(!w.project.join("src").join(PART).exists());
+        }
+    }
+}
+
+#[test]
+fn what_the_person_did_after_a_crash_stays() {
+    let w = world();
+    let copy = stopped_halfway(&w, "d4", 3);
+    write(&w.project, "src/theme.txt", "my own since\n");
+    std::fs::remove_file(w.project.join("src/home.txt")).unwrap();
+    copy.discard().unwrap();
+    assert_eq!(read(&w.project, "src/theme.txt"), "my own since\n");
+    assert!(!w.project.join("src/home.txt").exists());
+    assert!(!w.project.join("a-new.txt").exists());
+}
+
+#[test]
+fn nothing_is_written_when_your_own_version_cannot_be_kept_first() {
+    let w = world();
+    let copy = WorkCopy::make(&w.project, &w.copies, "d5").unwrap();
+    write(&copy.files(), "a-new.txt", "new\n");
+    write(&copy.files(), "src/home.txt", "changed\n");
+    // Something that cannot be taken away stands where it would be kept.
+    write(&copy.place, "before-new", "in the way\n");
+    let why = copy.bring_in().unwrap_err();
+    assert!(why.contains("kept safe first") && why.contains("nothing was brought in"), "{why}");
+    assert!(!w.project.join("a-new.txt").exists());
+    assert!(read(&w.project, "src/home.txt").starts_with("one\n"));
+}
+
+#[test]
+fn your_own_version_of_an_ignored_or_set_aside_file_is_seen() {
+    let w = world();
+    let copy = WorkCopy::make(&w.project, &w.copies, "d6").unwrap();
+    write(&copy.files(), "local.conf", "the AI's\n");
+    write(&copy.files(), "src/theme.txt", "blue\n");
+    write(&copy.files(), "old.txt", "new words\n");
+    // Here git ignores the first, and takes the others for unchanged.
+    std::fs::write(w.project.join(".git/info/exclude"), "local.conf\n").unwrap();
+    write(&w.project, "local.conf", "mine, with a password\n");
+    sh(&w.project, &["update-index", "--skip-worktree", "src/theme.txt"]);
+    write(&w.project, "src/theme.txt", "green\n");
+    sh(&w.project, &["update-index", "--assume-unchanged", "old.txt"]);
+    write(&w.project, "old.txt", "my words\n");
+    // The exclude file is shared with the copy, where the AI's own is hidden too.
+    std::fs::write(w.project.join(".git/info/exclude"), "").unwrap();
+    let work = copy.work().unwrap().len();
+    assert_eq!(work, 3);
+    write(&w.project, ".gitignore", "node_modules/\n.env\ndist/\nlocal.conf\n");
+    let Brought::Both { files, .. } = copy.bring_in().unwrap() else { panic!("it came in over the person's own") };
+    assert_eq!(files, ["local.conf", "old.txt", "src/theme.txt"]);
+    assert_eq!(read(&w.project, "local.conf"), "mine, with a password\n");
+    assert_eq!(read(&w.project, "src/theme.txt"), "green\n");
+    assert!(sh(&w.project, &["ls-files", "-v"]).contains("S src/theme.txt"), "what the person told git stays");
+}
+
+#[test]
+fn a_file_the_copy_ignores_now_is_not_deleted_in_the_project() {
+    let w = world();
+    let copy = WorkCopy::make(&w.project, &w.copies, "d7").unwrap();
+    write(&copy.files(), ".gitignore", "node_modules/\n.env\ndist/\nnotes.txt\n");
+    write(&copy.files(), "extra.txt", "x\n");
+    assert_eq!(copy.bring_in().unwrap(), Brought::Done { files: 2 });
+    assert_eq!(read(&w.project, "notes.txt"), "mine, not in git yet\n");
+}
+
+#[test]
+fn a_file_keeps_the_line_endings_it_has_in_the_project() {
+    let w = world();
+    write(&w.project, ".gitattributes", "*.txt text=auto eol=lf\n");
+    write(&w.project, "src/win.txt", "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n");
+    let copy = WorkCopy::make(&w.project, &w.copies, "d8").unwrap();
+    assert_eq!(read(&copy.files(), "src/win.txt"), "one\ntwo\nthree\nfour\nfive\n", "git gives the copy the other kind");
+    write(&copy.files(), "src/win.txt", "ONE\ntwo\nthree\nfour\nfive\n");
+    assert_eq!(copy.bring_in().unwrap(), Brought::Done { files: 1 });
+    assert_eq!(read(&w.project, "src/win.txt"), "ONE\r\ntwo\r\nthree\r\nfour\r\nfive\r\n");
+    // Changed in both: only the lines that were changed differ.
+    write(&copy.files(), "src/win.txt", "ONE\ntwo\nthree\nfour\nFIVE\n");
+    write(&w.project, "src/win.txt", "one again\r\ntwo\r\nthree\r\nfour\r\nfive\r\n");
+    assert_eq!(copy.bring_in().unwrap(), Brought::Done { files: 1 });
+    assert_eq!(read(&w.project, "src/win.txt"), "one again\r\ntwo\r\nthree\r\nfour\r\nFIVE\r\n");
+    assert_eq!(copy.undo().unwrap(), Undone { files: 1, left: vec![] });
+    assert_eq!(read(&w.project, "src/win.txt"), "one again\r\ntwo\r\nthree\r\nfour\r\nfive\r\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn who_may_run_a_file_comes_in_and_goes_back_and_the_persons_own_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = world();
+    let mode = |at: &Path, name: &str| at.join(name).metadata().unwrap().permissions().mode() & 0o777;
+    let set = |at: &Path, name: &str, mode: u32| std::fs::set_permissions(at.join(name), std::fs::Permissions::from_mode(mode)).unwrap();
+    set(&w.project, "notes.txt", 0o600);
+    let copy = WorkCopy::make(&w.project, &w.copies, "d9").unwrap();
+    write(&copy.files(), "notes.txt", "private still\n");
+    set(&copy.files(), "old.txt", 0o755);
+    write(&copy.files(), "src/home.txt", "one\nTWO\nthree\nfour\nfive\nsix\nseven\n");
+    // The person makes this one a program meanwhile, and changes it too.
+    write(&w.project, "src/home.txt", "one\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n");
+    set(&w.project, "src/home.txt", 0o755);
+    let was = mode(&w.project, "old.txt");
+    assert_eq!(copy.bring_in().unwrap(), Brought::Done { files: 3 });
+    assert_eq!(mode(&w.project, "notes.txt"), 0o600, "nobody else may read it now either");
+    assert_eq!(mode(&w.project, "old.txt") & 0o100, 0o100);
+    assert_eq!(mode(&w.project, "src/home.txt"), 0o755);
+    copy.undo().unwrap();
+    assert_eq!(mode(&w.project, "old.txt"), was);
+    assert_eq!(mode(&w.project, "src/home.txt"), 0o755);
+}
+
+#[test]
+fn what_git_ignores_in_the_copy_is_named() {
+    let w = world();
+    let copy = WorkCopy::make(&w.project, &w.copies, "e1").unwrap();
+    assert_eq!(copy.stays_behind().unwrap(), Vec::<String>::new(), "what came along is no news");
+    write(&copy.files(), ".env", "PORT=2\n");
+    write(&copy.files(), "dist/out.js", "built\n");
+    write(&copy.files(), ".gitignore", "node_modules/\n.env\ndist/\nuploads/\n*.key\n*.log\n");
+    write(&copy.files(), "uploads/logo.svg", "drawn\n");
+    write(&copy.files(), "site.key", "made\n");
+    write(&copy.files(), "run.log", "said\n");
+    let mut said = copy.stays_behind().unwrap();
+    said.sort();
+    assert_eq!(said, [".env", "site.key", "uploads/"]);
+}
+
+#[test]
+fn a_project_with_another_inside_or_only_a_part_of_it_gets_no_copy() {
+    let w = world();
+    let other = w.project.join("tool");
+    write(&other, "x.txt", "x\n");
+    sh(&other, &["init", "-q"]);
+    sh(&other, &["add", "-A"]);
+    sh(&other, &["-c", "user.name=Sam", "-c", "user.email=sam@example.com", "commit", "-q", "-m", "its own"]);
+    assert_eq!(why_not(&w.project), Some("This project has other git projects inside it."));
+    std::fs::remove_dir_all(&other).unwrap();
+    assert_eq!(why_not(&w.project), None);
+    // Deeper, in a folder that is all new.
+    write(&w.project, "new/deep/x.txt", "x\n");
+    sh(&w.project.join("new/deep"), &["init", "-q"]);
+    sh(&w.project.join("new/deep"), &["add", "-A"]);
+    sh(&w.project.join("new/deep"), &["-c", "user.name=Sam", "-c", "user.email=sam@example.com", "commit", "-q", "-m", "its own"]);
+    assert!(WorkCopy::make(&w.project, &w.copies, "e2").is_err());
+    std::fs::remove_dir_all(w.project.join("new")).unwrap();
+    sh(&w.project, &["config", "core.sparseCheckout", "true"]);
+    assert_eq!(why_not(&w.project), Some("Only a part of this project is in its folder."));
+}
+
+#[test]
+fn a_copy_goes_without_taking_git_s_note_of_another_worktree() {
+    let w = world();
+    let away = w.copies.with_file_name("on a drive");
+    sh(&w.project, &["worktree", "add", "-q", "--detach", away.to_str().unwrap()]);
+    std::fs::rename(&away, w.copies.with_file_name("not connected now")).unwrap();
+    let copy = WorkCopy::make(&w.project, &w.copies, "e3").unwrap();
+    // git does not take it away itself when its folder is gone.
+    std::fs::remove_dir_all(copy.files()).unwrap();
+    copy.discard().unwrap();
+    std::fs::rename(w.copies.with_file_name("not connected now"), &away).unwrap();
+    assert_eq!(sh(&w.project, &["worktree", "list"]).lines().count(), 2);
+    assert!(Git::at(&away).run(&["status"]).is_ok());
+}
+
+#[test]
+fn a_copy_can_go_when_its_project_is_gone() {
+    let w = world();
+    let copy = stopped_halfway(&w, "e4", 1);
+    std::fs::remove_dir_all(&w.project).unwrap();
+    copy.discard().unwrap();
+    assert!(!w.copies.join("e4").exists());
 }

@@ -14,6 +14,7 @@ mod project_turn; // the change record of a project turn
 mod project_changes; // what was changed in a project and who did it, read back from the records
 mod project_told; // What an open session was told of the instructions
 mod project_setup; // What a person chose for one project
+mod project_brings; // What a project brings along (tool servers, hooks), used once the person said so
 mod project_asks; // What is always asked about in a project, and what was allowed for good
 mod project_draft; // a first version of them, written by one of the person's AIs
 mod project_instructions; // AGENTS.md and the files like it, one instruction at a time
@@ -797,6 +798,8 @@ pub fn run() {
             project_setup::set_project_level,
             project_setup::carry_project_levels,
             project_asks::project_allowed,
+            project_brings::project_brings,
+            project_brings::set_project_brings,
             project_asks::project_ask_again,
             project_asks::project_next_time,
             project_instructions::project_instructions,
@@ -908,6 +911,7 @@ pub fn run() {
             llm::stop_utility_server,
             agent_bridge::start_build_agent,
             project_turn::project_turn_changed,
+            project_turn::project_turn_undone,
             project_changes::project_changes,
             project_changes::project_changes_fill,
             project_changes::project_change,

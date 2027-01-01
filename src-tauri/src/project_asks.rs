@@ -140,6 +140,12 @@ pub struct Kept {
 struct Answer {
     allowed: Vec<Kept>,
     refused: Vec<Kept>,
+    brings: Option<crate::project_brings::Brings>,
+}
+
+/// One question about what the folder brings along, or the answer to it.
+pub(crate) async fn about_folder(app: &AppHandle, binary: &str, folder: &str, what: &str) -> Result<Option<crate::project_brings::Brings>, String> {
+    Ok(ask_helper(app, binary, folder, None, vec![what.into()]).await?.brings)
 }
 
 /// Ask the helper about a folder's permissions. An error when this helper
@@ -175,8 +181,8 @@ async fn ask_helper(app: &AppHandle, binary: &str, folder: &str, copy_of: Option
 /// is told too: another device may have taken the last one off. `copy`: the
 /// copy of the project the session works in. It is named with the project,
 /// so a helper that keeps one list for both and one that keeps a list per
-/// folder both ask in it.
-pub(crate) async fn hand_over(app: &AppHandle, binary: &str, folder: &str, copy: Option<&str>, choice: Option<Value>) -> Result<(), String> {
+/// folder both ask in it. Answers what the folder brings along.
+pub(crate) async fn hand_over(app: &AppHandle, binary: &str, folder: &str, copy: Option<&str>, choice: Option<Value>) -> Result<Option<crate::project_brings::Brings>, String> {
     let commands = commands_of(choice.as_ref());
     // Every download asks now, so a site allowed before is taken back with it.
     if commands.iter().any(|c| c == "curl") {
@@ -188,9 +194,9 @@ pub(crate) async fn hand_over(app: &AppHandle, binary: &str, folder: &str, copy:
     let (n, mut what) = (commands.len(), vec!["ask-first".to_string(), "--".to_string()]);
     what.extend(commands);
     match ask_helper(app, binary, copy.unwrap_or(folder), copy.map(|_| folder), what).await {
-        Ok(_) => Ok(()),
+        Ok(answer) => Ok(answer.brings),
         // A helper from before this has nothing to take off.
-        Err(_) if n == 0 => Ok(()),
+        Err(_) if n == 0 => Ok(None),
         Err(e) => Err(e),
     }
 }

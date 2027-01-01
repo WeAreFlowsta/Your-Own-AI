@@ -5,6 +5,7 @@ import { useNavigate } from "@builder.io/qwik-city";
 import { invoke } from "@tauri-apps/api/core";
 import LiquidMetalButton from "../LiquidMetalButton";
 import { BestModelRow } from "./BestModelRow";
+import { BringsRow } from "./BringsRow";
 import { CopyRow } from "./CopyRow";
 import { CheckRow } from "./CheckRow";
 import { PermissionsRow } from "./PermissionsRow";
@@ -100,7 +101,9 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
     }
     // The open session goes by it from its next action.
     if (props.openFolder === props.folder) {
-      await invoke("set_agent_permission_mode", { mode: level }).catch((e) => console.warn("[Projects] the open session did not take the level:", e));
+      await invoke("set_agent_permission_mode", { mode: level }).catch((e) => {
+        s.trouble = String(e);
+      });
     }
   });
 
@@ -123,6 +126,7 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
         onAsk$={$((c: AskChoice) => choose("ask", c))}
         onAskAgain$={again}
       />
+      <BringsRow folder={props.folder} open={props.openFolder === props.folder} />
       <BestModelRow />
       {s.setup?.git && (
         <CopyRow folder={props.folder} on={!!s.setup.choices.copy?.on} whyNot={s.setup.copy_why_not} onFlip$={$((on: boolean) => choose("copy", on ? { on } : {}))} />

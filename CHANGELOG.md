@@ -18,6 +18,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   instructions they were given. (Projects)
 - **Work on a copy.** Your files stay as they are until you bring the
   changes in. (Projects)
+- **Search in projects works on Windows.** Your AI could not search your
+  files there and was told nothing matched. It can now. (Projects)
 - **Projects keep to what you asked on a small context.** When a long
   session fills a 16k or 32k context, its working notes now keep your
   request in your own words. (Projects)
@@ -55,7 +57,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   files, branches or history changes. When the work is done you bring it in
   with one press, all of it or nothing, and Undo takes it back out. A file
   you changed meanwhile is never written over: your AI can put the two
-  versions together, and you see the result first.
+  versions together, and you see the result first. Files only in the copy,
+  because git ignores them, are named.
 - **A new conversation is always listed with its project.** One started after
   a visit to another page could be missing from the project's menu.
 - **What you allowed for good can be seen and taken back.** Project settings
@@ -63,12 +66,23 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **A suggested model for project work** that fits your computer.
 - **Settings has a Projects section**, in place of Agent: your recent
   projects, also those from your other devices.
+- **Search in projects works on Windows.** The program that searches was
+  missing from the Windows version, so every search came back with no
+  matches, also when the words were there. Your AI then had to read whole
+  files instead. A search that cannot run now says so on every system.
 - **"Undo this turn's changes" works again.** In recent versions pressing it
   changed nothing. Files that turn made are removed and files it changed are
-  put back; a file you edited since is left alone.
+  put back. A file you edited since is left alone, and the reply names it,
+  and any file a command changed that is not put back.
+- **Extras a project comes with are off until you turn them on.** Some
+  projects bring their own tools or programs that start by themselves. Your
+  AI asks once, when you open the project, and the answer can be changed in
+  Project settings.
 - **A project recovers when the graphics card stops answering.** The model is
   started again once by itself. If it happens again, the app says what
   happened and what usually helps.
+- **Your AI goes on with the work after condensing.** On a small context, a
+  model could start your request over and read the same files again.
 - **Condensing takes less time and says how far it is.** A small model could
   write the same notes again and again until it ran out of room, which took
   minutes. It is stopped after the first complete one.

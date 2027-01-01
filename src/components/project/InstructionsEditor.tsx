@@ -37,8 +37,8 @@ interface State {
   draft: string;
   /** The whole file as text, while that is what is edited. */
   whole: string | null;
-  /** The last one deleted: its group's heading, and the file before. */
-  deleted: { heading: string; at: number; before: string } | null;
+  /** The last one deleted: its group's heading, the file before, and its words. */
+  deleted: { heading: string; at: number; before: string; text: string } | null;
   notice: string;
   trouble: string;
   busy: boolean;
@@ -168,9 +168,9 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
         : await changeInstructions(props.folder, { path: open.path, fingerprint: open.fingerprint }, change);
       s.now = s.isDraft ? { ...got.now, files: s.now?.files ?? [] } : got.now;
       if (s.isDraft) keepDraft(props.folder, { kind: "ready", now: s.now });
-      s.deleted = null;
-      s.putBack = null;
       if (got.saved) {
+        s.deleted = null;
+        s.putBack = null;
         s.editing = -1;
         s.adding = -1;
         s.draft = "";
@@ -247,12 +247,34 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
     const heading = g.heading;
     const index = g.pieces.findIndex((x) => x.start === p.start);
     const before = await apply({ do: "delete", start: p.start, end: p.end }, { heading, was: p.text });
-    if (before !== null) s.deleted = { heading, at: index, before };
+    if (before !== null) s.deleted = { heading, at: index, before, text: p.text };
   });
 
   const undo = $(async () => {
     const d = s.deleted;
-    if (d) await apply({ do: "whole", text: d.before }, { heading: d.heading, was: null });
+    if (!d || s.busy || (await held()) || (await apply({ do: "whole", text: d.before }, { heading: d.heading, was: null })) !== null || s.trouble || !s.now) return;
+    // The file says something newer: the words go in as new ones there.
+    s.deleted = null;
+    s.draft = d.text;
+    s.editing = -1;
+    s.adding = draftHome(s.now.open.groups, d.heading, null).addAt ?? 0;
+    s.notice = "This file changed in another program meanwhile. The words you deleted are here: Add puts them in the newer file.";
+  });
+
+  /** What was there before "Use the other one": back, if nothing newer is. */
+  const putBack = $(async () => {
+    const text = s.putBack;
+    if (text === null || s.busy || (await apply({ do: "whole", text }, { heading: "", was: null })) !== null || s.trouble) return;
+    s.notice = "This file changed in another program meanwhile, so nothing was put back. This is what it says now. Undo again replaces that.";
+  });
+
+  /** Another of the project's files, when nothing is being written. */
+  const openOther = $(async (path?: string) => {
+    if (s.whole !== null && s.whole !== s.now?.open.text) {
+      s.notice = "Save or cancel what you are writing first.";
+      return;
+    }
+    if (!(await held())) await load(path);
   });
 
   const onKeys = $(async (e: KeyboardEvent) => {
@@ -292,7 +314,7 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
         </span>
         <span class="ml-auto flex items-center gap-4">
           {!isMain && (
-            <button type="button" class={LINK} data-testid="instructions-main" onClick$={() => load()}>
+            <button type="button" class={LINK} data-testid="instructions-main" onClick$={() => openOther()}>
               Show this project's own
             </button>
           )}
@@ -340,7 +362,7 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
       {s.putBack !== null && s.whole === null && (
         <p role="status" class="flex items-center gap-4 text-sm text-[var(--text-secondary)]" data-testid="instructions-put-back">
           Done. This is what the file says now.
-          <button type="button" class={LINK} data-testid="instructions-put-back-undo" onClick$={() => apply({ do: "whole", text: s.putBack ?? "" }, { heading: "", was: null })}>
+          <button type="button" class={LINK} data-testid="instructions-put-back-undo" onClick$={putBack}>
             Undo
           </button>
         </p>
@@ -503,7 +525,7 @@ export const InstructionsEditor = component$<{ folder: string }>((props) => {
             {others.map((f) => (
               <li key={f.path} class="flex items-center gap-4 py-1.5">
                 <span class="min-w-0 truncate font-mono text-sm text-[var(--text-primary)]">{f.name}</span>
-                <button type="button" class={`${LINK} ml-auto shrink-0`} data-testid="instructions-open-other" onClick$={() => load(f.path)}>
+                <button type="button" class={`${LINK} ml-auto shrink-0`} data-testid="instructions-open-other" onClick$={() => openOther(f.path)}>
                   Open
                 </button>
               </li>
