@@ -74,8 +74,17 @@ describe("a first version of a project's instructions", () => {
 
   it("shows a draft first, and saves what is shown", async function () {
     this.timeout(1_200_000);
+    // Reached from Project settings, left while it is written, and come back to.
+    await open("project-settings");
+    await click("project-open-instructions");
     await click("instructions-draft");
     const began = Date.now();
+    await (await q("instructions-draft-stop")).waitForDisplayed({ timeout: 15_000 });
+    await click("page-back");
+    await (await q("project-row-instructions")).waitForDisplayed({ timeout: 15_000 });
+    await browser.pause(2_000);
+    await click("project-open-instructions");
+    await browser.waitUntil(async () => (await (await q("instructions-draft-stop")).isExisting()) || (await (await q("instructions-is-draft")).isExisting()), { timeout: 15_000, timeoutMsg: "leaving the page lost the draft" });
     await browser.waitUntil(async () => (await (await q("instructions-is-draft")).isExisting()) || (await (await q("instructions-trouble")).isExisting()), { timeout: 900_000, interval: 1_000, timeoutMsg: "no draft came" });
     console.log(`e2e: the draft took ${Math.round((Date.now() - began) / 1000)} s`);
     expect(await text("instructions-trouble")).toBe("");

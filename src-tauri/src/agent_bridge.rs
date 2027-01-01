@@ -1825,8 +1825,7 @@ pub async fn agent_interject(state: State<'_, AgentBridgeState>, text: String) -
         std::time::Duration::from_secs(15),
     )
     .await?;
-    if let Some(err) = reply.get("error") {
-        let why = err.get("message").and_then(Value::as_str).unwrap_or("unknown error");
+    if let Some(why) = refused(&reply) {
         log::warn!("[agent] interjection not taken: {why}");
         return Err(format!("interjection not taken: {why}"));
     }
@@ -1847,8 +1846,7 @@ pub async fn agent_stop_task(state: State<'_, AgentBridgeState>, task_id: String
         ("_x.ai/task/kill", json!({ "sessionId": session_id, "taskId": task_id, "source": "clientUi" }))
     };
     let reply = request_reply(&state, method, params, std::time::Duration::from_secs(15)).await?;
-    if let Some(err) = reply.get("error") {
-        let why = err.get("message").and_then(Value::as_str).unwrap_or("unknown error");
+    if let Some(why) = refused(&reply) {
         log::warn!("[agent] stop {} {task_id}: {why}", if helper { "helper" } else { "task" });
         return Err(format!("could not stop it: {why}"));
     }
@@ -1870,16 +1868,33 @@ pub async fn agent_undo_turn(state: State<'_, AgentBridgeState>, prompt_index: u
         std::time::Duration::from_secs(30),
     )
     .await?;
-    if let Some(err) = reply.get("error") {
-        return Err(format!("undo failed: {}", err.get("message").and_then(Value::as_str).unwrap_or("unknown error")));
-    }
-    let result = reply.get("result").cloned().unwrap_or(Value::Null);
-    if result.get("success").and_then(Value::as_bool) == Some(false) {
-        return Err(format!("undo failed: {}", result.get("error").and_then(Value::as_str).unwrap_or("unknown error")));
-    }
-    let n = result.get("affectedCount").and_then(Value::as_u64).unwrap_or(0);
+    let n = undone_from_reply(&reply).map_err(|e| {
+        log::warn!("[agent] undo turn {prompt_index} failed: {e}");
+        "These changes could not be undone.".to_string()
+    })?;
     log::info!("[agent] undo turn {prompt_index}: {n} change(s) reverted");
     Ok(n)
+}
+
+/// Why the helper refused, when it did: an error of the call itself, or
+/// one inside its answer.
+fn refused(reply: &Value) -> Option<String> {
+    let err = reply.get("error").filter(|e| !e.is_null()).or_else(|| reply.pointer("/result/error").filter(|e| !e.is_null()))?;
+    Some(err.as_str().or_else(|| err.get("message").and_then(Value::as_str)).unwrap_or("no reason given").to_string())
+}
+
+/// How many changes the helper put back. Its answer stands one level
+/// deeper, next to an error of its own (older ones answered without that).
+fn undone_from_reply(reply: &Value) -> Result<u64, String> {
+    if let Some(why) = refused(reply) {
+        return Err(why);
+    }
+    let outer = reply.get("result").ok_or("no answer")?;
+    let answer = outer.get("result").filter(|r| r.is_object()).unwrap_or(outer);
+    if answer.get("success").and_then(Value::as_bool) != Some(true) {
+        return Err(answer.get("error").and_then(Value::as_str).unwrap_or("it was not done").to_string());
+    }
+    Ok(answer.get("affectedCount").and_then(Value::as_u64).unwrap_or(0))
 }
 
 /// Every change the AI made in this session that still stands, with the
@@ -1887,8 +1902,9 @@ pub async fn agent_undo_turn(state: State<'_, AgentBridgeState>, prompt_index: u
 pub async fn changes_of_session(state: &AgentBridgeState) -> Result<Value, String> {
     let session_id = state.session_id.lock().await.clone().ok_or("The project session that made these changes is not open any more.")?;
     let reply = request_reply(state, "_x.ai/hunk-tracker/get-hunks", json!({ "sessionId": session_id, "source": "agent" }), std::time::Duration::from_secs(30)).await?;
-    if let Some(err) = reply.get("error") {
-        return Err(format!("The changes could not be read: {}", err.get("message").and_then(Value::as_str).unwrap_or("unknown error")));
+    if let Some(why) = refused(&reply) {
+        log::warn!("[agent] the session's changes could not be read: {why}");
+        return Err("The changes of this turn could not be read.".into());
     }
     Ok(reply.get("result").cloned().unwrap_or(Value::Null))
 }
@@ -2305,5 +2321,15 @@ mod what_the_helper_is_told {
         let can = client_capabilities();
         assert_eq!(can.pointer("/_meta/x.ai~1userMessageEcho"), Some(&json!(true)));
         assert_eq!(can.pointer("/_meta/x.ai~1hunkTracker/mode"), Some(&json!("agent_only")));
+    }
+
+    #[test]
+    fn what_an_undo_did_is_read_from_the_helpers_answer() {
+        assert_eq!(undone_from_reply(&json!({"result": {"result": {"success": true, "affectedCount": 2}, "error": null}})), Ok(2));
+        assert_eq!(undone_from_reply(&json!({"result": {"success": true, "affectedCount": 1}})), Ok(1));
+        assert_eq!(undone_from_reply(&json!({"result": {"result": {"success": false, "error": "the file is gone"}}})), Err("the file is gone".into()));
+        assert_eq!(undone_from_reply(&json!({"result": {"result": null, "error": {"message": "no session"}}})), Err("no session".into()));
+        assert_eq!(undone_from_reply(&json!({"error": {"code": 1, "message": "unknown method"}})), Err("unknown method".into()));
+        assert!(undone_from_reply(&json!({"result": null})).is_err());
     }
 }

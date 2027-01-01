@@ -74,6 +74,7 @@ describe("a turn's file changes are put back", () => {
     });
     await (await $('[data-testid="turn-undone"]')).waitForDisplayed({ timeout: 15_000 });
     await shot("turn-undone");
+    expect(await browser.execute(() => document.body.innerText)).toMatch(/Undone: \d+ changes? from this turn put back/);
     expect(read("mine.txt")).toBe("my own note, written after the turn\n");
   });
 });
