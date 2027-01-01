@@ -24,7 +24,8 @@ const text = (id: string) => browser.execute((i: string) => (document.querySelec
 const pressed = (id: string) => browser.execute((i: string) => document.querySelector(`[data-testid="${i}"]`)?.getAttribute("aria-pressed") ?? null, id);
 const status = () => invoke<{ running: boolean; sessionId: string | null; permissionMode: string }>("build_agent_status");
 const click = async (id: string) => {
-  await (await q(id)).waitForClickable({ timeout: 15_000, timeoutMsg: `${id} never became clickable` });
+  // Asked for anew each time: one from the page that is being left never becomes clickable.
+  await browser.waitUntil(async () => (await q(id)).isClickable().catch(() => false), { timeout: 15_000, interval: 250, timeoutMsg: `${id} never became clickable` });
   await (await q(id)).click();
 };
 const openSettings = async () => {
@@ -35,7 +36,12 @@ const openSettings = async () => {
 
 /** Back in the chat, the project still open (`waitForChat` would close it). */
 const backToChat = async (pages: number) => {
-  for (let i = 0; i < pages; i++) await click("page-back");
+  const at = () => browser.execute(() => location.pathname);
+  for (let i = 0; i < pages; i++) {
+    const from = await at();
+    await click("page-back");
+    await browser.waitUntil(async () => (await at()) !== from, { timeout: 15_000, timeoutMsg: `Back did not leave ${from}` });
+  }
   await (await q("chat-input")).waitForDisplayed({ timeout: 30_000, timeoutMsg: "the way back did not end in the chat" });
   expect((await status()).running).toBe(true);
 };
@@ -112,12 +118,17 @@ describe("a project's settings and instructions", () => {
     await backToChat(1);
   });
 
-  it("fills in the check found in the folder, and keeps the person's own", async function () {
+  it("fills in the check found in the folder once it is turned on, and keeps the person's own", async function () {
     if (!haveHelper) this.skip();
     this.timeout(120_000);
     await openSettings();
     const command = await q("project-check-command");
-    await command.waitForDisplayed({ timeout: 15_000, timeoutMsg: "no check row for a folder with a check script" });
+    await (await q("project-row-check-tech")).waitForDisplayed({ timeout: 15_000, timeoutMsg: "no check row for a folder with a check script" });
+    expect(await text("project-row-check-tech")).toBe("npm run --silent check");
+    expect(await command.isExisting()).toBe(false);
+    await shot("project-settings-check-off");
+    await click("project-check-switch");
+    await command.waitForDisplayed({ timeout: 60_000, timeoutMsg: "the switch did not turn it on" });
     expect(await command.getValue()).toBe("npm run --silent check");
     // Cleared and left, the one the app found is back; written over, the new one is kept.
     const write = (words: string) => browser.execute((w: string) => {

@@ -33,7 +33,7 @@ export const BringsRow = component$<{ folder: string; open: boolean }>(({ folder
     }
   });
 
-  if (!brings.value) return null;
+  if (!brings.value?.kinds.length) return null;
   return (
     <SettingRow
       title="Extras this project comes with"

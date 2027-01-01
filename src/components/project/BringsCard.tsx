@@ -1,10 +1,10 @@
 /** Asked once, when a project is opened that brings along things that can
- *  start programs by themselves. They are off already: nothing waits for the
+ *  start programs, its own check among them. They are off already: nothing waits for the
  *  answer. What is put inside shows when there is nothing to ask. */
 import { $, component$, Slot, useSignal, useVisibleTask$, type QRL } from "@builder.io/qwik";
 import LiquidMetalButton from "../LiquidMetalButton";
 import { resolveBinaryPath } from "../../utils/helperBinary";
-import { bringsWords, readBrings, saveBrings, type Brings } from "../../utils/projectBrings";
+import { answerCheck, askedAbout, bringsWords, readBrings, saveBrings, type Brings } from "../../utils/projectBrings";
 import { said } from "../../utils/said";
 
 export interface BringsCardProps {
@@ -34,32 +34,44 @@ export const BringsCard = component$<BringsCardProps>(({ folder, busy, onUsed$ }
   }, { strategy: "document-ready" });
 
   const answer = $(async (on: boolean) => {
-    if (working.value) return;
+    const asked = brings.value;
+    if (working.value || !asked) return;
     working.value = true;
     trouble.value = "";
     try {
-      brings.value = await saveBrings(resolveBinaryPath(), folder, on);
-      if (on) await onUsed$();
+      // The check first: a session that opens again has it.
+      if (asked.check) {
+        await answerCheck(folder, on);
+        brings.value = { ...asked, check: null };
+      }
+      if (asked.ask) {
+        brings.value = await saveBrings(resolveBinaryPath(), folder, on);
+        if (on) await onUsed$();
+      }
     } catch (e) {
-      trouble.value = said("Your answer could not be kept just now. They stay off.", e);
+      trouble.value = said("Your answer could not be kept just now. What is named here stays off.", e);
     }
     working.value = false;
   });
 
-  if (!brings.value?.ask) return known.value ? <Slot /> : null;
+  const about = brings.value ? askedAbout(brings.value) : [];
+  if (!about.length) return known.value ? <Slot /> : null;
   if (busy) return null;
+  const one = about.join() === "check";
   return (
     <section class="mx-auto my-3 w-full max-w-3xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-5 py-4 text-left" data-testid="project-brings-card">
-      <h2 class="text-base font-semibold text-[var(--text-primary)]">This project comes with extras</h2>
+      <h2 class="text-base font-semibold text-[var(--text-primary)]">{one ? "This project comes with its own check" : "This project comes with extras"}</h2>
       <p class="mt-0.5 text-sm text-[var(--text-secondary)]">
-        It has {bringsWords(brings.value.kinds)}. They can run programs on your computer, so they are off. Turn them on only if you trust where this project came from.
+        {one
+          ? "After changing files, your AI can run it and fix what fails. It can run programs on your computer, so it is off. Turn it on only if you trust where this project came from."
+          : `It has ${bringsWords(about)}. They can run programs on your computer, so they are off. Turn them on only if you trust where this project came from.`}
       </p>
       <div class="mt-4 flex flex-wrap justify-between gap-3">
         <LiquidMetalButton variant="secondary" class="px-4 py-2 text-sm" testId="project-brings-on" disabled={working.value} onClick$={() => answer(true)}>
-          Turn them on
+          {one ? "Turn it on" : "Turn them on"}
         </LiquidMetalButton>
         <LiquidMetalButton class="px-4 py-2 text-sm" testId="project-brings-off" disabled={working.value} onClick$={() => answer(false)}>
-          Leave them off
+          {one ? "Leave it off" : "Leave them off"}
         </LiquidMetalButton>
       </div>
       {trouble.value && <p role="alert" class="mt-2 text-sm text-red-500">{trouble.value}</p>}

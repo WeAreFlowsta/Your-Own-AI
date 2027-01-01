@@ -28,7 +28,8 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 
 ### Projects
 - **Project settings**, in the menu on the project's name. The command that
-  checks the work is found in the folder, and your own takes its place.
+  checks the work is found in the folder and runs once you turn it on; your
+  own takes its place.
   "Always ask me before" has switches for publishing code, deleting files and
   installing software, and holds even when everything else is allowed. These
   choices follow you to your other devices, sealed with your own key.
@@ -73,11 +74,15 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **"Undo this turn's changes" works again.** In recent versions pressing it
   changed nothing. Files that turn made are removed and files it changed are
   put back. A file you edited since is left alone, and the reply names it,
-  and any file a command changed that is not put back.
+  and any file a command changed that is not put back. Your AI is told with
+  your next message, so you can ask for the change again.
 - **Extras a project comes with are off until you turn them on.** Some
-  projects bring their own tools or programs that start by themselves. Your
-  AI asks once, when you open the project, and the answer can be changed in
-  Project settings.
+  projects bring their own tools, a check for the work, or programs that
+  start by themselves. You are asked once, when you open the project, and
+  can change the answer in Project settings.
+- **What is kept in a brand-new folder stays kept.** A note or setting saved in
+  the first moments of a new project could be filed under an id that was then
+  replaced.
 - **A project recovers when the graphics card stops answering.** The model is
   started again once by itself. If it happens again, the app says what
   happened and what usually helps.

@@ -303,10 +303,21 @@ fn after_undo(top: &Path, files: Vec<Was>) -> AfterUndo {
     out
 }
 
-/// The turn was undone: which of its files are not as they were.
+/// The turn was undone: which of its files are not as they were. The
+/// session hears of the others with the next message.
 #[tauri::command]
 pub async fn project_turn_undone(top: String, files: Vec<Was>) -> Result<AfterUndo, String> {
-    tokio::task::spawn_blocking(move || after_undo(Path::new(&top), files)).await.map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || {
+        let mut back: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
+        let after = after_undo(Path::new(&top), files);
+        back.retain(|p| !after.left.contains(p) && !after.stays.contains(p));
+        if !back.is_empty() {
+            crate::project_told::undone(back);
+        }
+        after
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

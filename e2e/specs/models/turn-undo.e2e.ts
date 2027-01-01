@@ -94,9 +94,10 @@ describe("a turn's file changes are put back", () => {
     const newer = ready && helperKnowsFolders();
     if (!newer) this.skip();
     this.timeout(1_000_000);
+    // The same change again: the session was told it was undone, so it is not "already done".
     await ask("Do two things in this folder. First create a file named shop.txt with the one line: milk. Then change the file fruit.txt so that the word pears becomes cherries.");
     await browser.waitUntil(async () => (await lastReply())?.state === "done", { timeout: 900_000, interval: 1_500, timeoutMsg: "the turn never finished" });
-    if (!existsSync(at("shop.txt")) || !read("fruit.txt").includes("cherries")) throw new Error("the model did not do both");
+    if (!existsSync(at("shop.txt")) || !read("fruit.txt").includes("cherries")) throw new Error(`the model did not do both: shop.txt ${existsSync(at("shop.txt"))}, fruit.txt ${JSON.stringify(read("fruit.txt"))}`);
     const mine = `${read("fruit.txt")}figs, from me\n`;
     writeFileSync(at("fruit.txt"), mine);
     const undo = await $('[data-testid="turn-undo"]');

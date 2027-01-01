@@ -1,5 +1,6 @@
 /** "Check the work": what runs after the AI changed something, already
- *  filled in with what the app finds in the folder. */
+ *  filled in with what the app finds in the folder. That one is off until
+ *  the person turns it on, here or in the card when the project opens. */
 import { $, component$, type QRL } from "@builder.io/qwik";
 import { SettingRow } from "./SettingRow";
 import { Switch } from "./Switch";
@@ -8,7 +9,7 @@ import { checkChosen, checkShown, type CheckChoice, type ProjectSetup } from "..
 export const CheckRow = component$<{ setup: ProjectSetup; onChoose$: QRL<(choice: CheckChoice) => void> }>(({ setup, onChoose$ }) => {
   const shown = checkShown(setup);
   return (
-    <SettingRow title="Check the work" says="After changing files, your AI runs this and fixes what fails." testId="project-row-check">
+    <SettingRow title="Check the work" says="After changing files, your AI runs this and fixes what fails." tech={shown.on ? undefined : shown.command} testId="project-row-check">
       <Switch q:slot="control" on={shown.on} label="Check the work" testId="project-check-switch" onFlip$={$((on: boolean) => onChoose$(checkChosen(setup, on, shown.command)))} />
       {shown.on && (
         <input

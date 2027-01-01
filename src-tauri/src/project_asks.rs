@@ -257,7 +257,7 @@ pub async fn project_next_time(app: AppHandle, command: String, entry: Option<St
     let now = crate::project_setup::chosen(&app, &id, "ask");
     let Some(next) = after_answer(now, &command, entry.as_deref(), ask) else { return Ok(true) };
     let value = next.as_object().filter(|m| !m.is_empty()).map(|_| next.clone());
-    crate::project_setup::set_project_choice(app, id, "ask".into(), value).await
+    crate::project_setup::set_project_choice(app, id, "ask".into(), value, None).await
 }
 
 #[cfg(test)]

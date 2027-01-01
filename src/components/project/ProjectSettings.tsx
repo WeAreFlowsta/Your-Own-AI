@@ -15,7 +15,7 @@ import { said } from "../../utils/said";
 import { resolveBinaryPath } from "../../utils/helperBinary";
 import { askAgain, readAllowed, type Allowed, type AskChoice, type Kept } from "../../utils/projectAsks";
 import { choosePageProject, instructionsLine, readInstructions } from "../../utils/projectInstructions";
-import { checkShown, readProjectSetup, saveProjectChoice, type CheckChoice, type CopyChoice, type ProjectSetup } from "../../utils/projectSetup";
+import { checkShown, readProjectSetup, saveProjectChoice, withChoice, type CheckChoice, type CopyChoice, type ProjectSetup } from "../../utils/projectSetup";
 
 interface State {
   instructions: string;
@@ -56,9 +56,9 @@ export const ProjectSettings = component$<{ folder: string; openFolder: string |
     if (!was) return;
     s.chose = true;
     s.trouble = "";
-    s.setup = { ...was, choices: { ...was.choices, [what]: value } };
+    s.setup = withChoice(was, what, value);
     try {
-      const taken = await saveProjectChoice(was.id, what, Object.keys(value).length ? value : null);
+      const taken = await saveProjectChoice(was.id, what, Object.keys(value).length ? value : null, props.folder);
       if (!taken) s.trouble = "Saved, but the open project has not taken it. Close the project and open it again.";
       // Always asking about something takes back what was allowed of it before.
       if (what === "ask") s.allowed = await readAllowed(resolveBinaryPath(), props.folder);

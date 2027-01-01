@@ -19,7 +19,9 @@
 //! from Project settings, else the one found in the folder. It is handed to
 //! the script in a small file that is there only while the project is open
 //! (the choice itself is kept sealed, `project_setup.rs`). The script runs
-//! it only after a turn that did something to the folder.
+//! it only after a turn that did something to the folder, and never looks
+//! for a command itself. One that was found is handed over only once the
+//! person agreed to it on this computer; their own needs no question.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -27,7 +29,7 @@ use tauri::AppHandle;
 
 /// Bump when the script or hook JSON changes; written into the files so a
 /// stale copy is recognized and replaced.
-const CHECKS_VERSION: &str = "2";
+const CHECKS_VERSION: &str = "3";
 const HOOK_JSON: &str = "your-own-ai-checks.json";
 const SCRIPT_SH: &str = "your-own-ai-checks.sh";
 const SCRIPT_PS1: &str = "your-own-ai-checks.ps1";
@@ -48,8 +50,8 @@ fn hooks_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// POSIX sh. Reads the hook envelope on stdin (cwd, session id, whether
-/// this Stop follows an earlier block), picks the project's check command,
-/// runs it with a time limit, records the outcome, blocks on failure.
+/// this Stop follows an earlier block), runs the command the app handed
+/// over for this folder with a time limit, records the outcome, blocks on failure.
 const SCRIPT_SH_BODY: &str = r#"#!/bin/sh
 # Your Own AI - checks after edits (version __VERSION__). Rewritten by the app; do not edit.
 IN=$(cat)
@@ -66,23 +68,17 @@ write_last() {
   printf '{"version":"__VERSION__","folder":"%s","status":"%s","command":"%s","summary":"%s","at":%s}\n' \
     "$(json_escape "$CWD")" "$1" "$(json_escape "$2")" "$(json_escape "$3")" "$(date +%s)" > "$LAST"
 }
-CMD=""
-LIMIT=60
+# The app says what to run and where. Nothing said: nothing runs.
 SET="$HOOKS_DIR/your-own-ai-checks.set"
-if [ -f "$SET" ] && [ "$(sed -n 1p "$SET")" = "$CWD" ]; then
-  # The app says what to run here, and only after work.
-  [ "$(sed -n 2p "$SET")" = run ] || { write_last none "" ""; exit 0; }
-  [ -f "$HOOKS_DIR/your-own-ai-checks.worked" ] || exit 0
-  CMD=$(sed -n 3p "$SET")
-  LIMIT=$(sed -n 4p "$SET")
-elif [ -f package.json ]; then
-  for s in typecheck check lint; do
-    if grep -q "\"$s\"[[:space:]]*:" package.json; then CMD="npm run --silent $s"; break; fi
-  done
-elif [ -f Cargo.toml ]; then CMD="cargo check -q --message-format short"
-elif [ -f go.mod ]; then CMD="go vet ./..."
-elif [ -f pyproject.toml ] || [ -f ruff.toml ]; then command -v ruff >/dev/null 2>&1 && CMD="ruff check ."
-fi
+[ -f "$SET" ] || exit 0
+SAID=$(sed -n 1p "$SET")
+# The same folder may be written another way (a link on the way to it).
+[ -n "$SAID" ] && [ "$(cd "$SAID" 2>/dev/null && pwd -P)" = "$(pwd -P)" ] || exit 0
+CWD=$SAID
+[ "$(sed -n 2p "$SET")" = run ] || { write_last none "" ""; exit 0; }
+[ -f "$HOOKS_DIR/your-own-ai-checks.worked" ] || exit 0
+CMD=$(sed -n 3p "$SET")
+LIMIT=$(sed -n 4p "$SET")
 if [ -z "$CMD" ]; then write_last none "" ""; exit 0; fi
 # Rounds: a second failure after the agent already tried once is reported, not blocked again.
 ROUNDS_FILE="$HOOKS_DIR/.checks-rounds-$(printf '%s' "$SID" | tr -c 'A-Za-z0-9' '_')"
@@ -138,22 +134,23 @@ function Write-Last($status, $command, $summary) {
   $o = @{ version = '__VERSION__'; folder = $cwd; status = $status; command = $command; summary = $summary; at = [int][double]::Parse((Get-Date -UFormat %s)) }
   $o | ConvertTo-Json -Compress | Set-Content -LiteralPath $last -Encoding UTF8
 }
-$cmd = ''
-$limit = 60
+# The app says what to run and where. Nothing said: nothing runs.
 $set = Join-Path $hooksDir 'your-own-ai-checks.set'
-$said = @()
-if (Test-Path -LiteralPath $set) { $said = @(Get-Content -LiteralPath $set -Encoding UTF8) }
-if ($said.Count -ge 4 -and $said[0] -eq $cwd) {
-  if ($said[1] -ne 'run') { Write-Last 'none' '' ''; exit 0 }
-  if (-not (Test-Path -LiteralPath (Join-Path $hooksDir 'your-own-ai-checks.worked'))) { exit 0 }
-  $cmd = $said[2]
-  $limit = [int]$said[3]
-} elseif (Test-Path package.json) {
-  try { $pkg = Get-Content package.json -Raw | ConvertFrom-Json } catch { $pkg = $null }
-  foreach ($s in @('typecheck','check','lint')) { if ($pkg -and $pkg.scripts -and $pkg.scripts.PSObject.Properties[$s]) { $cmd = "npm run --silent $s"; break } }
-} elseif (Test-Path Cargo.toml) { $cmd = 'cargo check -q --message-format short' }
-elseif (Test-Path go.mod) { $cmd = 'go vet ./...' }
-elseif ((Test-Path pyproject.toml) -or (Test-Path ruff.toml)) { if (Get-Command ruff -ErrorAction SilentlyContinue) { $cmd = 'ruff check .' } }
+if (-not (Test-Path -LiteralPath $set)) { exit 0 }
+$said = @(Get-Content -LiteralPath $set -Encoding UTF8)
+if ($said.Count -lt 4) { exit 0 }
+# The same folder may be written another way.
+function Get-Real($p) {
+  $p = ([string]$p -replace '^\\\\\?\\UNC\\', '\\') -replace '^\\\\\?\\', ''
+  try { return (Resolve-Path -LiteralPath $p -ErrorAction Stop).ProviderPath.TrimEnd('\') } catch { return '' }
+}
+$here = Get-Real $cwd
+if (-not $here -or $here -ne (Get-Real $said[0])) { exit 0 }
+$cwd = $said[0]
+if ($said[1] -ne 'run') { Write-Last 'none' '' ''; exit 0 }
+if (-not (Test-Path -LiteralPath (Join-Path $hooksDir 'your-own-ai-checks.worked'))) { exit 0 }
+$cmd = $said[2]
+$limit = [int]$said[3]
 if (-not $cmd) { Write-Last 'none' '' ''; exit 0 }
 $safeSid = ($sid -replace '[^A-Za-z0-9]', '_')
 $roundsFile = Join-Path $hooksDir ".checks-rounds-$safeSid"
@@ -221,19 +218,45 @@ fn yes() -> bool {
     true
 }
 
-/// The hand-over file's text. Nothing chosen is "on, with what is found".
+impl Choice {
+    /// Nothing chosen is "on, with what is found".
+    fn of(kept: Option<serde_json::Value>) -> Self {
+        kept.and_then(|v| serde_json::from_value(v).ok()).unwrap_or(Choice { on: true, command: None })
+    }
+
+    /// The person's own command.
+    fn own(&self) -> Option<&str> {
+        self.command.as_deref().map(str::trim).filter(|c| !c.is_empty())
+    }
+}
+
+/// The command found in the folder that the person is still to be asked
+/// about. `said`: their answer on this computer.
+pub(crate) fn to_ask(choice: Option<serde_json::Value>, said: Option<bool>, found: Option<String>) -> Option<String> {
+    let choice = Choice::of(choice);
+    found.filter(|_| said.is_none() && choice.on && choice.own().is_none())
+}
+
+/// Is this choice "run the one that was found"?
+pub(crate) fn takes_found(choice: &serde_json::Value) -> bool {
+    let choice = Choice::of(Some(choice.clone()));
+    choice.on && choice.own().is_none()
+}
+
+/// The hand-over file's text. `found`: the command found, if it was agreed to.
 fn set_text(folder: &str, choice: &Choice, found: Option<&str>) -> String {
-    let own = choice.command.as_deref().map(str::trim).filter(|c| !c.is_empty());
+    let own = choice.own();
     let command = own.or(found).unwrap_or("").replace(['\r', '\n'], " ");
     let run = choice.on && !command.is_empty();
     format!("{folder}\n{}\n{command}\n{}\n", if run { "run" } else { "off" }, if own.is_some() { OWN_LIMIT_SECS } else { FOUND_LIMIT_SECS })
 }
 
 /// Say what the open project's check is. Called as its session starts and
-/// when the person changes the choice.
-pub(crate) fn hand_over(app: &AppHandle, folder: &str, choice: Option<serde_json::Value>) -> Result<(), String> {
-    let choice = choice.and_then(|v| serde_json::from_value::<Choice>(v).ok()).unwrap_or(Choice { on: true, command: None });
-    let text = set_text(folder, &choice, found_in(std::path::Path::new(folder)).as_deref());
+/// when the person changes the choice. `agreed`: they said yes, on this
+/// computer, to running what is found.
+pub(crate) fn hand_over(app: &AppHandle, folder: &str, choice: Option<serde_json::Value>, agreed: bool) -> Result<(), String> {
+    let found = if agreed { found_in(std::path::Path::new(folder)) } else { None };
+    let text = set_text(folder, &Choice::of(choice), found.as_deref());
     let path = hooks_dir(app)?.join(SET_FILE);
     flowsta_hc_lines::files::write_atomic_private(&path, text.as_bytes()).map_err(|e| format!("the check could not be handed over: {e}"))
 }
@@ -248,12 +271,13 @@ pub(crate) fn taken_back(app: &AppHandle) {
 
 static WORKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// A new turn starts: it has done nothing yet.
+/// A new turn starts: it has done nothing yet, and has no result.
 pub(crate) fn turn_began(app: &AppHandle) {
     WORKED.store(false, std::sync::atomic::Ordering::SeqCst);
     *CAN_CHANGE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if let Ok(dir) = hooks_dir(app) {
         let _ = std::fs::remove_file(dir.join(WORKED_FILE));
+        let _ = std::fs::remove_file(dir.join(LAST_JSON));
     }
 }
 
@@ -377,6 +401,21 @@ mod tests {
         assert_eq!(serde_json::from_str::<Choice>("{}").unwrap(), on, "nothing said is on, with what is found");
     }
 
+    #[test]
+    fn a_found_check_is_asked_about_once_and_the_persons_own_never() {
+        use serde_json::json;
+        let found = || Some("npm run check".to_string());
+        assert_eq!(to_ask(None, None, found()), found());
+        assert_eq!(to_ask(Some(json!({ "on": true })), None, found()), found(), "turned on on another device, not here");
+        for said in [true, false] {
+            assert_eq!(to_ask(None, Some(said), found()), None);
+        }
+        assert_eq!(to_ask(Some(json!({ "on": false })), None, found()), None, "it is off");
+        assert_eq!(to_ask(Some(json!({ "on": true, "command": "npm test" })), None, found()), None);
+        assert_eq!(to_ask(None, None, None), None);
+        assert!(takes_found(&json!({ "on": true })) && !takes_found(&json!({ "on": false })) && !takes_found(&json!({ "on": true, "command": "x" })));
+    }
+
     /// The messages as the helper sends them: the first names no kind.
     #[test]
     fn only_a_finished_edit_or_command_is_work() {
@@ -416,11 +455,27 @@ mod tests {
         };
         let told = |command: &str, limit: u32| std::fs::write(hooks.join(SET_FILE), format!("{folder}\nrun\n{command}\n{limit}\n")).unwrap();
 
+        // Nothing was handed over: what the folder has is not run.
+        std::fs::write(project.join("package.json"), br#"{"scripts":{"check":"touch ran"}}"#).unwrap();
+        std::fs::write(hooks.join(WORKED_FILE), b"").unwrap();
+        assert!(matches!(run(false), (0, _, None)), "nobody agreed to it");
+        std::fs::write(hooks.join(SET_FILE), format!("{}\nrun\ntouch ran\n5\n", d.to_string_lossy())).unwrap();
+        assert!(matches!(run(false), (0, _, None)) && !project.join("ran").exists() && !d.join("ran").exists(), "said for another folder");
+        std::fs::remove_file(hooks.join(WORKED_FILE)).unwrap();
+
         told("touch ran", 5);
         assert!(matches!(run(false), (0, _, None)) && !project.join("ran").exists(), "nothing was changed, nothing is checked");
         std::fs::write(hooks.join(WORKED_FILE), b"").unwrap();
         let (code, _, last) = run(false);
         assert!(code == 0 && project.join("ran").exists() && last.unwrap().status == "passed");
+
+        // The same folder by another way to it: still its check, and the
+        // result carries the folder as the app knows it.
+        let link = d.join("link");
+        std::os::unix::fs::symlink(&project, &link).unwrap();
+        let by_link = link.to_string_lossy().into_owned();
+        std::fs::write(hooks.join(SET_FILE), format!("{by_link}\nrun\ntrue\n5\n")).unwrap();
+        assert_eq!(run(false).2.unwrap().folder, by_link);
 
         told("echo it is broken; exit 3", 5);
         for (active, code) in [(false, 2), (true, 2), (true, 0)] {

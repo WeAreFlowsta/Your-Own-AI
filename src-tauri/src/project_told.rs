@@ -1,4 +1,5 @@
-//! What the open project session has been told of the project instructions.
+//! What the open project session has been told of the project instructions,
+//! and of its own changes that the person undid.
 //!
 //! The helper reads the instruction files once, as its session starts.
 //! What a person changes after that (on the instructions page, from the
@@ -7,8 +8,12 @@
 //! last told, and what differs goes in front of the prompt, once. When the
 //! session condenses itself it goes back to the text it started with, so
 //! what changed since is told again.
+//!
+//! An undo happens beside the session, which goes on believing its changes
+//! are there: asked for one again it would answer that it is done. So the
+//! next prompt says it, once.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -28,6 +33,9 @@ struct Session {
     /// What the session was last told.
     last: Texts,
     condensed: bool,
+    /// Changes of its own were undone and it does not know it yet; the
+    /// files that are as they were, where that is known.
+    undone: Option<BTreeSet<String>>,
     /// Every single instruction in them, for telling a rule that is in a
     /// file already from one that is not.
     lines: HashSet<String>,
@@ -62,7 +70,7 @@ fn read_copy(copy: &Path, project: &str) -> Texts {
 pub(crate) fn session_began(folder: Option<&str>, copy: Option<&Path>) {
     let next = folder.map(|folder| {
         let start = copy.map_or_else(|| read(folder), |copy| read_copy(copy, folder));
-        Session { folder: folder.to_string(), project: crate::project_identity::identity_without_writing(Path::new(folder)), lines: lines_in(&start), last: start.clone(), start, condensed: false }
+        Session { folder: folder.to_string(), project: crate::project_identity::identity_without_writing(Path::new(folder)), lines: lines_in(&start), last: start.clone(), start, condensed: false, undone: None }
     });
     *open() = next;
 }
@@ -74,10 +82,19 @@ pub(crate) fn session_condensed() {
     }
 }
 
+/// The person undid a turn. `files`: those that are as they were before it.
+pub(crate) fn undone(files: impl IntoIterator<Item = String>) {
+    if let Some(s) = open().as_mut() {
+        s.undone.get_or_insert_default().extend(files);
+    }
+}
+
 /// What to put in front of the next prompt, and the files as they are now
 /// (handed back to `told` once the prompt is with the session).
 pub(crate) struct News {
     pub note: Option<String>,
+    /// In a few words, for the app's log.
+    pub about: &'static str,
     now: Texts,
 }
 
@@ -87,14 +104,22 @@ pub(crate) fn news() -> Option<News> {
     let mut guard = open();
     let s = guard.as_mut().filter(|s| s.folder == folder)?;
     s.lines = lines_in(&now);
-    let note = note_of(if s.condensed { &s.start } else { &s.last }, &now);
-    Some(News { note, now })
+    let back = s.undone.as_ref().map(undone_note);
+    let changed = note_of(if s.condensed { &s.start } else { &s.last }, &now);
+    let about = match (&back, &changed) {
+        (Some(_), None) => "work was undone since the last message",
+        (Some(_), Some(_)) => "work was undone, and the instructions changed since the session was told of them",
+        _ => "the instructions changed since the session was told of them",
+    };
+    let note: String = [back, changed].into_iter().flatten().collect();
+    Some(News { note: (!note.is_empty()).then_some(note), about, now })
 }
 
 pub(crate) fn told(news: News) {
     if let Some(s) = open().as_mut() {
         s.last = news.now;
         s.condensed = false;
+        s.undone = None;
     }
 }
 
@@ -107,6 +132,19 @@ pub(crate) fn given() -> Vec<(String, String)> {
 /// file? Then it is not given a second time from memory.
 pub(crate) fn in_a_file(project: &str, rule: &str) -> bool {
     open().as_ref().is_some_and(|s| s.project == project && s.lines.contains(&crate::project_instructions::plain(rule)))
+}
+
+/// More than this are not named one by one.
+const UNDONE_NAMED: usize = 20;
+
+fn undone_note(files: &BTreeSet<String>) -> String {
+    let named: Vec<&str> = files.iter().take(UNDONE_NAMED).map(String::as_str).collect();
+    let which = match files.len() {
+        0 => String::new(),
+        n if n > UNDONE_NAMED => format!(" These are as they were before, or gone if you had made them: {}, and {} more.", named.join(", "), n - UNDONE_NAMED),
+        _ => format!(" These are as they were before, or gone if you had made them: {}.", named.join(", ")),
+    };
+    format!("<changes_undone>\nThe person undid changes you made earlier, so they are not in the files now.{which} Make them again only when you are asked to, and read a file before you rely on what you remember of it.\n</changes_undone>\n\n")
 }
 
 fn note_of(known: &Texts, now: &Texts) -> Option<String> {
@@ -220,7 +258,17 @@ mod tests {
         session_condensed();
         assert!(news().unwrap().note.is_none());
 
+        // An undo is said once too, with the files that were put back.
+        undone([]);
+        undone(["a.txt".to_string()]);
+        let back = news().unwrap();
+        assert!(back.note.as_ref().is_some_and(|n| n.contains("undid changes you made") && n.contains(": a.txt.") && !n.contains("instructions")), "{:?}", back.note);
+        drop(back);
+        told(news().unwrap());
+        assert!(news().unwrap().note.is_none());
+
         session_began(None, None);
+        undone(["a.txt".to_string()]);
         assert!(news().is_none() && !in_a_file(&project, "Use tabs."));
         let _ = std::fs::remove_dir_all(&d);
     }

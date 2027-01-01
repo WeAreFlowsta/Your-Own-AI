@@ -7,6 +7,7 @@
 // they are beneath, and one button chooses another folder. Needs the
 // Build helper on this machine (skipped otherwise) and a model.
 import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { invoke, invokeLong, waitForChat, ask, lastReply, resetAiModels, shot } from "./_helpers";
@@ -54,6 +55,8 @@ describe("the project in the header and its menu", () => {
     haveHelper = await invoke<boolean>("path_is_file", { path: HELPER }).catch(() => false);
     if (!haveHelper) return;
     mkdirSync(FOLDER, { recursive: true });
+    // A project of its own: else it is part of this repo, and so is the helper's folder in the test's home.
+    execFileSync("git", ["init", "-q", FOLDER]);
     writeFileSync(resolve(FOLDER, "README.md"), "# Harbor notes\n\nThe ferry leaves the harbor at dawn.\n");
     await browser.execute((p: string) => localStorage.setItem("build-binary-path", p), HELPER);
     const loaded = await invoke<string | null>("get_current_model");

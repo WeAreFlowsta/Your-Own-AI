@@ -82,6 +82,9 @@ pub(crate) struct Here {
     /// What the project brings along that the person was asked about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brings: Option<crate::project_brings::Answered>,
+    /// May the check found in the folder run? None: not asked yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<bool>,
     /// Kept as read: a newer version's choices survive this one.
     #[serde(flatten)]
     pub more: BTreeMap<String, Value>,
@@ -179,6 +182,29 @@ pub(crate) fn set_answered(app: &tauri::AppHandle, folder: &str, answer: crate::
     change_here(&path, &key, |all| all.entry(folder_key(folder)).or_default().brings = Some(answer))
 }
 
+fn check_said(app: &tauri::AppHandle, folder: &str) -> Result<Option<bool>, String> {
+    let (path, key) = here_at(app)?;
+    Ok(read_here(&path, &key)?.remove(&folder_key(folder)).and_then(|h| h.check))
+}
+
+fn set_check_said(app: &tauri::AppHandle, folder: &str, yes: bool) -> Result<(), String> {
+    let (path, key) = here_at(app)?;
+    change_here(&path, &key, |all| all.entry(folder_key(folder)).or_default().check = Some(yes))
+}
+
+/// The check found in the folder that the person is still to be asked about.
+pub(crate) async fn check_to_ask(app: &tauri::AppHandle, folder: &str) -> Result<Option<String>, String> {
+    let (app, folder) = (app.clone(), folder.to_string());
+    tokio::task::spawn_blocking(move || {
+        let at = Path::new(&folder);
+        let Some(found) = crate::checks::found_in(at) else { return Ok(None) };
+        let id = crate::project_identity::identity_without_writing(at);
+        Ok(crate::checks::to_ask(chosen(&app, &id, "check"), check_said(&app, &folder)?, Some(found)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 pub(crate) fn change_seen(app: &tauri::AppHandle, folder: &str, change: impl FnOnce(&mut crate::project_seen::Seen)) -> Result<(), String> {
     let (path, key) = here_at(app)?;
     change_here(&path, &key, |all| {
@@ -204,6 +230,8 @@ pub struct ProjectSetup {
     level: Option<String>,
     /// The check the app finds in the folder by itself.
     check_found: Option<String>,
+    /// The person agreed, on this computer, that it runs.
+    check_agreed: bool,
     /// Why no copy of it can be made to work on, when that is so.
     copy_why_not: Option<&'static str>,
 }
@@ -221,13 +249,15 @@ pub async fn project_setup(app: tauri::AppHandle, folder: String, fresh: bool) -
     .await
     .map_err(|e| e.to_string())?;
     let (path, key) = here_at(&app)?;
+    let here = read_here(&path, &key)?.remove(&folder_key(&folder)).unwrap_or_default();
     let rows = if fresh { crate::memory_rows::read_scope(&app, SCOPE).await? } else { crate::memory_rows::read_cache(&app, &key, SCOPE) };
     Ok(ProjectSetup {
         name: Path::new(&folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.clone()),
         // Before its first commit too, when git has no id for it yet.
         git: crate::project_instructions::in_git(Path::new(&folder)),
         choices: choices_of(&rows).remove(&id).unwrap_or_default(),
-        level: read_here(&path, &key)?.remove(&folder_key(&folder)).and_then(|h| h.level),
+        level: here.level,
+        check_agreed: here.check == Some(true),
         check_found: crate::checks::found_in(Path::new(&folder)),
         copy_why_not,
         id,
@@ -235,21 +265,21 @@ pub async fn project_setup(app: tauri::AppHandle, folder: String, fresh: bool) -
 }
 
 /// Save one choice for a project; no value takes it back. False: it is
-/// saved, but the open session could not be told.
+/// saved, but the open session could not be told. `folder`: where the
+/// person chose it on this computer.
 #[tauri::command]
-pub async fn set_project_choice(app: tauri::AppHandle, project: String, choice: String, value: Option<Value>) -> Result<bool, String> {
+pub async fn set_project_choice(app: tauri::AppHandle, project: String, choice: String, value: Option<Value>, folder: Option<String>) -> Result<bool, String> {
     if project.is_empty() || !CHOICES.contains(&choice.as_str()) {
         return Err(format!("there is no project setting called {choice}"));
     }
+    let takes_found = choice == "check" && value.as_ref().is_some_and(crate::checks::takes_found);
     crate::memory_rows::save_and_cache(&app, row_of(&project, &choice, value, crate::memory_rows::now_ms())).await?;
-    // The open session goes by it from its next turn.
     if choice == "check" {
-        use tauri::Manager;
-        // In a copy of the project the check runs in the copy.
-        let open = app.state::<crate::agent_bridge::AgentBridgeState>().work_folder().await;
-        if let Some(folder) = open.filter(|f| crate::project_identity::identity_without_writing(Path::new(f)) == project) {
-            hand_over_check(&app, &folder).await;
+        // They turned on the one that is filled in: that is their yes.
+        if let Some(folder) = folder.filter(|f| takes_found && crate::checks::found_in(Path::new(f)).is_some()) {
+            set_check_said(&app, &folder, true)?;
         }
+        check_to_open_session(&app, &project).await;
     }
     if choice == "ask" {
         use tauri::Manager;
@@ -263,6 +293,25 @@ pub async fn set_project_choice(app: tauri::AppHandle, project: String, choice: 
         }
     }
     Ok(true)
+}
+
+/// The open session goes by it from its next turn, when it is this project's.
+async fn check_to_open_session(app: &tauri::AppHandle, project: &str) {
+    use tauri::Manager;
+    let state = app.state::<crate::agent_bridge::AgentBridgeState>();
+    let Some(folder) = state.open_folder().await.filter(|f| crate::project_identity::identity_without_writing(Path::new(f)) == project) else { return };
+    // In a copy of the project the check runs in the copy.
+    let work = state.copy_folder().await.unwrap_or_else(|| folder.clone());
+    hand_over_check(app, &folder, &work).await;
+}
+
+/// The person's answer about the check found in the folder.
+#[tauri::command]
+pub async fn answer_found_check(app: tauri::AppHandle, folder: String, on: bool) -> Result<(), String> {
+    set_check_said(&app, &folder, on)?;
+    log::info!("[checks] the check found in this project {}", if on { "may run" } else { "stays off" });
+    check_to_open_session(&app, &crate::project_identity::identity_without_writing(Path::new(&folder))).await;
+    Ok(())
 }
 
 /// One choice as this device last read it.
@@ -322,12 +371,18 @@ pub(crate) fn keep_asks_current(app: &tauri::AppHandle, folder: &str) {
     });
 }
 
-/// Tell the helper's check what this project's is.
-pub(crate) async fn hand_over_check(app: &tauri::AppHandle, folder: &str) {
-    let (app, folder) = (app.clone(), folder.to_string());
+/// Tell the helper's check what this project's is. `work`: where the
+/// session works, the project's folder or a copy of it.
+pub(crate) async fn hand_over_check(app: &tauri::AppHandle, folder: &str, work: &str) {
+    let (app, folder, work) = (app.clone(), folder.to_string(), work.to_string());
     let done = tokio::task::spawn_blocking(move || {
         let id = crate::project_identity::identity_without_writing(Path::new(&folder));
-        crate::checks::hand_over(&app, &folder, chosen(&app, &id, "check"))
+        // An answer that cannot be read is none.
+        let agreed = check_said(&app, &folder).unwrap_or_else(|e| {
+            log::warn!("[checks] {e}");
+            None
+        });
+        crate::checks::hand_over(&app, &work, chosen(&app, &id, "check"), agreed == Some(true))
     })
     .await;
     if let Ok(Err(e)) = done {

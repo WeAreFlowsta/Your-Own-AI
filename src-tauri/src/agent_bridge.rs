@@ -958,7 +958,7 @@ pub async fn start_build_agent(
     state.asks_all.store(false, Ordering::SeqCst);
     if !is_app_workspace(&app_handle, &cwd) {
         *state.binary.lock().await = binary.clone();
-        crate::project_setup::hand_over_check(&app_handle, &work).await;
+        crate::project_setup::hand_over_check(&app_handle, &cwd, &work).await;
         // A helper that cannot hold "Always ask me before" asks about everything instead.
         match crate::project_setup::hand_over_asks(&app_handle, &binary, &cwd, copy.as_ref().map(|_| work.as_str())).await {
             Ok(brings) => crate::project_brings::before_session(&app_handle, &binary, &cwd, brings)
@@ -1817,12 +1817,12 @@ pub async fn send_agent_prompt(
     }
     crate::checks::turn_began(&app);
     crate::project_turn::turn_began().await;
-    // Project instructions changed since this session was told of them go in
-    // front; a command for the helper itself goes alone.
+    // Project instructions changed since this session was told of them, and
+    // an undo it does not know of, go in front; a command for the helper itself goes alone.
     let news = if text.trim() == "/compact" { None } else { tauri::async_runtime::spawn_blocking(crate::project_told::news).await.ok().flatten() };
-    let text = match news.as_ref().and_then(|n| n.note.as_ref()) {
-        Some(note) => {
-            log::info!("[instructions] changed since the session was told of them: {} chars go with this prompt", note.chars().count());
+    let text = match news.as_ref().and_then(|n| n.note.as_ref().map(|note| (note, n.about))) {
+        Some((note, about)) => {
+            log::info!("[agent] {about}: {} chars go with this prompt", note.chars().count());
             format!("{note}{text}")
         }
         None => text,
@@ -1937,6 +1937,9 @@ pub async fn agent_undo_turn(state: State<'_, AgentBridgeState>, prompt_index: u
         "These changes could not be undone.".to_string()
     })?;
     log::info!("[agent] undo turn {prompt_index}: {n} change(s) reverted");
+    if n > 0 {
+        crate::project_told::undone([]);
+    }
     Ok(n)
 }
 

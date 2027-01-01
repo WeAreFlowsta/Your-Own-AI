@@ -793,6 +793,7 @@ pub fn run() {
             project_overview::project_overview,
             project_setup::project_setup,
             project_setup::set_project_choice,
+            project_setup::answer_found_check,
             project_setup::project_level,
             project_setup::projects_elsewhere,
             project_setup::set_project_level,

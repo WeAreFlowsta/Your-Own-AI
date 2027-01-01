@@ -4,6 +4,9 @@
 //! The helper keeps the yes; that the person was asked, and about what, is
 //! kept on this computer (`projects-here.enc`). Something of another kind
 //! that came since is asked about before it is used.
+//!
+//! The check found in the folder (`checks.rs`) starts a program of the
+//! project too: it is part of the same question, with an answer of its own.
 
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -27,12 +30,17 @@ pub struct Shown {
     used: bool,
     /// The person has not been asked about all of these.
     ask: bool,
+    /// The check found in the folder, when they have not been asked about it.
+    check: Option<String>,
 }
 
-fn shown(brings: Option<Brings>, answered: Option<&Answered>) -> Option<Shown> {
-    let b = brings.filter(|b| !b.kinds.is_empty())?;
+fn shown(brings: Option<Brings>, answered: Option<&Answered>, check: Option<String>) -> Option<Shown> {
+    let b = brings.unwrap_or_default();
+    if b.kinds.is_empty() {
+        return check.map(|c| Shown { kinds: Vec::new(), used: false, ask: false, check: Some(c) });
+    }
     let ask = answered.is_none_or(|a| b.kinds.iter().any(|k| !a.kinds.contains(k)));
-    Some(Shown { used: b.used && !ask, ask, kinds: b.kinds })
+    Some(Shown { used: b.used && !ask, ask, kinds: b.kinds, check })
 }
 
 /// Before a session starts: what was not asked about is left out of it.
@@ -45,7 +53,7 @@ pub(crate) async fn before_session(app: &AppHandle, binary: &str, folder: &str, 
         log::warn!("[projects] {e}");
         None
     });
-    if shown(brings, answered.as_ref()).is_none_or(|s| s.ask) {
+    if shown(brings, answered.as_ref(), None).is_none_or(|s| s.ask) {
         crate::project_asks::about_folder(app, binary, folder, "leave-out-folder").await?;
         log::info!("[projects] this project brings something new along: it is left out until the person answers");
     }
@@ -60,10 +68,11 @@ pub async fn project_brings(app: AppHandle, binary: String, folder: String) -> R
         Ok(b) => b,
         Err(e) => {
             log::info!("[projects] what the project brings along is not known: {e}");
-            return Ok(None);
+            None
         }
     };
-    Ok(shown(brings, crate::project_setup::answered(&app, &folder)?.as_ref()))
+    let check = crate::project_setup::check_to_ask(&app, &folder).await?;
+    Ok(shown(brings, crate::project_setup::answered(&app, &folder)?.as_ref(), check))
 }
 
 /// The person's answer. It goes from the next session on.
@@ -83,7 +92,8 @@ pub async fn set_project_brings(app: AppHandle, binary: String, folder: String, 
         return Err(e);
     }
     log::info!("[projects] what this project brings along is {}: {}", if on { "used" } else { "left out" }, now.kinds.join(", "));
-    Ok(shown(Some(now.clone()), Some(&Answered { kinds: now.kinds })))
+    let check = crate::project_setup::check_to_ask(&app, &folder).await?;
+    Ok(shown(Some(now.clone()), Some(&Answered { kinds: now.kinds }), check))
 }
 
 #[cfg(test)]
@@ -95,15 +105,27 @@ mod tests {
         let of = |kinds: &[&str]| kinds.iter().map(|k| k.to_string()).collect::<Vec<_>>();
         let brings = |kinds: &[&str], used| Some(Brings { kinds: of(kinds), used });
         let said = |kinds: &[&str]| Answered { kinds: of(kinds) };
-        assert_eq!(shown(None, None), None, "a helper from before this");
-        assert_eq!(shown(brings(&[], false), None), None, "nothing that needs an answer");
-        assert!(shown(brings(&["mcp"], false), None).unwrap().ask);
-        let no = shown(brings(&["mcp"], false), Some(&said(&["mcp"]))).unwrap();
+        assert_eq!(shown(None, None, None), None, "a helper from before this");
+        assert_eq!(shown(brings(&[], false), None, None), None, "nothing that needs an answer");
+        assert!(shown(brings(&["mcp"], false), None, None).unwrap().ask);
+        let no = shown(brings(&["mcp"], false), Some(&said(&["mcp"])), None).unwrap();
         assert!(!no.ask && !no.used);
-        assert!(shown(brings(&["mcp"], true), Some(&said(&["mcp", "hooks"]))).unwrap().used, "less than before is no question");
-        let more = shown(brings(&["mcp", "hooks"], true), Some(&said(&["mcp"]))).unwrap();
+        assert!(shown(brings(&["mcp"], true), Some(&said(&["mcp", "hooks"])), None).unwrap().used, "less than before is no question");
+        let more = shown(brings(&["mcp", "hooks"], true), Some(&said(&["mcp"])), None).unwrap();
         assert!(more.ask && !more.used);
         // Used, and nobody was ever asked.
-        assert!(shown(brings(&["mcp"], true), None).unwrap().ask);
+        assert!(shown(brings(&["mcp"], true), None, None).unwrap().ask);
+    }
+    #[test]
+    fn the_check_found_is_asked_about_with_or_without_the_rest() {
+        let check = || Some("npm run check".to_string());
+        let only = shown(None, None, check()).unwrap();
+        assert!(!only.ask && only.kinds.is_empty() && only.check == check(), "a helper from before this has the question too");
+        let kinds = vec!["mcp".to_string()];
+        let both = shown(Some(Brings { kinds: kinds.clone(), used: false }), None, check()).unwrap();
+        assert!(both.ask && both.check == check());
+        // A check that came later says nothing about what was answered.
+        let later = shown(Some(Brings { kinds: kinds.clone(), used: true }), Some(&Answered { kinds }), check()).unwrap();
+        assert!(!later.ask && later.used && later.check == check());
     }
 }

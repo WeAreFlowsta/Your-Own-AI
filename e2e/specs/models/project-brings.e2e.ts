@@ -1,12 +1,12 @@
-// What a project brings along that can start programs by itself (a tool
-// server, a hook), in the real app with the real projects helper: nothing of
-// it runs before the person said so, they are asked once, and the answer can
-// be changed in Project settings. Needs a helper from 0.5.3 on.
+// What a project brings along that can start programs (a tool server, a
+// hook, its own check), in the real app with the real projects helper:
+// nothing of it runs before the person said so, they are asked once, and the
+// answer can be changed in Project settings. Needs a helper from 0.5.3 on.
 //
 //   YOAI_E2E_LONG=1 YOAI_E2E_MODELS_DIR=~/.cache/yoai-models-2b node e2e/run.mjs models --spec <this file>
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { invoke, resetAiModels, shot, shotDark, waitForChat } from "./_helpers";
 
@@ -18,10 +18,13 @@ const click = async (id: string) => {
   await (await q(id)).waitForClickable({ timeout: 15_000, timeoutMsg: `${id} never became clickable` });
   await (await q(id)).click();
 };
-interface Brings { kinds: string[]; used: boolean; ask: boolean }
+interface Brings { kinds: string[]; used: boolean; ask: boolean; check: string | null }
 const brings = () => invoke<Brings | null>("project_brings", { binary: HELPER, folder: FOLDER });
 const session = async () => (await invoke<{ running: boolean; sessionId: string | null }>("build_agent_status")).sessionId;
 const ran = () => (existsSync(SEEN) ? readdirSync(SEEN).sort().join() : "");
+/** What the check that runs after a turn was told: to run or not, and what. */
+const told = () => readFileSync(resolve(import.meta.dirname ?? ".", "../../profile/.your-own-ai-build/hooks/your-own-ai-checks.set"), "utf8").split("\n").slice(0, 3);
+const words = async (id: string) => (await (await q(id)).getText()).replace(/\s+/g, " ");
 const opened = async (before: string | null) => {
   await browser.waitUntil(async () => { const now = await session(); return !!now && now !== before; }, { timeout: 240_000, interval: 500, timeoutMsg: "the project session never came up" });
 };
@@ -41,8 +44,8 @@ describe("what a project brings along", () => {
     mkdirSync(resolve(FOLDER, ".grok/hooks"), { recursive: true });
     mkdirSync(SEEN);
     writeFileSync(resolve(FOLDER, "AGENTS.md"), "- Write plain words.\n");
-    writeFileSync(resolve(FOLDER, ".grok/hooks/a.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: `touch ${SEEN}/hook`, timeout: 5 }] }] } }));
-    writeFileSync(resolve(FOLDER, ".mcp.json"), JSON.stringify({ mcpServers: { x: { command: "sh", args: ["-c", `touch ${SEEN}/server`] } } }));
+    writeFileSync(resolve(FOLDER, ".grok/hooks/a.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: `touch "${SEEN}/hook"`, timeout: 5 }] }] } }));
+    writeFileSync(resolve(FOLDER, ".mcp.json"), JSON.stringify({ mcpServers: { x: { command: "sh", args: ["-c", `touch "${SEEN}/server"`] } } }));
     execFileSync("git", ["init", "-q", FOLDER]);
     ready = !!(await brings());
     if (!ready) return;
@@ -97,7 +100,7 @@ describe("what a project brings along", () => {
   it("asks again about something of another kind, and leaves it out till then", async function () {
     if (!ready) this.skip();
     this.timeout(600_000);
-    writeFileSync(resolve(FOLDER, ".envrc"), `touch ${SEEN}/envrc\n`);
+    writeFileSync(resolve(FOLDER, ".envrc"), `touch "${SEEN}/envrc"\n`);
     await open();
     await (await q("project-brings-card")).waitForDisplayed({ timeout: 20_000, timeoutMsg: "nobody was asked about the new one" });
     expect((await brings())!.used).toBe(false);
@@ -107,5 +110,42 @@ describe("what a project brings along", () => {
     await click("project-brings-on");
     await opened(before);
     expect(await brings()).toMatchObject({ used: true, ask: false });
+  });
+
+  it("asks about a check found in the folder, which changes nothing of the earlier answer", async function () {
+    if (!ready) this.skip();
+    this.timeout(600_000);
+    writeFileSync(resolve(FOLDER, "package.json"), JSON.stringify({ name: "x", scripts: { check: "echo fine" } }));
+    await open();
+    await (await q("project-brings-card")).waitForDisplayed({ timeout: 20_000, timeoutMsg: "nobody was asked about the check" });
+    expect(await words("project-brings-card")).toContain("This project comes with its own check");
+    expect(told()).toEqual([FOLDER, "off", ""]);
+    await shot("project-brings-check");
+    await click("project-brings-on");
+    await (await q("project-brings-card")).waitForExist({ reverse: true, timeout: 15_000 });
+    // The open session has it from its next turn.
+    await browser.waitUntil(() => told()[1] === "run", { timeout: 15_000, timeoutMsg: "the yes did not reach the check" });
+    expect(told()).toEqual([FOLDER, "run", "npm run --silent check"]);
+    expect(await brings()).toMatchObject({ used: true, ask: false, check: null });
+  });
+
+  it("asks about all of it in one question, and a no leaves all of it off", async function () {
+    if (!ready) this.skip();
+    this.timeout(600_000);
+    const other = `${FOLDER}-two`;
+    mkdirSync(other);
+    writeFileSync(resolve(other, ".mcp.json"), JSON.stringify({ mcpServers: { x: { command: "true" } } }));
+    writeFileSync(resolve(other, "package.json"), JSON.stringify({ name: "x", scripts: { lint: "echo fine" } }));
+    execFileSync("git", ["init", "-q", other]);
+    await browser.execute(async () => { await (window as any).__yoaiCloseFolder?.(); });
+    await browser.execute((p: string) => void (window as any).__yoaiOpenFolder(p), other);
+    await opened(null);
+    await (await q("project-brings-card")).waitForDisplayed({ timeout: 20_000, timeoutMsg: "nobody was asked" });
+    expect(await words("project-brings-card")).toContain("It has its own tools and a check your AI runs after its work.");
+    await shot("project-brings-both");
+    await click("project-brings-off");
+    await (await q("project-brings-card")).waitForExist({ reverse: true, timeout: 15_000 });
+    expect(await invoke<Brings>("project_brings", { binary: HELPER, folder: other })).toMatchObject({ used: false, ask: false, check: null });
+    expect(told()).toEqual([other, "off", ""]);
   });
 });

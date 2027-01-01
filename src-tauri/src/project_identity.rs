@@ -69,7 +69,15 @@ pub fn identity_without_writing(folder: &Path) -> String {
     format!("path:{}", path_hash(folder))
 }
 
+/// One at a time: a new folder is asked about from several sides at once,
+/// and each making an id of its own would leave what was kept under all but
+/// the last of them behind.
 fn read_or_make_id_file(folder: &Path) -> Option<String> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    if let Some(id) = read_id_file(folder) {
+        return Some(id);
+    }
+    let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(id) = read_id_file(folder) {
         return Some(id);
     }
@@ -88,7 +96,13 @@ fn write_id_file(folder: &Path, id: &str) -> Option<String> {
         "id": id,
         "made_at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
     });
-    std::fs::write(&path, serde_json::to_string_pretty(&body).ok()?).ok()?;
+    // Whole or not at all: half a file reads as a folder without an id.
+    let new = dir.join(format!("{ID_FILE}.{}", std::process::id()));
+    let done = std::fs::write(&new, serde_json::to_string_pretty(&body).ok()?).and_then(|()| std::fs::rename(&new, &path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&new);
+        return None;
+    }
     Some(id.to_string())
 }
 
@@ -128,6 +142,21 @@ pub fn project_identity_for(folder: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_folder_asked_about_from_many_sides_at_once_gets_one_id() {
+        for _ in 0..20 {
+            let folder = tempfile::tempdir().unwrap();
+            let start = std::sync::Barrier::new(8);
+            let ids: std::collections::HashSet<String> = std::thread::scope(|s| {
+                let asks: Vec<_> = (0..8).map(|_| s.spawn(|| { start.wait(); project_identity(folder.path()) })).collect();
+                asks.into_iter().map(|a| a.join().unwrap()).collect()
+            });
+            assert_eq!(ids.len(), 1, "{ids:?}");
+            assert_eq!(ids.into_iter().next().unwrap(), identity_without_writing(folder.path()));
+            assert_eq!(std::fs::read_dir(folder.path().join(ID_FILE_DIR)).unwrap().count(), 1, "nothing is left beside it");
+        }
+    }
 
     #[test]
     fn a_chosen_folder_is_the_project_only_when_nothing_says_otherwise() {
