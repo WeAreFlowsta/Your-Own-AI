@@ -202,4 +202,35 @@ describe("work on a copy", () => {
     expect(git("for-each-ref", "refs/your-own-ai").trim()).toBe("");
     await (await $('[data-testid="copy-card"]')).waitForExist({ reverse: true, timeout: 15_000 });
   });
+
+  it("runs the project's own check in the copy, and lists a copy that was left", async function () {
+    if (!ready) this.skip();
+    this.timeout(1_200_000);
+    const { id: project } = await invoke<{ id: string }>("project_setup", { folder: FOLDER, fresh: false });
+    await invoke("set_project_choice", { project, choice: "check", value: { on: true, command: "echo checked >> checked.txt" } });
+    await click("new-chat");
+    await up("the project did not open again");
+    await turn("Create a file named hello.txt in this folder with the one word: hi");
+    const s = await up("no session in a copy", (x) => !!x.copy);
+    expect(s.copy!.id).not.toBe(copy.id);
+    copy = s.copy!;
+    const there = (n: string) => existsSync(resolve(copy.folder, n));
+    if (!there("hello.txt")) throw new Error("the model did not write the file in the copy");
+    expect(there("checked.txt")).toBe(true);
+    expect(existsSync(at("hello.txt"))).toBe(false);
+    expect(existsSync(at("checked.txt"))).toBe(false);
+    await click("new-chat");
+    await up("the new conversation is still in the copy", (x) => !x.copy);
+    await click("project-pill-name");
+    await click("open-project-settings");
+    const left = await $('[data-testid="project-copy-left"]');
+    await left.waitForDisplayed({ timeout: 20_000, timeoutMsg: "the copy that was left is not listed" });
+    expect(await left.getText()).toContain("2 files");
+    await left.scrollIntoView();
+    await shot("project-copy-left");
+    await shotDark("project-copy-left-dark");
+    await click("project-copy-open");
+    expect((await up("the conversation did not go back into its copy", (x) => !!x.copy)).copy!.id).toBe(copy.id);
+    await stage("waiting");
+  });
 });
