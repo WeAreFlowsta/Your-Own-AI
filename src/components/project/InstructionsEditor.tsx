@@ -1,0 +1,377 @@
+/**
+ * A project's instructions, each by itself with Edit and Delete, in the
+ * file's own groups; or the whole file as text. Only what was changed is
+ * written. When the file changed in another program meanwhile, nothing is
+ * written: the newer text is shown and the person's words stay in the
+ * field.
+ */
+import { component$, useSignal, useStore, useVisibleTask$, $ } from "@builder.io/qwik";
+import { LuPencil, LuPlus, LuTrash2 } from "@qwikest/icons/lucide";
+import LiquidMetalButton from "../LiquidMetalButton";
+import {
+  changeInstructions,
+  draftHome,
+  groupsToShow,
+  instructionCount,
+  readInstructions,
+  type InstructionChange,
+  type InstructionGroup,
+  type InstructionPiece,
+  type Instructions,
+} from "../../utils/projectInstructions";
+
+interface State {
+  now: Instructions | null;
+  /** The instruction being edited, by where it starts; -1 none. */
+  editing: number;
+  /** The group a new one is being written for, by its place; -1 none. */
+  adding: number;
+  draft: string;
+  /** The whole file as text, while that is what is edited. */
+  whole: string | null;
+  /** The last one deleted: its group's heading, and the file before. */
+  deleted: { heading: string; at: number; before: string } | null;
+  notice: string;
+  trouble: string;
+  busy: boolean;
+}
+
+const LINK = "inline-flex items-center gap-1.5 bg-transparent border-none cursor-pointer p-0 text-sm text-[var(--text-link)] hover:underline";
+const ICON = "p-2 rounded-lg bg-transparent border-none cursor-pointer text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-dropdown-hover)]";
+const FIELD = "w-full resize-y rounded-xl border border-[var(--border-input)] bg-[var(--bg-input)] px-3.5 py-3 text-[var(--text-primary)]";
+const CARD = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)]";
+
+export const InstructionsEditor = component$<{ folder: string }>((props) => {
+  const s = useStore<State>({ now: null, editing: -1, adding: -1, draft: "", whole: null, deleted: null, notice: "", trouble: "", busy: false });
+  const field = useSignal<HTMLTextAreaElement>();
+
+  const load = $(async (path?: string) => {
+    s.trouble = "";
+    try {
+      s.now = await readInstructions(props.folder, path);
+      s.editing = -1;
+      s.adding = -1;
+      s.whole = null;
+      s.deleted = null;
+      s.notice = "";
+    } catch (e) {
+      s.trouble = String(e);
+    }
+  });
+
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(async ({ track }) => {
+    track(() => props.folder);
+    if (props.folder) await load();
+  });
+
+  // The field that just opened takes the typing.
+  // eslint-disable-next-line qwik/no-use-visible-task
+  useVisibleTask$(({ track }) => {
+    track(() => [s.editing, s.adding, s.whole === null]);
+    const el = field.value;
+    if (el && (s.editing >= 0 || s.adding >= 0 || s.whole !== null)) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  });
+
+  const close = $(() => {
+    s.editing = -1;
+    s.adding = -1;
+    s.draft = "";
+    s.notice = "";
+    s.trouble = "";
+  });
+
+  /** Make one change. True when it is in the file. */
+  const apply = $(async (change: InstructionChange, at: { heading: string; was: string | null }): Promise<string | null> => {
+    const open = s.now?.open;
+    if (!open || s.busy) return null;
+    s.busy = true;
+    s.notice = "";
+    s.trouble = "";
+    try {
+      const got = await changeInstructions(props.folder, { path: open.path, fingerprint: open.fingerprint }, change);
+      s.now = got.now;
+      s.deleted = null;
+      if (got.saved) {
+        s.editing = -1;
+        s.adding = -1;
+        s.draft = "";
+        s.whole = null;
+        return got.before;
+      }
+      if (change.do === "whole") {
+        s.notice = "This file changed in another program while you were writing, so nothing was saved. Your text is still here. Saving again replaces what the other program wrote.";
+      } else if (change.do === "delete") {
+        s.notice = "This file changed in another program, so nothing was deleted. This is what it says now.";
+      } else {
+        const home = draftHome(got.now.open.groups, at.heading, at.was);
+        s.editing = home.editing ? home.editing.start : -1;
+        s.adding = home.editing ? -1 : (home.addAt ?? 0);
+        s.notice = `This file changed in another program while you were writing, so nothing was saved yet. Your words are still here. ${home.editing ? "Save" : "Add"} puts them in the newer file.`;
+      }
+    } catch (e) {
+      s.trouble = String(e);
+    } finally {
+      s.busy = false;
+    }
+    return null;
+  });
+
+  const startEdit = $((p: InstructionPiece) => {
+    s.adding = -1;
+    s.draft = p.text;
+    s.editing = p.start;
+    s.notice = "";
+    s.trouble = "";
+  });
+
+  const startAdd = $((at: number) => {
+    s.editing = -1;
+    s.draft = "";
+    s.adding = at;
+    s.notice = "";
+    s.trouble = "";
+  });
+
+  const remove = $(async (g: InstructionGroup, p: InstructionPiece) => {
+    const heading = g.heading;
+    const index = g.pieces.findIndex((x) => x.start === p.start);
+    const before = await apply({ do: "delete", start: p.start, end: p.end }, { heading, was: p.text });
+    if (before !== null) s.deleted = { heading, at: index, before };
+  });
+
+  const undo = $(async () => {
+    const d = s.deleted;
+    if (d) await apply({ do: "whole", text: d.before }, { heading: d.heading, was: null });
+  });
+
+  const onKeys = $((e: KeyboardEvent) => {
+    if (e.key === "Escape") void close();
+  });
+
+  const now = s.now;
+  if (!now) {
+    return s.trouble ? (
+      <p class="text-sm text-[var(--text-secondary)]" data-testid="instructions-trouble">
+        {s.trouble}
+      </p>
+    ) : (
+      <div />
+    );
+  }
+
+  const open = now.open;
+  const groups = groupsToShow(open.groups);
+  const empty = open.count === 0 && !open.text.trim();
+  const others = now.files.filter((f) => f.path !== open.path && !f.ignored);
+  const isMain = !now.files.length || now.files.some((f) => f.main && f.path === open.path) || empty;
+
+  return (
+    <div class="flex flex-col gap-5" data-testid="project-instructions">
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="min-w-0 truncate font-mono text-sm text-[var(--text-muted)]" data-testid="instructions-file">
+          {open.name}
+          {!empty && ` · ${instructionCount(open.count)}`}
+        </span>
+        <span class="ml-auto flex items-center gap-4">
+          {!isMain && (
+            <button type="button" class={LINK} data-testid="instructions-main" onClick$={() => load()}>
+              Show this project's own
+            </button>
+          )}
+          {open.editable && !empty && s.whole === null && (
+            <LiquidMetalButton
+              variant="secondary"
+              class="px-4 py-2 text-sm"
+              testId="instructions-as-text"
+              onClick$={() => {
+                s.editing = -1;
+                s.adding = -1;
+                s.notice = "";
+                s.trouble = "";
+                s.whole = open.text;
+              }}
+            >
+              Edit as text
+            </LiquidMetalButton>
+          )}
+        </span>
+      </div>
+
+      {open.ignored && (
+        <p class="text-sm text-[var(--text-secondary)]" data-testid="instructions-ignored">
+          Git is set to ignore this file, so your AIs are not given it.
+        </p>
+      )}
+      {!open.editable && (
+        <p class="text-sm text-[var(--text-secondary)]" data-testid="instructions-read-only">
+          This file is outside the project, so it can be read here but not changed.
+        </p>
+      )}
+      {s.notice && (
+        <p role="status" class="text-sm text-[var(--text-primary)]" data-testid="instructions-notice">
+          {s.notice}
+        </p>
+      )}
+      {s.trouble && (
+        <p role="alert" class="text-sm text-red-500" data-testid="instructions-trouble">
+          {s.trouble}
+        </p>
+      )}
+
+      {s.whole !== null ? (
+        <div>
+          <textarea
+            ref={field}
+            aria-label="The whole file"
+            data-testid="instructions-text"
+            spellcheck={false}
+            class={`${FIELD} min-h-[60vh] font-mono text-sm`}
+            value={s.whole}
+            onInput$={(_, el) => (s.whole = el.value)}
+          />
+          <div class="mt-3 flex justify-end gap-3">
+            <LiquidMetalButton variant="secondary" class="px-4 py-2 text-sm" testId="instructions-text-cancel" onClick$={() => ((s.whole = null), (s.notice = ""), (s.trouble = ""))}>
+              Cancel
+            </LiquidMetalButton>
+            <LiquidMetalButton class="px-4 py-2 text-sm" testId="instructions-text-save" disabled={s.busy} onClick$={() => apply({ do: "whole", text: s.whole ?? "" }, { heading: "", was: null })}>
+              Save
+            </LiquidMetalButton>
+          </div>
+        </div>
+      ) : empty && s.adding < 0 ? (
+        <div class={`${CARD} px-6 py-10 text-center`} data-testid="instructions-empty">
+          <p class="text-lg font-semibold text-[var(--text-primary)]">Nothing here yet</p>
+          <p class="mx-auto mt-2 max-w-md text-sm text-[var(--text-secondary)]">What you write here is followed by every AI that works in this project.</p>
+          <div class="mt-5 flex justify-center">
+            <LiquidMetalButton class="px-5 py-2.5 text-sm" testId="instructions-first" onClick$={() => startAdd(0)}>
+              Write my own
+            </LiquidMetalButton>
+          </div>
+        </div>
+      ) : (
+        (groups.length ? groups : [{ heading: "", at: 0, pieces: [] } as InstructionGroup]).map((g, gi) => (
+          <section key={`${gi}-${g.heading}`} class={`${CARD} px-6 py-5`} data-testid="instruction-group">
+            {g.heading && <h3 class="mb-2 font-semibold text-[var(--text-primary)]">{g.heading}</h3>}
+            <ul class="m-0 list-none p-0">
+              {g.pieces.map((p, pi) => (
+                <li key={`${p.start}-${p.text}`} class="border-b border-[var(--border-subtle)] last:border-b-0">
+                  {s.deleted && s.deleted.heading === g.heading && s.deleted.at === pi && (
+                    <div class="flex items-center gap-4 border-b border-[var(--border-subtle)] py-3 text-sm text-[var(--text-secondary)]" data-testid="instruction-deleted">
+                      Instruction deleted.
+                      <button type="button" class={LINK} data-testid="instruction-undo" onClick$={undo}>
+                        Undo
+                      </button>
+                    </div>
+                  )}
+                  {s.editing === p.start ? (
+                    <div class="py-3">
+                      <textarea
+                        ref={field}
+                        aria-label="Instruction"
+                        data-testid="instruction-field"
+                        rows={Math.min(12, Math.max(2, p.text.split("\n").length + 1))}
+                        class={`${FIELD} ${p.kind === "code" ? "font-mono text-sm" : ""}`}
+                        value={s.draft}
+                        onInput$={(_, el) => (s.draft = el.value)}
+                        onKeyDown$={onKeys}
+                      />
+                      <div class="mt-3 flex justify-end gap-3">
+                        <LiquidMetalButton variant="secondary" class="px-4 py-2 text-sm" testId="instruction-cancel" onClick$={close}>
+                          Cancel
+                        </LiquidMetalButton>
+                        <LiquidMetalButton
+                          class="px-4 py-2 text-sm"
+                          testId="instruction-save"
+                          disabled={s.busy || !s.draft.trim()}
+                          onClick$={() => apply({ do: "edit", start: p.start, end: p.end, text: s.draft }, { heading: g.heading, was: p.text })}
+                        >
+                          Save
+                        </LiquidMetalButton>
+                      </div>
+                    </div>
+                  ) : (
+                    <div class="flex items-start gap-3 py-3" data-testid="instruction">
+                      <span class={`min-w-0 flex-1 whitespace-pre-wrap break-words text-[var(--text-primary)] ${p.kind === "code" ? "font-mono text-[13px]" : "text-[15px]"}`}>{p.text}</span>
+                      {open.editable && (
+                        <span class="-my-1 flex shrink-0">
+                          <button type="button" class={ICON} aria-label="Edit" title="Edit" data-testid="instruction-edit" onClick$={() => startEdit(p)}>
+                            <LuPencil class="h-4 w-4" aria-hidden="true" />
+                          </button>
+                          <button type="button" class={ICON} aria-label="Delete" title="Delete" data-testid="instruction-delete" disabled={s.busy} onClick$={() => remove(g, p)}>
+                            <LuTrash2 class="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {s.deleted && s.deleted.heading === g.heading && s.deleted.at >= g.pieces.length && (
+              <div class="flex items-center gap-4 py-3 text-sm text-[var(--text-secondary)]" data-testid="instruction-deleted">
+                Instruction deleted.
+                <button type="button" class={LINK} data-testid="instruction-undo" onClick$={undo}>
+                  Undo
+                </button>
+              </div>
+            )}
+            {open.editable &&
+              (s.adding === g.at ? (
+                <div class="pt-3">
+                  <textarea
+                    ref={field}
+                    aria-label="New instruction"
+                    data-testid="instruction-field"
+                    rows={2}
+                    placeholder="For example: Run the tests before you finish"
+                    class={FIELD}
+                    value={s.draft}
+                    onInput$={(_, el) => (s.draft = el.value)}
+                    onKeyDown$={onKeys}
+                  />
+                  <div class="mt-3 flex justify-end gap-3">
+                    <LiquidMetalButton variant="secondary" class="px-4 py-2 text-sm" testId="instruction-cancel" onClick$={close}>
+                      Cancel
+                    </LiquidMetalButton>
+                    <LiquidMetalButton
+                      class="px-4 py-2 text-sm"
+                      testId="instruction-save"
+                      disabled={s.busy || !s.draft.trim()}
+                      onClick$={() => apply({ do: "add", at: g.at, text: s.draft }, { heading: g.heading, was: null })}
+                    >
+                      Add
+                    </LiquidMetalButton>
+                  </div>
+                </div>
+              ) : (
+                <button type="button" class={`${LINK} mt-3`} data-testid="instruction-add" onClick$={() => startAdd(g.at)}>
+                  <LuPlus class="h-4 w-4" aria-hidden="true" />
+                  Add instruction
+                </button>
+              ))}
+          </section>
+        ))
+      )}
+
+      {s.whole === null && others.length > 0 && isMain && (
+        <section class={`${CARD} px-6 py-5`} data-testid="instructions-others">
+          <p class="text-sm text-[var(--text-secondary)]">Your AIs also follow {others.length === 1 ? "another file" : "other files"} here:</p>
+          <ul class="m-0 mt-2 list-none p-0">
+            {others.map((f) => (
+              <li key={f.path} class="flex items-center gap-4 py-1.5">
+                <span class="min-w-0 truncate font-mono text-sm text-[var(--text-primary)]">{f.name}</span>
+                <button type="button" class={`${LINK} ml-auto shrink-0`} data-testid="instructions-open-other" onClick$={() => load(f.path)}>
+                  Open
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+});
