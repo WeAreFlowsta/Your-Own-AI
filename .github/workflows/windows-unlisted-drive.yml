@@ -3,9 +3,9 @@ name: Windows, an install on a drive the system does not list
 # A drive can have a letter and open files as usual while Windows' mount
 # manager does not list it. Tauri could not find the app's own file there, so
 # the app never updated itself (src-tauri/vendor/README.md). This runs a real
-# update on such a drive, from an earlier version to the released one: the
-# published 0.9.7 must fail to start its updater (it proves the drive is of
-# that kind), and the same version built from this tree must update itself.
+# update on such a drive: this tree, built with an earlier version's number,
+# must update itself to the newest release. That the drive is of that kind is
+# checked as it is made (unlisted-drive.ps1).
 
 on:
   workflow_dispatch:
@@ -21,33 +21,12 @@ permissions:
   contents: read
 
 env:
+  # Any number before the newest release. Nothing of that version is fetched:
+  # a release keeps its installers only until the next one.
   FROM: 0.9.7
 
 jobs:
-  published:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: Make the drive
-        shell: pwsh
-        run: .github/scripts/unlisted-drive.ps1 make
-      - name: Install the published version there
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "v$env:FROM" -R $env:GITHUB_REPOSITORY -p '*-Windows-Setup.exe' -O setup.exe
-          Start-Process .\setup.exe -ArgumentList '/S', '/D=X:\Apps\Your Own AI' -Wait
-          Get-ChildItem 'X:\Apps\Your Own AI' | Select-Object Name, Length
-      - name: Its updater does not start
-        shell: pwsh
-        run: |
-          .github/scripts/unlisted-drive.ps1 run -exe 'X:\Apps\Your Own AI\your-own-ai.exe' -until 'the updater did not start'
-
   this-tree:
-    # Says something only when the drive is of the failing kind.
-    needs: published
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -65,7 +44,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The programs beside the app come from the published install below.
+          # The programs beside the app come from the newest release's install below.
           mkdir -p src-tauri/bin src-tauri/binaries
           for n in bin/yourowai-llama-server binaries/yourowai-holochain binaries/yourowai-lair-keystore binaries/yourowai-holochain-07 binaries/yourowai-lair-keystore-07; do
             touch "src-tauri/${n}-x86_64-pc-windows-msvc.exe"
@@ -88,12 +67,12 @@ jobs:
       - name: Make the drive
         shell: pwsh
         run: .github/scripts/unlisted-drive.ps1 make
-      - name: Install the published version there, with this tree's app
+      - name: Install the newest release there, with this tree's app in it
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "v$env:FROM" -R $env:GITHUB_REPOSITORY -p '*-Windows-Setup.exe' -O setup.exe
+          gh release download -R $env:GITHUB_REPOSITORY -p '*-Windows-Setup.exe' -O setup.exe
           $built = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe).FullName
           Start-Process $built -ArgumentList '/S', "/D=$env:RUNNER_TEMP\built" -Wait
           Start-Process .\setup.exe -ArgumentList '/S', '/D=X:\Apps\Your Own AI' -Wait

@@ -131,6 +131,7 @@ describe("what changed in a project, and who did it", () => {
       }
     }, t);
     await theme("dark");
+    await browser.pause(400);
     await shot("file-changes-dark");
     await theme("light");
     await click("change-open-conversation");

@@ -72,7 +72,9 @@ export const ChangesList = component$<{ folder: string }>(({ folder }) => {
                     }}
                   >
                     <span class="min-w-0 flex-1 break-all font-mono text-[13px] text-[var(--text-primary)]">{f.path}</span>
-                    <span class={`shrink-0 ${word ? (TONE[f.state] ?? "") : ""}`}>{word || last.aiName}</span>
+                    {/* The time is the AI's change, so the AI stands beside it even when something happened since. */}
+                    {word && <span class={`shrink-0 ${TONE[f.state] ?? ""}`}>{word}</span>}
+                    <span class="max-w-32 shrink-0 truncate">{last.aiName}</span>
                     <span class="w-24 shrink-0 text-right">{whenDone(last.at, true)}</span>
                     <LuChevronRight class="h-4 w-4 shrink-0" />
                   </button>

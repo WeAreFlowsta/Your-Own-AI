@@ -95,7 +95,7 @@ export const FileChanges = component$<{ folder: string; path: string }>(({ folde
         const given = turn ? instructionsGivenLine(turn.record) : "";
         const aside = c.undone ? "Undone" : c.fromBefore ? "From before changes were recorded one by one" : (turn?.asked ?? "").split("\n")[0];
         const row = "flex gap-3.5 py-1.5 text-sm";
-        const name = "w-36 shrink-0 text-[var(--text-secondary)]";
+        const name = "w-40 shrink-0 text-[var(--text-secondary)]";
         const value = "min-w-0 flex-1 break-words text-[var(--text-primary)]";
         const link = "shrink-0 font-medium text-[var(--highlight-solid)] hover:underline";
         return (

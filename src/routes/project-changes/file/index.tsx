@@ -17,7 +17,7 @@ export default component$(() => {
   }, { strategy: "document-ready" });
   const path = file.value;
   return (
-    <ProjectPage title={path.split("/").pop() || "Changes"} under={path} folder={folder.value} ws={ws} testId="file-changes-page">
+    <ProjectPage title={path.split("/").pop() || "Changes"} under={path.includes("/") ? path : undefined} folder={folder.value} ws={ws} testId="file-changes-page">
       {folder.value && path && <FileChanges folder={folder.value} path={path} />}
     </ProjectPage>
   );
