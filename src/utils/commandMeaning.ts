@@ -8,13 +8,13 @@
 import { argsOf, hostOf, type Args } from "./shellRead.ts";
 
 /** Why a person may want to look twice. In the order they are said. */
-export type Care = "admin" | "sent" | "gone" | "outside" | "computer" | "unknown";
+export type Care = "admin" | "sent" | "gone" | "outside" | "computer" | "where" | "unknown";
 
 export type Icon = "run" | "edit" | "delete" | "web" | "install" | "read" | "move";
 
 /** Words of ours, or something the request names: a name as it is, or paths,
  *  which are shown as the place they lead to. */
-export type Bit = string | { name: string } | { names: string[] } | { paths: string[] };
+export type Bit = string | { name: string } | { names: string[]; most?: number } | { paths: string[]; most?: number };
 
 export interface Step {
   title: string;
@@ -36,6 +36,8 @@ export interface Step {
   deletes?: "files" | "folders";
   /** Sends what it is handed to these sites. */
   sends?: string[];
+  /** Writes over files of the same name, when there are any. */
+  mayReplace?: boolean;
   /** Runs what it is handed as a program. */
   runsInput?: boolean;
   /** Speaks of "this project": true only when it is started in it. */
@@ -81,25 +83,29 @@ const SOUGHT = /^(grep|egrep|fgrep|rg|jq)$/;
 const NO_FILES = /^(date|uname|which|tr|sleep|basename|dirname|whoami|pwd|true)$/;
 
 function look(prog: string, args: string[], words: string[]): Step {
+  if (prog === "dir" || prog === "type") args = args.filter((x) => !/^\/[a-z]$/i.test(x));
   const a = argsOf(args, LOOK[prog]);
   if (!a || (prog === "date" && a.names.some((n) => !n.startsWith("+"))) || (prog === "uniq" && a.names.length > 1)) return unknown(words);
   if (NO_FILES.test(prog)) return looks([prog === "pwd" ? "looks at which folder it is in" : prog === "sleep" ? "waits a moment" : "looks something up, changing nothing"]);
-  const files = SOUGHT.test(prog) && !a.has("e", "--files") ? a.names.slice(1) : a.names;
+  const files = SOUGHT.test(prog) && (prog === "jq" || !a.has("e", "--files")) ? a.names.slice(1) : a.names;
   const shown = files.filter((f) => f !== "-");
   if (shown.length) return looks(["looks at ", { paths: shown }], shown);
   return looks([/^(ls|dir|tree|rg|du)$/.test(prog) ? "looks at what is in this folder" : "looks something up, changing nothing"]);
 }
 
 function deletes(paths: string[], folders: boolean): Step | undefined {
-  return paths.length ? { title: "delete files", icon: "delete", does: ["deletes ", { paths }], care: ["gone"], paths, files: true, deletes: folders ? "folders" : "files" } : undefined;
+  return paths.length ? { title: "delete files", icon: "delete", does: ["deletes ", { paths, most: 8 }], care: ["gone"], paths, files: true, deletes: folders ? "folders" : "files" } : undefined;
 }
 
 function installs(packages: string[], everywhere: boolean): Step {
   const more = packages.length > 1;
+  const here = packages.filter((p) => /^(\.|\/|~|file:|[a-z]:[\\/])/i.test(p));
+  // Out of a folder: nothing is downloaded, and what it holds is run.
+  if (here.length) return { title: "install software", icon: "install", does: ["installs ", { paths: here }, ...(here.length < packages.length ? [" and ", { names: packages.filter((p) => !here.includes(p)), most: 8 }] : [])], care: ["unknown"], paths: here };
   return {
     title: "install software",
     icon: "install",
-    does: ["downloads ", packages.length ? { names: packages } : "the packages this project lists", " from the internet", everywhere ? ` and installs ${more ? "them" : "it"} on this computer` : packages.length ? ` and adds ${more ? "them" : "it"} to this project` : ""],
+    does: ["downloads ", packages.length ? { names: packages, most: 8 } : "the packages this project lists", " from the internet", everywhere ? ` and installs ${more ? "them" : "it"} on this computer` : packages.length ? ` and adds ${more ? "them" : "it"} to this project` : ""],
     care: everywhere ? ["computer"] : undefined,
     ofProject: !everywhere,
   };
@@ -127,24 +133,28 @@ function git(args: string[]): Step | undefined {
     case "rev-parse": return as("--show-toplevel --abbrev-ref --short= --verify --is-inside-work-tree") && history();
     case "ls-files": return as("o m c s d --others --modified --cached --exclude-standard") && history();
     case "branch": return as("a r v --list --all --show-current --merged --no-merged")?.names.length === 0 ? history() : undefined;
-    case "remote": return as("v")?.names.length === 0 ? history() : undefined;
+    case "remote": return as("v")?.names.length === 0 || (rest[0] === "get-url" && rest.length === 2) ? history() : undefined;
     case "tag": return as("")?.names.length === 0 ? history() : undefined;
     case "stash": {
       const a = as("u m: --include-untracked");
       if (rest.length === 1 && rest[0] === "list") return history();
+      if (rest.length === 1 && rest[0] === "pop") return own(["puts back the changes that were set aside in git"], "put changes back");
       return a && (!a.names.length || (a.names.length === 1 && a.names[0] === "push")) ? own(["puts changes that are not saved in git aside, so the files go back to how they were"], "set changes aside") : undefined;
     }
     case "checkout": case "switch": {
       const a = as(sub === "checkout" ? "b:" : "c:");
+      // `checkout <name>` may also throw away the changes in a file.
+      if (sub === "switch" && a && !a.has("c") && a.names.length === 1) return own(["goes to the line of work in git named ", { name: a.names[0] }], "switch to another line of work in git");
       return a?.has("b", "c") && !a.names.length ? own(["starts a separate line of work in git, named ", { name: a.values("b", "c")[0] }], "start a line of work in git") : undefined;
     }
     case "init": return as("q b: --initial-branch:")?.names.length === 0 ? own(["starts a git history for this project, on this computer"]) : undefined;
     case "add": return as("A u v --all --update") && own(["marks changed files to be saved in git"]);
-    case "commit": return as("a m: q v --all --message: --amend --no-edit --allow-empty") && own(["saves the changes in this project's git history, on this computer"], "save changes in git");
+    case "commit": return as("a m: F: q v --all --message: --file: --amend --no-edit --allow-empty") && own(["saves the changes in this project's git history, on this computer"], "save changes in git");
     case "push": {
-      const a = as("u f q v d --set-upstream --force --force-with-lease= --tags --all --follow-tags --delete");
+      const a = as("u f q v d n --dry-run --set-upstream --force --force-with-lease= --tags --all --follow-tags --delete");
       const to = a && remote(a.names[0]);
       if (!a || !to) return undefined;
+      if (a.has("n", "--dry-run")) return { title: "publish code", does: ["tries out sending this project's saved changes to ", to, ", and sends nothing"], reads: true, ofProject: true };
       const refs = a.names.slice(1);
       const gone = a.has("d", "--delete") ? refs : refs.filter((r) => r.startsWith(":")).map((r) => r.slice(1));
       if (gone.length) return { title: "delete from the online copy", icon: "web", does: ["deletes ", { names: gone }, " from ", to, gone.length < refs.length ? " and sends this project's saved changes there" : ""], care: ["sent"] };
@@ -173,6 +183,7 @@ function git(args: string[]): Step | undefined {
     }
     case "reset": {
       const a = as("q --hard");
+      if (a?.has("--hard") && a.names.length === 1 && a.names[0] !== "HEAD") return own(["puts this project back to ", { name: a.names[0] }, " in its git history, without anything made or saved since"], "throw away changes", { icon: "delete", care: ["gone"] });
       return a?.has("--hard") && a.names.length <= 1 ? own(["throws away changes that were not saved in git"], "throw away changes", { icon: "delete", care: ["gone"] }) : undefined;
     }
     case "restore": {
@@ -224,10 +235,12 @@ function fetches(prog: string, args: string[]): Step | undefined {
   if (a.has("O", "--remote-name") && prog === "curl" || (prog === "wget" && !named.length)) saved.push(...a.names.map((u) => base(new URL(u).pathname)).filter((f) => f && f !== "/"));
   const keep: Bit[] = saved.length ? [" and saves it as ", { paths: saved }] : [];
   const into = { paths: [...files.filter((f) => f !== "-"), ...saved], into: saved };
+  const handed = files.includes("-") || (a.has("d", "--data", "--data-binary") && a.values("d", "--data", "--data-binary").includes("@-"));
+  if (sites.every(onThisComputer) && sends) return { title: "send something to a program on this computer", icon: "web", does: ["sends something to a program that runs on this computer, at ", { names: sites }, ...keep], ...into, care: ["unknown"] };
   if (sites.every(onThisComputer)) return { title: "ask a program on this computer", icon: "web", does: ["asks a program that runs on this computer, at ", { names: sites }, ...keep], ...into, files: false };
   if (sends) {
     const sent = files.filter((f) => f !== "-");
-    return { title: sent.length ? "send a file" : "send something out", icon: "web", does: ["sends ", sent.length ? { paths: sent } : "what is in the command below", " to ", { names: sites }, ...keep], care: ["sent"], ...into, sends: sent.length ? undefined : sites };
+    return { title: sent.length ? "send a file" : "send something out", icon: "web", does: ["sends ", sent.length ? { paths: sent } : "what is in the command below", " to ", { names: sites }, ...keep], care: ["sent"], ...into, sends: handed && !sent.length ? sites : undefined };
   }
   if (prog === "wget" && !named.includes("-") || saved.length) return { title: "download a file", icon: "web", does: ["downloads ", a.names.length > 1 ? `${a.names.length} files` : "a file", " from ", { names: sites }, ...keep], ...into };
   return { title: "read a web page", icon: "web", does: ["opens ", a.names.length > 1 ? `${a.names.length} pages` : "one page", " on ", { names: sites }, " and reads it"], reads: true };
@@ -274,11 +287,14 @@ function packages(prog: string, args: string[], words: string[]): Step {
   const own1 = (script: string, more: string[]): Step | undefined => {
     const given = more[0] === "--" ? more.slice(1) : more;
     if (/^tests?$/.test(script)) return tests(given, words);
+    if (given.length && USUAL.test(script) && given.every((g) => /^--(fix|write)$/.test(g))) return own(["runs this project's own ", { name: script }, " command, and lets it change the files it can correct"]);
     return !given.length && /^[\w][\w:-]*$/.test(script) ? own(["runs this project's own ", { name: script }, " command"], RUN, USUAL.test(script) ? {} : { care: ["unknown"] }) : undefined;
   };
   if (sub === "test" || sub === "t") return tests(rest[0] === "--" ? rest.slice(1) : rest, words);
   if (sub === "run" && rest[0]) return or(own1(rest[0], rest.slice(1)));
   if (sub === "start") return or(rest.length ? undefined : own(["starts this project"]));
+  // These two also take a command of the project by its name alone.
+  if ((prog === "yarn" || prog === "pnpm") && USUAL.test(sub)) return or(own1(sub, rest));
   if (sub === "publish") {
     const a = argsOf(rest, "--access: --tag: --dry-run");
     if (!a || a.names.length) return unknown(words);
@@ -380,7 +396,8 @@ export function meaning(words: string[], text = false): Step {
     const inner = plain && at >= 0 && !args[at].startsWith("-") ? meaning(args.slice(at), text) : unknown(w);
     return { ...inner, reads: false, files: false, care: ["admin", ...(inner.care ?? [])] };
   }
-  if (text && prog !== "cat" && prog !== "tee") {
+  const message = prog === "git" && args[0] === "commit" && args.some((a, i) => /^(-F|--file)$/.test(a) && args[i + 1] === "-");
+  if (text && prog !== "cat" && prog !== "tee" && !message) {
     const ready = (RUNNERS.test(prog) || SHELLS.test(prog)) && !args.some((a) => a !== "-" && !/^-[exus]+$/.test(a));
     return ready ? small() : unknown(w);
   }
@@ -388,6 +405,14 @@ export function meaning(words: string[], text = false): Step {
   switch (prog) {
     case "echo": case "printf": return { title: RUN, does: ["prints a line of text"], reads: true };
     case "set": return args.length && args.every((a) => /^(-[eux]*o?|pipefail)$/.test(a)) ? { title: RUN, does: ["sets how it goes on when something fails"], reads: true } : unknown(w);
+    case "[": case "test": {
+      const a = prog === "[" ? args.slice(0, -1) : args;
+      const fine = (prog === "test" || args[args.length - 1] === "]") && a.length === 2 && /^-[defsrwxnz]$/.test(a[0]);
+      return fine ? { title: RUN, does: ["checks whether something is there"], reads: true, paths: /^-[nz]$/.test(a[0]) ? [] : [a[1]] } : unknown(w);
+    }
+    case "ps": return args.every((a) => /^-?[a-zA-Z]+$/.test(a)) ? looks(["looks at which programs are running"]) : unknown(w);
+    case "lsof": return args.every((a) => /^(-[itnP]+(:\d+)?|:\d+)$/.test(a)) ? looks(["looks at which programs are running"]) : unknown(w);
+    case "chmod": return args.length > 1 && /^[ugoa]*\+x$/.test(args[0]) && !args.slice(1).some((a) => a.startsWith("-")) ? { title: "change what may run", does: ["lets ", { paths: args.slice(1) }, " be run as a program"], paths: args.slice(1), files: true } : unknown(w);
     case "sed": return sed(args, w);
     case "find": return find(args, w);
     case "tee": {
@@ -404,7 +429,7 @@ export function meaning(words: string[], text = false): Step {
     }
     case "cp": case "mv": case "copy": case "move": {
       const copy = prog[0] === "c";
-      const a = argsOf(args, copy ? "r R a f n p v u" : "f n v u");
+      const a = argsOf(args.filter((x) => !/^\/[a-z]$/i.test(x) || !/^(copy|move)$/.test(prog)), copy ? "r R a f n p v u" : "f n v u");
       if (!a || a.names.length < 2) return unknown(w);
       const from = a.names.slice(0, -1);
       const to = a.names[a.names.length - 1];

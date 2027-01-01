@@ -15,7 +15,7 @@ const CANNOT = "We can't tell from here what it changes.";
 test("everyday commands", () => {
   for (const [c, title, does, warn = ""] of [
     ["npm install flatpickr", "install software", "Downloads flatpickr from the internet and adds it to this project."],
-    ["cd web && npm i -D a b c d", "install software", "Downloads a, b and 2 more from the internet and adds them to this project."],
+    ["cd web && npm i -D a b c d", "install software", "Downloads a, b, c and d from the internet and adds them to this project."],
     ["npm ci", "install software", "Downloads the packages this project lists from the internet."],
     ["npm install -g serve", "install software", "Downloads serve from the internet and installs it on this computer.", "It is installed on the whole computer, not only in this project."],
     ["npm test", "run the tests", "Runs this project's tests."],
@@ -72,7 +72,7 @@ test("in a copy, only what stays in the copy is said to leave the person's files
 
 test("the disk is asked about the places a command names, from where it is then", () => {
   assert.deepEqual(pathsOf("cd web && rm -r old && echo a > ../b.txt", at), ["web", "web/old", "web/../b.txt"]);
-  assert.deepEqual(pathsOf("cd /etc && rm a; rm ~/x", at), ["/etc", "~/x"]);
+  assert.deepEqual(pathsOf("cd /etc && rm a; rm ~/x", at), ["/etc", "/etc/a", "~/x"]);
   assert.deepEqual(pathsOf("rm $(cat list)", at), []);
 });
 

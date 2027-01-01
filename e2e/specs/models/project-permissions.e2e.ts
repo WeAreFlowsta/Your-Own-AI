@@ -216,7 +216,7 @@ describe("what is allowed for good, and what always asks", () => {
     const text = await cardText();
     await shot("permissions-publish-card");
     expect(text).toContain("Your AI wants to publish code");
-    expect(text).toContain("Once sent, it can't be taken back.");
+    expect(text).toContain("Tries out sending this project's saved changes to its online copy, and sends nothing.");
     expect(text).not.toContain("Auto stopped here");
     expect(await (await q("permission-next")).getAttribute("data-now")).toBe("ask");
     await click("permission-next");

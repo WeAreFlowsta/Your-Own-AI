@@ -42,7 +42,9 @@ pub struct RequestLook {
 /// and for a name on the network: to look there is to knock there, before
 /// the person has allowed anything.
 fn whole(path: &str, folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    let network = path.starts_with("//") || path.starts_with("\\\\");
+    // Windows takes either slash, and two of them for another computer.
+    let slash = |c: char| c == '/' || c == '\\';
+    let network = path.chars().take_while(|c| slash(*c)).count() > 1;
     if path.is_empty() || path.len() > 4096 || network || path.contains(['*', '?', '[', '\0']) {
         return None;
     }
@@ -51,40 +53,71 @@ fn whole(path: &str, folder: &Path, home: Option<&Path>) -> Option<PathBuf> {
     }
     if let Some(rest) = path.strip_prefix("~/") {
         // `~//server` does not become a name of its own.
-        return home.map(|h| h.join(rest.trim_start_matches('/')));
+        return home.map(|h| h.join(rest.trim_start_matches(slash)));
     }
     (!path.starts_with('~')).then(|| folder.join(path))
 }
 
-/// The first link on the way to it, from the folder on.
-fn first_link(path: &Path, folder: &Path) -> Option<PathBuf> {
-    let mut at = folder.to_path_buf();
-    for part in path.strip_prefix(folder).ok()?.components() {
-        match part {
-            Component::Normal(p) => at.push(p),
-            Component::ParentDir => {
-                at.pop();
-            }
-            _ => continue,
+/// Does it lead out of the folder, through a link or not? Asked of the disk
+/// itself: of the deepest part of the way that is there.
+#[cfg(not(windows))]
+fn leads_out(path: &Path, folder: &Path) -> bool {
+    let Ok(home) = std::fs::canonicalize(folder) else { return true };
+    let mut at = path.to_path_buf();
+    loop {
+        if let Ok(to) = std::fs::canonicalize(&at) {
+            return !to.starts_with(&home);
         }
-        if at.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
-            return Some(at);
+        // A link to nothing: what is written there lands where it points.
+        if at.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) || !up(&mut at) {
+            return true;
         }
     }
-    None
 }
 
-fn leads_out(path: &Path, folder: &Path) -> bool {
-    let Some(link) = first_link(path, folder) else { return false };
-    // Following one on Windows may knock on another computer.
-    if cfg!(windows) {
-        return true;
+/// One step up as it is written, `..` included. False: there is no more.
+#[cfg(not(windows))]
+fn up(at: &mut PathBuf) -> bool {
+    let mut parts: Vec<Component> = at.components().collect();
+    parts.pop();
+    let shorter: PathBuf = parts.iter().collect();
+    let more = !shorter.as_os_str().is_empty();
+    *at = shorter;
+    more
+}
+
+/// On Windows a link may lead to another computer, and to follow it is to
+/// knock there. So the way is walked one part at a time, and ends at the first
+/// link. `Err`: there is one before the last part.
+#[cfg(windows)]
+fn without_links(path: &Path, folder: &Path) -> Result<PathBuf, ()> {
+    let tidy = |p: &Path| {
+        let mut out = PathBuf::new();
+        for part in p.components() {
+            match part {
+                Component::ParentDir => {
+                    out.pop();
+                }
+                Component::CurDir => {}
+                part => out.push(part),
+            }
+        }
+        out
+    };
+    let (path, folder) = (tidy(path), tidy(folder));
+    // What leads to the project itself is the person's own.
+    let (mut at, rest) = match path.strip_prefix(&folder) {
+        Ok(rest) => (folder.clone(), rest.to_path_buf()),
+        Err(_) => (path.components().take(2).collect(), path.components().skip(2).collect()),
+    };
+    let parts: Vec<_> = rest.components().collect();
+    for (i, part) in parts.iter().enumerate() {
+        at.push(part);
+        if i + 1 < parts.len() && at.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(());
+        }
     }
-    match (std::fs::canonicalize(&link), std::fs::canonicalize(folder)) {
-        (Ok(to), Ok(folder)) => !to.starts_with(&folder),
-        // It leads nowhere yet: what is written there lands where it points.
-        _ => true,
-    }
+    Ok(path)
 }
 
 fn count(folder: &Path, until: Instant) -> (u64, bool) {
@@ -106,9 +139,20 @@ fn count(folder: &Path, until: Instant) -> (u64, bool) {
 }
 
 fn find(path: &Path, folder: &Path, until: Instant) -> Found {
-    let outside = leads_out(path, folder);
-    let Ok(meta) = path.symlink_metadata() else { return Found { outside, ..Found::default() } };
+    #[cfg(windows)]
+    let Ok(path) = &without_links(path, folder) else { return Found { outside: true, ..Found::default() } };
+    let Ok(meta) = path.symlink_metadata() else {
+        #[cfg(windows)]
+        let outside = !path.starts_with(folder);
+        #[cfg(not(windows))]
+        let outside = leads_out(path, folder);
+        return Found { outside, ..Found::default() };
+    };
     let kind = meta.file_type();
+    #[cfg(windows)]
+    let outside = kind.is_symlink() || !path.starts_with(folder);
+    #[cfg(not(windows))]
+    let outside = leads_out(path, folder);
     let (files, more) = if kind.is_dir() { count(path, until) } else { (1, false) };
     Found { there: true, folder: kind.is_dir(), link: kind.is_symlink(), files, more, outside }
 }
@@ -164,7 +208,7 @@ mod tests {
     #[test]
     fn a_pattern_and_a_name_on_the_network_are_not_looked_at() {
         let at = place("network");
-        for p in ["*.txt", "\\\\server\\share", "//server/share", "~someone/x", "", "a\0b"] {
+        for p in ["*.txt", "\\\\server\\share", "//server/share", "\\/server/share", "/\\server/share", "~someone/x", "", "a\0b"] {
             assert_eq!(one(&at, p), None, "{p:?}");
         }
         assert_eq!(whole("~//server/share", Path::new("/w"), Some(Path::new("/h"))), Some(PathBuf::from("/h/server/share")));
@@ -183,6 +227,16 @@ mod tests {
         assert!(one(&at, "away/new.txt").unwrap().outside);
         assert!(one(&at, "gone").unwrap().outside);
         assert!(!one(&at, "near/old/1.jpg").unwrap().outside);
+        // A second link, `..` behind a link, and a way round from outside.
+        link(&at.join("other"), "photos/off");
+        link(&at.join("site"), "photos/top");
+        assert!(one(&at, "near/off/b.txt").unwrap().outside);
+        assert!(one(&at, "photos/top/../other/b.txt").unwrap().outside);
+        assert!(one(&at, "../site/away/b.txt").unwrap().outside);
+        assert!(one(&at, &at.join("other/../site/away/b.txt").to_string_lossy()).unwrap().outside);
+        assert!(!one(&at, "../site/a.txt").unwrap().outside);
+        assert!(one(&at, "../other/new.txt").unwrap().outside);
+        assert!(!one(&at, "new/deep/file.txt").unwrap().outside);
         let away = one(&at, "away").unwrap();
         assert!(away.link && away.outside && !away.folder);
         // A link is one thing to delete, however much it leads to.

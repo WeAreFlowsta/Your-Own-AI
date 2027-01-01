@@ -16,6 +16,10 @@ export interface Piece {
   text: boolean;
   /** What it says goes on to the next one. */
   piped: boolean;
+  /** `< file`. */
+  input?: string;
+  /** What stands before it: `&&` lets it run only if the one before worked. */
+  after: "" | "&&" | "||";
 }
 
 /** Characters that do not show, or that turn the direction of text. */
@@ -25,6 +29,32 @@ export const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160
 /** Stand where a text in the command was, and where a loop's file is named. */
 const TEXT = "\ue000";
 const ITEM = "\ue001";
+/** The same without quotes around it: a name with a blank falls apart there. */
+const BARE = "\ue002";
+/** `{a,b}`: open and close. */
+const OPEN = "\ue003";
+const CLOSE = "\ue004";
+
+function spread(word: string): string[] {
+  const at = word.indexOf(OPEN);
+  if (at < 0) return [word];
+  const end = word.indexOf(CLOSE);
+  return word.slice(at + 1, end).split(",").flatMap((x) => spread(word.slice(0, at) + x + word.slice(end + 1)));
+}
+
+/** `$(cat <<'EOF' .. EOF)` at the start of `text`: a text with more than one
+ *  line, as it is. */
+function catText(text: string): { says: string; long: number } | undefined {
+  const m = /^\$\(cat[ \t]+<<[ \t]*(?:'([A-Za-z_]\w*)'|"([A-Za-z_]\w*)")[ \t]*\n/.exec(text);
+  if (!m) return undefined;
+  const rows = text.slice(m[0].length).split("\n");
+  const end = rows.indexOf(m[1] ?? m[2]);
+  if (end < 0) return undefined;
+  const says = rows.slice(0, end).join("\n");
+  const from = m[0].length + rows.slice(0, end + 1).join("\n").length;
+  const close = /^[ \t\n]*\)/.exec(text.slice(from));
+  return close ? { says: says.replace(/\n+$/, ""), long: from + close[0].length } : undefined;
+}
 
 /** Words of the shell itself that change how the rest is to be taken. */
 const KEYWORDS = new Set(["while", "until", "if", "then", "elif", "else", "fi", "case", "esac", "select", "do", "done", "function", "coproc", "time", "!", "[[", "in"]);
@@ -36,8 +66,9 @@ export function stepsOf(command: string, windows = false): Piece[] | undefined {
   // The mark that makes an emoji colorful hides nothing.
   const odd = text.replace(/[\t\n\ufe0f]/g, "");
   if (odd.search(HIDDEN) >= 0 || /[^\S ]/.test(odd)) return undefined;
-  // Another language's signs: cmd's %NAME% and ^.
-  if (windows && /[%^]/.test(text)) return undefined;
+  // Another language's signs: cmd's %NAME% and ^, and the curly quotes that
+  // PowerShell takes for straight ones.
+  if (windows && /%[^%]*%|[\^‘’‚‛“”„]/.test(text)) return undefined;
 
   const out: Piece[] = [];
   const texts: { dash: boolean; end: string; plain: boolean }[] = [];
@@ -47,10 +78,16 @@ export function stepsOf(command: string, windows = false): Piece[] | undefined {
   let word: string | undefined;
   let into = false;
   let more = false;
+  let taking = false;
+  let input: string | undefined;
+  let after: Piece["after"] = "";
 
   const endWord = () => {
     if (word === undefined) return;
-    if (into) writes.push({ path: word, more });
+    if (taking) {
+      input = word;
+      taking = false;
+    } else if (into) writes.push({ path: word, more });
     else words.push(word);
     into = false;
     word = undefined;
@@ -59,12 +96,15 @@ export function stepsOf(command: string, windows = false): Piece[] | undefined {
   /** False: this is not read. */
   const endStep = (piped: boolean, aside = false): boolean => {
     endWord();
-    if (into) return false;
+    if (into || taking) return false;
     let w = words;
     const to = writes;
+    const takes = input;
+    input = undefined;
     words = [];
     writes = [];
-    if (!w.length && !to.length) return !piped;
+    if (!w.length && !to.length) return !piped && takes === undefined;
+    if (takes !== undefined && (!w.length || /[\ue000-\ue004]/.test(takes) || w[0] === "for" || w[0] === "do" || w[0] === "done")) return false;
     const before = out[out.length - 1];
     if (w[0] === "for") {
       if (loop || to.length || piped || aside || before?.piped || w.length < 4 || w[2] !== "in" || !/^[A-Za-z_]\w*$/.test(w[1]) || w.some((x) => x.includes(TEXT))) return false;
@@ -84,11 +124,13 @@ export function stepsOf(command: string, windows = false): Piece[] | undefined {
     if (KEYWORDS.has(w[0])) return false;
     const { item, files } = loop ?? { item: "", files: [] };
     if (loop && w.some((x) => x.startsWith(`${item}=`) || x.startsWith(`${item}+=`))) return false;
-    const full = w.flatMap((x) => (x === ITEM ? files : [x]));
-    if (full.some((x) => x.includes(ITEM)) || to.some((x) => x.path.includes(ITEM) || x.path.includes(TEXT))) return false;
-    // A folder changed on the side, or inside a pipe, is not changed for what follows.
-    if (full[0] === "cd" && (aside || piped || before?.piped)) return false;
-    out.push({ words: full.filter((x) => x !== TEXT), writes: to, piped, text: full.includes(TEXT) });
+    if (w.includes(BARE) && files.some((f) => /\s/.test(f))) return false;
+    const full = w.flatMap((x) => (x === ITEM || x === BARE ? files : [x])).flatMap(spread);
+    if (full.some((x) => /[\ue001-\ue004]/.test(x)) || to.some((x) => /[\ue000-\ue004]/.test(x.path))) return false;
+    // A folder changed on the side, or inside a pipe, is not changed for what
+    // follows; in a loop it is changed each time.
+    if (full[0] === "cd" && (aside || piped || before?.piped || loop)) return false;
+    out.push({ words: full.filter((x) => x !== TEXT), writes: to, piped, text: full.includes(TEXT), input: takes, after });
     return true;
   };
 
@@ -98,12 +140,21 @@ export function stepsOf(command: string, windows = false): Piece[] | undefined {
     return m && loop && (m[1] ?? m[2]) === loop.item ? m[0].length : 0;
   };
 
+  /** `$HOME` and `$PWD` at the start of a path. */
+  const ownFolder = (i: number): { as: string; long: number } | undefined => {
+    const m = windows ? null : /^\$(?:(HOME|PWD)|\{(HOME|PWD)\})(?=[/\s"]|$)/.exec(text.slice(i, i + 12));
+    return m ? { as: (m[1] ?? m[2]) === "HOME" ? "~" : ".", long: m[0].length } : undefined;
+  };
+
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     const next = text[i + 1];
     if (c === " " || c === "\t") endWord();
     else if (c === "\n") {
+      const any = words.length || word !== undefined;
       if (!endStep(false)) return undefined;
+      // A line may end in `&&`.
+      if (any) after = "";
       for (const t of texts.splice(0)) {
         let found = false;
         const from = i + 1;
@@ -135,6 +186,18 @@ export function stepsOf(command: string, windows = false): Piece[] | undefined {
         const d = text[i];
         if (d === "`") return undefined;
         if (d === "$") {
+          const t = windows || texts.length ? undefined : catText(text.slice(i));
+          if (t) {
+            s += t.says;
+            i += t.long - 1;
+            continue;
+          }
+          const own = s === "" && word === undefined ? ownFolder(i) : undefined;
+          if (own) {
+            s = own.as;
+            i += own.long - 1;
+            continue;
+          }
           const n = itemAt(i);
           if (!n) return undefined;
           s += ITEM;
@@ -161,28 +224,39 @@ export function stepsOf(command: string, windows = false): Piece[] | undefined {
       } else if (next === "\n") i++;
       else word = (word ?? "") + text[++i];
     } else if (c === "$") {
-      const n = itemAt(i);
+      const folder = word === undefined ? ownFolder(i) : undefined;
+      const n = folder?.long ?? itemAt(i);
       if (!n) return undefined;
-      word = (word ?? "") + ITEM;
+      word = (word ?? "") + (folder?.as ?? BARE);
       i += n - 1;
-    } else if (/[`(){}]/.test(c)) return undefined;
+    } else if (c === "{") {
+      const m = windows ? null : /^\{([\w./*-]*(?:,[\w./*-]*)+)\}/.exec(text.slice(i, i + 400));
+      if (!m) return undefined;
+      word = (word ?? "") + OPEN + m[1] + CLOSE;
+      i += m[0].length - 1;
+    } else if (windows && c === ",") return undefined;
+    else if (/[`()}]/.test(c)) return undefined;
     else if (c === "#" && word === undefined) {
       if (windows) return undefined;
       while (i + 1 < text.length && text[i + 1] !== "\n") i++;
+    } else if (c === "<" && !windows && !/[<(&>]/.test(next ?? "<")) {
+      if (into || taking || input !== undefined || (word !== undefined && /^\d+$/.test(word))) return undefined;
+      endWord();
+      taking = true;
     } else if (c === "<") {
       const m = windows ? null : /^<<(-?)[ \t]*(?:'([A-Za-z_]\w*)'|"([A-Za-z_]\w*)"|([A-Za-z_]\w*))(?=[ \t\n;&|>]|$)/.exec(text.slice(i, i + 200));
-      if (!m || into || (word !== undefined && /^\d+$/.test(word))) return undefined;
+      if (!m || into || taking || (word !== undefined && /^\d+$/.test(word))) return undefined;
       endWord();
       words.push(TEXT);
       texts.push({ dash: !!m[1], end: m[2] ?? m[3] ?? m[4], plain: m[4] !== undefined });
       i += m[0].length - 1;
     } else if (c === ">") {
       // `2>&1`, `2>/dev/null`: where messages go is not news.
-      const quiet = /^>{1,2}(?:&[12]|[ \t]*\/dev\/null)(?=[ \t\n;&|]|$)/.exec(text.slice(i, i + 40));
+      const quiet = /^>{1,2}(?:&[12]|[ \t]*\/dev\/null|[ \t]*nul)(?=[ \t\n;&|]|$)/i.exec(text.slice(i, i + 40));
       if (word !== undefined && /^\d$/.test(word)) word = undefined;
       endWord();
-      if (into) return undefined;
-      if (quiet) {
+      if (into || taking) return undefined;
+      if (quiet && (windows || !/nul$/i.test(quiet[0].replace(/\/dev\/null$/, "")))) {
         i += quiet[0].length - 1;
         continue;
       }
@@ -193,12 +267,15 @@ export function stepsOf(command: string, windows = false): Piece[] | undefined {
       if (next === ">") return undefined;
       if (next === "&") i++;
       if (!endStep(false, next !== "&")) return undefined;
+      after = next === "&" ? "&&" : "";
     } else if (c === "|") {
       if (next === "&") return undefined;
       if (next === "|") i++;
       if (!endStep(next !== "|", next === "|")) return undefined;
+      after = next === "|" ? "||" : after;
     } else if (c === ";") {
       if (!endStep(false)) return undefined;
+      after = "";
     } else word = (word ?? "") + c;
   }
   if (!endStep(false) || texts.length || loop) return undefined;

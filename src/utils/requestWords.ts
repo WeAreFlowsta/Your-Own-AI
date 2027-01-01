@@ -80,10 +80,13 @@ function list(items: string[], most = 3): Part[] {
 // ---------------------------------------------------------------- where it is
 
 const slashes = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "") || "/";
+const absolute = (p: string) => p !== "" && /^(~|\/|[a-z]:)/i.test(slashes(p));
 
 /** A path as the person knows it, and whether it lies in the project. Not
  *  known where it starts from = not said to be inside. */
 export function placed(path: string, at: Place, from: string | undefined = ""): { shown: string; outside: boolean } {
+  // Out of a folder that is not in the project.
+  if (from && absolute(from) && !absolute(path)) return placed(`${from}/${path}`, at);
   const p = slashes(path);
   const folder = at.folder ? slashes(at.folder) : undefined;
   const home = at.home ? slashes(at.home) : undefined;
@@ -163,6 +166,7 @@ function warning(care: Set<Care>, outside: string[], at: Place): string | undefi
     say.push(`${all[0]}${all.length === 2 ? ` and ${all[1]}` : all.length > 2 ? ` and ${all.length - 1} other places` : ""} ${all.length > 1 ? "are" : "is"} ${beyond(at)}`);
   }
   if (care.has("computer")) say.push("it is installed on the whole computer, not only in this project");
+  if (care.has("where")) say.push("we can't tell in which folder it does this");
   if (care.has("unknown")) say.push("we can't tell what the rest does");
   if (!say.length) return undefined;
   // A name keeps its first letter as it is.
@@ -184,7 +188,6 @@ function unread(command: string, wants?: string): Said {
   };
 }
 
-const absolute = (p: string) => /^(~|\/|[a-z]:)/i.test(slashes(p));
 const pattern = (p: string) => /[*?[]/.test(p);
 const last = (p: string) => slashes(p).split("/").pop()!;
 
@@ -195,8 +198,15 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
   const care = new Set<Care>();
   const outside: string[] = [];
   const told: { does: Part[]; care: boolean; step: Step }[] = [];
-  // Where a relative name starts from; not known after a `cd` out of the project.
+  // Where a relative name starts from: a folder in the project, the whole way
+  // to one outside it, or not known.
   let from: string | undefined = "";
+  // That the last `cd` worked is certain, and not only while `&&` goes on.
+  let moved = true;
+  let sure = true;
+  const made = new Set<string>();
+  // Something was copied or moved: a place may now be another than was looked at.
+  let changed = false;
   // Every place it names was looked at, and is where the AI works.
   let stays = true;
   // What goes through a pipe: the files it came from, or the page.
@@ -207,6 +217,8 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
   const look = (p: string) => (absolute(p) ? at.look?.(p) : from === undefined ? undefined : at.look?.(from ? `${from}/${p}` : p));
   const away = (p: string, deleted = false) => {
     const is = look(p);
+    // Not known where it is: that is said by itself ("where").
+    if (from === undefined && !absolute(p)) return false;
     // A link that is deleted is only the link.
     return placed(p, at, from).outside || (!!is?.outside && !(is.link && deleted));
   };
@@ -214,10 +226,10 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
     bits.flatMap((b): Part[] => {
       if (typeof b === "string") return [b];
       if ("name" in b) return [name(b.name)];
-      if ("names" in b) return list(b.names);
+      if ("names" in b) return list(b.names, b.most);
       // What lies outside is named first, so it is not among "2 more".
       const far = b.paths.filter((p) => away(p, deleted));
-      return list([...far, ...b.paths.filter((p) => !far.includes(p))].map((p) => placed(p, at, from).shown));
+      return list([...far, ...b.paths.filter((p) => !far.includes(p))].map((p) => placed(p, at, from).shown), b.most);
     });
   const overwrites = (p: string) => {
     const is = look(p);
@@ -231,6 +243,11 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
     }
     const before = handed;
     handed = piece.piped;
+    // A `cd` that may not have happened holds only as far as `&&` goes on.
+    if (piece.after !== "&&" && !before) {
+      if (!moved) from = undefined;
+      sure = piece.after !== "||";
+    }
     if (piece.words[0] === "cd" && !piece.writes.length && !piece.text) {
       const to = piece.words.length === 1 ? "~" : piece.words[1];
       if (piece.words.length > 2 || to.startsWith("-") || pattern(to)) {
@@ -239,15 +256,26 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
         continue;
       }
       const place = placed(to, at, from);
+      const is = look(to);
+      moved = sure && ((!!is?.there && is.folder) || made.has(place.shown));
+      sure = moved;
+      if (from === undefined && !absolute(to)) {
+        care.add("where");
+        continue;
+      }
       const out = away(to);
       if (out) {
         care.add("outside");
         outside.push(place.shown);
         stays = false;
       }
-      from = out ? undefined : place.shown === "this project" ? "" : place.shown;
+      from = out ? (absolute(to) ? to : `${from ? `${from}/` : ""}${to}`) : place.shown === "this project" ? "" : place.shown;
+      // `..` out of the project: the whole way.
+      if (out && !absolute(from)) from = at.folder ? `${slashes(at.folder)}/${from}` : undefined;
       continue;
     }
+    // What follows it with `&&` runs only if this worked, a `cd` too.
+    sure = false;
 
     let step: Step = piece.words.length ? meaning(piece.words, piece.text) : { title: "change a file", does: ["empties ", { paths: piece.writes.map((w) => w.path) }], files: true };
     if (step.care?.includes("unknown")) {
@@ -255,7 +283,7 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
       if (movesAway(piece.words)) from = undefined;
     }
     // "This project" is only said where the project is.
-    if (step.ofProject && from === undefined) step = { ...step, care: [...(step.care ?? []), "unknown"] };
+    if (step.ofProject && (from === undefined || absolute(from))) step = { ...step, care: [...(step.care ?? []), "unknown"] };
 
     if (before && step.runsInput) {
       const site = page?.does.find((b): b is { names: string[] } => typeof b !== "string" && "names" in b);
@@ -263,15 +291,28 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
         const shown = told.findIndex((t) => t.step === page);
         if (shown >= 0) told.splice(shown, 1);
         step = { title: "run a downloaded program", icon: "web", does: ["downloads a program from ", site ?? "the internet", " and runs it right away"], care: step.care };
-      } else step = { ...step, does: ["runs what comes before it as a program"] };
+      } else step = { ...step, does: files.length ? ["runs what is in ", { paths: files }, " as a program"] : ["runs what comes before it as a program"] };
+    } else if (piece.input !== undefined) {
+      if (step.runsInput) step = { ...step, does: ["runs what is in ", { paths: [piece.input] }, " as a program"] };
+      else if (step.sends) files = [piece.input];
+      else if (step.reads && !step.paths?.length) step = { ...step, title: "look at files", icon: "read", does: ["looks at ", { paths: [piece.input] }] };
+      step.paths = [...(step.paths ?? []), piece.input];
     }
     // Sent out: what an earlier step read is what goes.
-    const passed = before && step.sends && files.length ? files : [];
+    const passes = step.sends && (before || piece.input !== undefined);
+    const passed = passes ? files : [];
+    if (passes && !files.length) step = { ...step, does: ["sends what the step before it gives to ", { names: step.sends! }] };
 
     const writes = piece.writes.map((w) => w.path);
     for (const p of [...(step.paths ?? []), ...writes]) {
       const shown = placed(p, at, from).shown;
       if (!look(p)) stays = false;
+      if (from === undefined && !absolute(p)) {
+        care.add("where");
+        stays = false;
+      }
+      // What lies there is run by git itself, later.
+      if ((writes.includes(p) || (!step.reads && !step.deletes)) && /(^|\/)(\.git|\.husky)(\/|$)/.test(shown)) care.add("unknown");
       if (!away(p, !!step.deletes)) continue;
       stays = false;
       // The folder for passing things is nobody's.
@@ -280,6 +321,9 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
       outside.push(shown);
     }
     for (const c of step.care ?? []) care.add(c);
+    if (step.files && !step.reads && changed) stays = false;
+    if (step.move) changed = true;
+    if (step.title === "make a folder" && !step.care) for (const p of step.paths ?? []) made.add(placed(p, at, from).shown);
 
     let does = passed.length ? said(["sends ", { paths: passed }, " to ", { names: step.sends! }]) : said(step.does, !!step.deletes);
     let reads = step.reads;
@@ -306,6 +350,7 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
       const inside = what.map((w) => overwrites(`${to.replace(/[\\/]+$/, "")}/${last(w)}`));
       over = folder ? inside.some(Boolean) : overwrites(to);
       if (folder && over) does.push(", over what has the same name there");
+      else if (folder && what.some((w) => pattern(w) || /[\\/]\.?$/.test(w) || look(w)?.folder)) does.push(", over any files of the same name there");
     }
     if (over) {
       care.add("gone");
@@ -357,7 +402,7 @@ export function sayCommand(command: string, at: Place = {}, wants?: string): Sai
 /** The paths a command names, as `look` is asked for them. */
 export function pathsOf(command: string, at: Place = {}): string[] {
   const asked = new Set<string>();
-  sayCommand(command, { ...at, look: (p) => void asked.add(p) as undefined });
+  sayCommand(command, { ...at, look: (p) => (asked.add(p), { there: true, folder: true, files: 0 }) });
   return [...asked];
 }
 
