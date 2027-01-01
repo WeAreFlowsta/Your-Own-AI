@@ -1,6 +1,7 @@
 // What a person allowed for good in a project, and what they always want to
 // be asked about, in the real app with the real projects helper:
-// - a permission given by a version before 0.9.9 still holds;
+// - a permission given by a version before 0.9.9 still holds, in a copy of the
+//   project too;
 // - it is listed in Project settings, and "Ask again" makes the open session
 //   ask again;
 // - a command on "Always ask me before" asks even with Everything on, the
@@ -21,7 +22,7 @@ const HELPER = process.env.YOAI_E2E_HELPER || resolve(homedir(), ".local/share/c
 // answer from memory is no answer.
 const COMMAND = "node tick.cjs";
 const ANEW = "It prints a new number every time, so run it again now";
-const ticks = () => (existsSync(resolve(FOLDER, "ticks.txt")) ? Number(readFileSync(resolve(FOLDER, "ticks.txt"), "utf8")) : 0);
+const ticks = (at = FOLDER) => (existsSync(resolve(at, "ticks.txt")) ? Number(readFileSync(resolve(at, "ticks.txt"), "utf8")) : 0);
 
 const q = (id: string) => $(`[data-testid="${id}"]`);
 const click = async (id: string) => {
@@ -44,8 +45,14 @@ const level = (mode: string) => invoke("set_agent_permission_mode", { mode });
 
 /** From the chat to the settings of the open project, and back. */
 const openSettings = async () => {
-  await click("project-permissions");
-  await click("project-permissions-more");
+  // The button under the composer comes with a conversation on the page.
+  if (await (await q("project-permissions")).isExisting()) {
+    await click("project-permissions");
+    await click("project-permissions-more");
+  } else {
+    await click("project-pill-name");
+    await click("open-project-settings");
+  }
   await (await q("project-settings-page")).waitForDisplayed({ timeout: 15_000, timeoutMsg: "the settings page never opened" });
 };
 const back = async () => {
@@ -69,6 +76,9 @@ describe("what is allowed for good, and what always asks", () => {
     execFileSync("git", ["init", "-q", FOLDER]);
     writeFileSync(resolve(FOLDER, "README.md"), "# A made-up project\n");
     writeFileSync(resolve(FOLDER, "tick.cjs"), 'const fs = require("fs");\nconst n = (fs.existsSync("ticks.txt") ? Number(fs.readFileSync("ticks.txt", "utf8")) : 0) + 1;\nfs.writeFileSync("ticks.txt", String(n));\nconsole.log("run number " + n);\n');
+    // A copy to work on needs something to start from.
+    execFileSync("git", ["-C", FOLDER, "add", "-A"]);
+    execFileSync("git", ["-C", FOLDER, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "the start"]);
     // The helper's own file, as 0.9.8 left it: nothing in it of what came after.
     const store = resolve(import.meta.dirname ?? ".", "../../profile/.your-own-ai-build/sessions", encodeURIComponent(FOLDER));
     mkdirSync(store, { recursive: true });
@@ -119,6 +129,36 @@ describe("what is allowed for good, and what always asks", () => {
     expect(asked).toBe(false);
     expect(attempt).toBeGreaterThan(0);
     await finished("the first turn never finished");
+  });
+
+  it("still allows it where the work is done in a copy", async function () {
+    if (!haveHelper) this.skip();
+    this.timeout(1_300_000);
+    const { id: project } = await invoke<{ id: string }>("project_setup", { folder: FOLDER, fresh: false });
+    const anew = async (on: boolean) => {
+      await invoke("set_project_choice", { project, choice: "copy", value: { on } });
+      await click("new-chat");
+      await browser.waitUntil(async () => {
+        const s = await invoke<{ running: boolean; sessionId: string | null; copy: unknown }>("build_agent_status");
+        return s.running && !!s.sessionId && !s.copy;
+      }, { timeout: 240_000, interval: 1_000, timeoutMsg: "no new session in the project" });
+    };
+    await anew(true);
+    const before = ticks();
+    const copy = async () => (await invoke<{ copy: { folder: string } | null }>("build_agent_status")).copy?.folder;
+    let asked = false;
+    const attempt = await askToRun(COMMAND, async () => {
+      if ((await cards()) > 0) asked = true;
+      const at = await copy();
+      return asked || (!!at && ticks(at) > before);
+    }, ANEW);
+    expect(asked).toBe(false);
+    expect(attempt).toBeGreaterThan(0);
+    await finished("the turn in the copy never finished");
+    // It ran in the copy, and the project's own list is as it was.
+    expect(ticks()).toBe(before);
+    expect((await allowed()).allowed).toEqual([{ kind: "command", value: COMMAND }]);
+    await anew(false);
   });
 
   it("lists it, and asks again in the open session once it is taken back", async function () {
