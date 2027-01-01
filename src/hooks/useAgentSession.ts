@@ -79,6 +79,7 @@ import type { UseChatState } from "./useChat";
 import { agentProblemText, extractOnlineError } from "../utils/onlineErrors";
 import { autoCompactOn, isProgramCommand } from "../utils/projectContext";
 import { resolveBinaryPath } from "../utils/helperBinary";
+import { condensingLabel } from "../utils/condensingLabel";
 import type { NextTime } from "../utils/projectAsks";
 
 export { resolveBinaryPath };
@@ -2142,7 +2143,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
                 // session's model) - not the AI's persistent memory. The old label
                 // ("Tidying the conversation memory") read as the latter and confused a
                 // real session; name the thing precisely.
-                label: "Condensing its working notes to keep going",
+                label: condensingLabel(),
                 kind: "compact",
                 status: "in_progress",
               },
@@ -2157,7 +2158,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
           ...m,
           agentLog: (m.agentLog ?? []).map((i) =>
             i.type === "action" && i.action.kind === "compact" && i.action.status === "in_progress"
-              ? { ...i, action: { ...i.action, status: "failed" as const } }
+              ? { ...i, action: { ...i.action, label: condensingLabel(), status: "failed" as const } }
               : i,
           ),
         }));
@@ -2167,7 +2168,7 @@ export function useAgentSession(props: UseAgentSessionProps) {
           ...m,
           agentLog: (m.agentLog ?? []).map((i) =>
             i.type === "action" && i.action.kind === "compact" && i.action.status === "in_progress"
-              ? { ...i, action: { ...i.action, status: "completed" as const } }
+              ? { ...i, action: { ...i.action, label: condensingLabel(), status: "completed" as const } }
               : i,
           ),
         }));
@@ -2369,6 +2370,25 @@ export function useAgentSession(props: UseAgentSessionProps) {
       // longer than the four minutes the ceiling waits.
       lastRailEventAt.value = Date.now();
       if (!(tokens >= 1500) || !Number.isFinite(progress)) return;
+      // Condensing a full session can take minutes on a small card: its step
+      // says how much is read, then that it is being written.
+      const condensing = condensingLabel(progress);
+      const standing = props.chatState.messages
+        .find((m) => m.id === turnId.value)
+        ?.agentLog?.find((i) => i.type === "action" && i.action.kind === "compact" && i.action.status === "in_progress");
+      if (standing?.type === "action") {
+        if (standing.action.label !== condensing) {
+          mutateTurn((m) => ({
+            ...m,
+            agentLog: (m.agentLog ?? []).map((i) =>
+              i.type === "action" && i.action.kind === "compact" && i.action.status === "in_progress"
+                ? { ...i, action: { ...i.action, label: condensing } }
+                : i,
+            ),
+          }));
+        }
+        return;
+      }
       if (state.liveStatus === "Thinking.." || state.liveStatus.startsWith("Taking in ")) {
         // Not thinking: the model server is reading the agent's long opening
         // prompt (its instructions and tools) - say so, and say what it is.
