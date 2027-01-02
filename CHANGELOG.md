@@ -151,6 +151,11 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   question is asked online when your AI may do that.
 
 ### Offline models
+- **A newer engine for offline models** (llama.cpp 1.3.0, build b13865).
+  Two conversations that start with the same long instructions no longer
+  push each other out of memory, a crash on some graphics cards is fixed,
+  and a reply with HTML in it no longer ends early on a few models. The
+  optional NVIDIA engine is updated with it.
 - **"Fine-tune" is now "Performance".** The settings are the same: context
   size, the share on the graphics card, and speed. In AI, fine-tuning
   usually means training a model further, which this never did.
