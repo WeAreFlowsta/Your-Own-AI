@@ -2100,9 +2100,13 @@ fn entry_info(hash: String, e: MessagePlain) -> TranscriptEntryInfo {
 
 /// Transcript order across devices: two devices that appended while apart
 /// can both have taken the same sequence number - time, then the hash,
-/// settles the tie the same way on every device.
+/// settles the tie the same way on every device. An answer and a question
+/// with one number are from before 0.9.9, when a question could be sent
+/// before the answer above it was recorded: the answer goes first
+/// (src/utils/messageOrder.ts is the same rule).
 fn sort_entries(entries: &mut [TranscriptEntryInfo]) {
-    entries.sort_by(|a, b| (a.sequence, a.timestamp, &a.hash).cmp(&(b.sequence, b.timestamp, &b.hash)));
+    let place = |e: &TranscriptEntryInfo| (e.sequence, e.role == "user", e.timestamp);
+    entries.sort_by(|a, b| place(a).cmp(&place(b)).then_with(|| a.hash.cmp(&b.hash)));
 }
 
 /// A conversation another device backed up, read from the Vault's copy of
@@ -2856,6 +2860,17 @@ pub(crate) fn test_entry(hash: &str, sequence: u32, timestamp: i64) -> Transcrip
 mod order_tests {
     use super::*;
     use super::test_entry as e;
+
+    #[test]
+    fn an_answer_goes_before_a_question_that_took_its_number() {
+        let mut entries = vec![test_entry("u1", 0, 10), test_entry("u2", 1, 20), test_entry("a1", 1, 21), test_entry("a2", 2, 30)];
+        for e in entries.iter_mut().filter(|e| e.hash.starts_with('a')) {
+            e.role = "assistant".into();
+        }
+        sort_entries(&mut entries);
+        let order: Vec<&str> = entries.iter().map(|e| e.hash.as_str()).collect();
+        assert_eq!(order, ["u1", "a1", "u2", "a2"]);
+    }
 
     #[test]
     fn two_devices_that_took_the_same_sequence_order_by_time_then_hash_everywhere() {

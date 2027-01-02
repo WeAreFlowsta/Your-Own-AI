@@ -8,6 +8,7 @@
  * flushSync is not needed - Qwik signals auto-update the DOM.
  */
 
+import { placesFrom } from "../utils/messageOrder";
 import { personAsked } from "../utils/personAsking";
 import { LOOK_FURTHER, takesOffer } from "../utils/openOffer";
 import { onlyADateLine, opensWithADateLine, withAPlainCitation } from "../utils/memoryDateLine";
@@ -1571,13 +1572,18 @@ export function useChat(props: UseChatProps) {
         };
         pageThreads.set(pageKey, thread);
       }
-      const takeSeq = (): number => {
-        const n = turnSeq++;
+      // Both places are taken now, before anything is written: the next
+      // message starts after them, however long this turn's records take
+      // (utils/messageOrder.ts).
+      let places = placesFrom(turnSeq);
+      const takePlaces = () => {
+        places = placesFrom(turnSeq);
+        turnSeq = places.next;
         if (pageOwns()) state.messageSequence = turnSeq;
         else if (pageHolds()) state.messageSequence = Math.max(state.messageSequence, turnSeq);
         if (thread) thread.seq = turnSeq;
-        return n;
       };
+      takePlaces();
       state.stopAtBoundary = null;
       // The turn is registered at the app root from here on: it outlives
       // this page (utils/turns.ts). "chat" here - a tools session is the
@@ -1961,10 +1967,13 @@ export function useChat(props: UseChatProps) {
             if (!turnConv && earlier) {
               // The earlier turn's records first, so this one follows them.
               await Promise.race([earlier.done, new Promise<void>((r) => setTimeout(r, THREAD_WAIT_MS))]);
-              if (earlier.conv && state.cacheKey === pageKey) {
+              // Also when the page was left with New meanwhile: both were
+              // asked in the one chat.
+              if (earlier.conv) {
                 turnConv = earlier.conv;
                 turnSeq = earlier.seq;
-                if (thread) { thread.conv = turnConv; thread.seq = turnSeq; }
+                if (thread) thread.conv = turnConv;
+                takePlaces();
                 uiLog(`[turns] ${assistantId.slice(0, 8)} joins conversation ${turnConv.slice(0, 12)}, which an earlier message was still creating`);
                 if (pageOwns()) { state.conversationHash = turnConv; state.messageSequence = turnSeq; }
                 else if (pageHolds() && !state.conversationHash) { state.conversationHash = turnConv; state.messageSequence = Math.max(state.messageSequence, turnSeq); }
@@ -2016,7 +2025,7 @@ export function useChat(props: UseChatProps) {
               turnConv!,
               "user",
               userInput,
-              takeSeq(),
+              places.question,
               "user",
               undefined,
               undefined,
@@ -2628,7 +2637,7 @@ export function useChat(props: UseChatProps) {
             // Record assistant message - with full provenance: sources, the
             // exact system prompt it ran under, mode, and the runtime/build.
             if (sources?.length) uiLog(`[web] recording the reply with ${sources.length} source(s)`);
-            const replySeq = takeSeq();
+            const replySeq = places.reply;
             const assistantMsgHash = await recordMessage(
               holochainId,
               turnConv!,
@@ -2764,9 +2773,6 @@ export function useChat(props: UseChatProps) {
                 : m,
             );
             const stoppedPre = preRecord;
-            // Take this partial's place in the order NOW: the message that
-            // interrupted it is sent straight after and takes the next one.
-            const stoppedSeq = takeSeq();
             void (async () => {
               const pre = stoppedPre ? await stoppedPre : null;
               if (!pre || !recordCtx.holochainId || !turnConv) { thread?.finish(); return; }
@@ -2776,7 +2782,7 @@ export function useChat(props: UseChatProps) {
                   turnConv,
                   "assistant",
                   partialText,
-                  stoppedSeq,
+                  places.reply,
                   recordCtx.modelName,
                   partialThinking || undefined,
                   undefined,

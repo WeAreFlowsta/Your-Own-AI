@@ -1,4 +1,5 @@
 import { MEMORY_SHARED_EVENT, type MemorySharedDetail } from "../../components/memory/SentLine";
+import { withTurn } from "../../utils/messageOrder";
 import { LOOK_FURTHER } from "../../utils/openOffer";
 import { lastKnownEntitled } from "../../utils/entitlement";
 import { toggleAgentView } from "../../utils/agentView";
@@ -226,11 +227,7 @@ export default component$(() => {
       const base = withoutUnansweredPlaceholder(chatState.messages);
       // A bubble that never got anything (cancelled before output) is noise.
       const empty = t.assistant.content === "" && !(t.assistant.agentLog ?? []).length && !t.assistant.error;
-      chatState.messages = [
-        ...base,
-        ...(base.some((m) => m.role === "user" && m.content === t.user.content) ? [] : [{ ...t.user }]),
-        ...(empty ? [] : [{ ...t.assistant, isLoading: false }]),
-      ];
+      chatState.messages = withTurn(base, { ...t.user }, empty ? null : { ...t.assistant, isLoading: false });
     }
   });
   // The records' view of the open conversation plus the attached turn: the
@@ -239,12 +236,7 @@ export default component$(() => {
   const shownMessages = useComputed$(() => {
     const t = attached.value;
     if (!t) return chatState.messages;
-    const base = withoutUnansweredPlaceholder(chatState.messages);
-    return [
-      ...base,
-      ...(base.some((m) => m.role === "user" && m.content === t.user.content) ? [] : [t.user]),
-      t.assistant,
-    ];
+    return withTurn(withoutUnansweredPlaceholder(chatState.messages), t.user, t.assistant);
   });
 
   // Folder (Build agent) session - while a folder is open, every prompt goes

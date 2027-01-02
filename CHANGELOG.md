@@ -135,6 +135,12 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   ended in the middle of a sentence or a line of code and looked complete.
   The model now goes on where it stopped, and you get one whole reply. If it
   still can't finish, a line under the reply says so.
+- **Questions and answers stay in order.** A question sent while the answer
+  before it was still being saved could appear above that answer when the
+  conversation was opened again. Conversations already saved that way are
+  shown in the right order too.
+- **One chat stays one conversation.** Right after the app starts, a second
+  question followed by "New" could be saved as a conversation of its own.
 
 ### Routing
 - **Questions about what has changed lately are noticed.** "Have people

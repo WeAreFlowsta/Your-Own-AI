@@ -132,7 +132,19 @@ describe("a reply that reaches its length limit", () => {
     await press('button[title^="Conversations"]');
     await press('[data-testid="conversation-item"] [data-testid="conversation-open"]');
     await (await $('[data-testid="reply-ran-out"]')).waitForExist({ timeout: 120_000 });
+    // Both questions are there too, in their places, and stay.
+    const drawn = () => browser.execute(() => [...document.querySelectorAll('[data-testid="chat-message"]')].map((m) => `${(m as HTMLElement).dataset.role}: ${(m as HTMLElement).dataset.rememberSeq ?? "-"} ${(m as HTMLElement).innerText.replace(/\s+/g, " ").slice(0, 40)}`));
+    console.log(`e2e: at once: ${JSON.stringify(await drawn())}`);
+    const roles = async () => (await drawn()).map((m) => m.split(":")[0]).join(" ");
+    await browser.waitUntil(async () => (await roles()) === "user assistant user assistant", { timeout: 15_000, timeoutMsg: "a question is missing from the conversation opened again" }).catch(async (e) => {
+      console.log(`e2e: in the end: ${JSON.stringify(await drawn())}`);
+      await shot("reply-ran-out-again");
+      throw e;
+    });
+    await browser.pause(1_500);
+    console.log(`e2e: after a moment: ${JSON.stringify(await drawn())}`);
     await shot("reply-ran-out-again");
+    expect(await roles()).toBe("user assistant user assistant");
     // Under the one reply that ran out, and not under the one that went on.
     expect((await $$('[data-testid="reply-ran-out"]')).length).toBe(1);
   });
