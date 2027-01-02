@@ -1,0 +1,49 @@
+name: Engine loads the catalog
+
+# Before an engine update is merged: every model file in the catalog is
+# tried on the engine the branch pins (scripts/catalog-loads.py). Only the
+# first part of each file is fetched.
+on:
+  push:
+    branches: ["engine-*"]
+    paths:
+      - "src-tauri/src/engine.rs"
+      - "scripts/catalog-loads.py"
+      - ".github/workflows/engine-catalog.yml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Engine release to try, such as llama-b13865 (empty: the one this branch pins)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  loads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the engine
+        env:
+          ASKED: ${{ inputs.tag }}
+        run: |
+          tag="${ASKED:-$(sed -n 's/^pub const LLAMA_ENGINE_TAG: &str = "\(.*\)";/\1/p' src-tauri/src/engine.rs)}"
+          echo "engine: $tag"
+          sudo apt-get update -q && sudo apt-get install -y -q libvulkan1 libgomp1
+          curl -fsSL -o "$RUNNER_TEMP/llama-server" \
+            "https://github.com/WeAreFlowsta/Your-Own-AI/releases/download/$tag/llama-server-x86_64-unknown-linux-gnu"
+          chmod +x "$RUNNER_TEMP/llama-server"
+          "$RUNNER_TEMP/llama-server" --version
+      - name: Try the catalog, part ${{ matrix.part }} of 8
+        run: python3 scripts/catalog-loads.py "$RUNNER_TEMP/llama-server" loads.tsv --part ${{ matrix.part }}/8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loads-${{ matrix.part }}
+          path: loads.tsv

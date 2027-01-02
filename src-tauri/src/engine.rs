@@ -21,7 +21,7 @@ use tauri::{AppHandle, Emitter, Manager};
 /// installer build fails when they disagree. Optional engine downloads
 /// use the same tag, so the bundled engine and any downloaded backend
 /// stay version-locked.
-pub const LLAMA_ENGINE_TAG: &str = "llama-b13735";
+pub const LLAMA_ENGINE_TAG: &str = "llama-b13865";
 
 /// Repo whose `llama-<tag>` releases hold the bundled binaries AND the
 /// optional engine zips (built by build-llama-binaries.yml).
@@ -34,8 +34,8 @@ const ENGINE_RELEASE_REPO: &str = "WeAreFlowsta/Your-Own-AI";
 /// the release page is the only thing standing between a download and a
 /// swapped binary otherwise. Update WITH every LLAMA_ENGINE_TAG bump.
 const CUDA_ZIP_SHA256: &[(&str, &str)] = &[
-    ("x86_64-unknown-linux-gnu", "01b914651b14783858feaa5d0cbe44b73e42d4b5b2f5146c33274e234feb068c"),
-    ("x86_64-pc-windows-msvc", "9f53c32d6c8d10cbef5d77d9bbf524d5c43d264af285b44daa45f90439c5c131"),
+    ("x86_64-unknown-linux-gnu", "78faa2e059d2c6ac4c2478deeab9eae38a4d0667352f585c72017fb6fb1c3c23"),
+    ("x86_64-pc-windows-msvc", "84bdc2b6d4ce4546ef06b7c3fcd1b9115860eda464c81da91684eb458bcc4ebe"),
 ];
 
 /// Size in bytes of each CUDA engine zip on the pinned release (GitHub's
@@ -43,8 +43,8 @@ const CUDA_ZIP_SHA256: &[(&str, &str)] = &[
 /// offer and Settings say this number - the tray counts the same bytes.
 /// Update WITH every LLAMA_ENGINE_TAG bump, beside the checksums.
 const CUDA_ZIP_BYTES: &[(&str, u64)] = &[
-    ("x86_64-unknown-linux-gnu", 959_485_060),
-    ("x86_64-pc-windows-msvc", 846_284_119),
+    ("x86_64-unknown-linux-gnu", 959_666_440),
+    ("x86_64-pc-windows-msvc", 846_387_817),
 ];
 
 /// The pinned engine as release manifests name it: (target, version, size,
