@@ -156,7 +156,7 @@ def load(engine, check):
             return True, "loads (its context is larger than this computer's memory)"
         lines = [x.strip() for x in said.decode(errors="replace").split("\n") if x.strip()]
         why = [x for x in lines if re.search(r"error|failed|unknown|check_tensor", x, re.I)] or lines
-        return False, f"{'no verdict in time' if ended is None and not why else 'does not load'} (exit {ended}): " + " / ".join(why[-4:])[:600]
+        return False, f"{'no verdict in time' if ended is None and not why else 'does not load'} (exit {ended}): " + " / ".join(why[:3])[:600]
 
 
 def main():
