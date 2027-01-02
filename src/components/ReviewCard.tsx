@@ -75,7 +75,21 @@ export const ReviewCard = component$<{ messageId: string; canFix: boolean; canRe
         <div class="mt-3 flex justify-between gap-3">
           <LiquidMetalButton variant="secondary" class="px-4 py-2 text-sm" testId="review-close" onClick$={() => closeReview(messageId)}>Close</LiquidMetalButton>
           {canRetry && (
-            <LiquidMetalButton class="px-4 py-2 text-sm" testId="review-again" onClick$={() => { window.dispatchEvent(new CustomEvent(REVIEW_ASK_EVENT, { detail: messageId })); }}>Try again</LiquidMetalButton>
+            <LiquidMetalButton class="px-4 py-2 text-sm" testId="review-again" onClick$={() => { window.dispatchEvent(new CustomEvent(REVIEW_ASK_EVENT, { detail: { id: messageId } })); }}>Try again</LiquidMetalButton>
+          )}
+        </div>
+      </section>
+    );
+  }
+  if (s.kind === "askOnline") {
+    return (
+      <section class={card} data-testid="review-ask-online">
+        <p class="text-sm text-[var(--text-primary)]" role="alert">No model on this computer can check this. {s.name} can, online.</p>
+        <p class="mt-0.5 text-sm text-[var(--text-secondary)]">The changed lines, your request and your project instructions would be sent to it.</p>
+        <div class="mt-3 flex justify-between gap-3">
+          <LiquidMetalButton variant="secondary" class="px-4 py-2 text-sm" testId="review-close" onClick$={() => closeReview(messageId)}>Cancel</LiquidMetalButton>
+          {canRetry && (
+            <LiquidMetalButton class="px-4 py-2 text-sm" testId="review-online" onClick$={() => { window.dispatchEvent(new CustomEvent(REVIEW_ASK_EVENT, { detail: { id: messageId, online: true } })); }}>Check online</LiquidMetalButton>
           )}
         </div>
       </section>

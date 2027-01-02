@@ -8,6 +8,7 @@
  * flushSync is not needed - Qwik signals auto-update the DOM.
  */
 
+import { placesFrom } from "../utils/messageOrder";
 import { personAsked } from "../utils/personAsking";
 import { LOOK_FURTHER, takesOffer } from "../utils/openOffer";
 import { onlyADateLine, opensWithADateLine, withAPlainCitation } from "../utils/memoryDateLine";
@@ -506,7 +507,9 @@ export function useChat(props: UseChatProps) {
                 content:
                   m.role === "assistant" && m.stopped
                     ? `${m.content}\n[The person interrupted the reply here.]`
-                    : m.content,
+                    : m.role === "assistant" && m.ranOut
+                      ? `${m.content}\n[This reply ran out of room here, before it was finished.]`
+                      : m.content,
               },
         );
 
@@ -1569,13 +1572,18 @@ export function useChat(props: UseChatProps) {
         };
         pageThreads.set(pageKey, thread);
       }
-      const takeSeq = (): number => {
-        const n = turnSeq++;
+      // Both places are taken now, before anything is written: the next
+      // message starts after them, however long this turn's records take
+      // (utils/messageOrder.ts).
+      let places = placesFrom(turnSeq);
+      const takePlaces = () => {
+        places = placesFrom(turnSeq);
+        turnSeq = places.next;
         if (pageOwns()) state.messageSequence = turnSeq;
         else if (pageHolds()) state.messageSequence = Math.max(state.messageSequence, turnSeq);
         if (thread) thread.seq = turnSeq;
-        return n;
       };
+      takePlaces();
       state.stopAtBoundary = null;
       // The turn is registered at the app root from here on: it outlives
       // this page (utils/turns.ts). "chat" here - a tools session is the
@@ -1765,6 +1773,8 @@ export function useChat(props: UseChatProps) {
         const sampling = wireSampling(selectedAi.aiConfig);
 
         let fullResponse = "";
+        // The reply reached its length limit, or the context is full.
+        let cut = false;
         let updateCount = 0;
         let lastFlushAt = 0;
         let firstChunkTime: number | null = null;
@@ -1957,10 +1967,13 @@ export function useChat(props: UseChatProps) {
             if (!turnConv && earlier) {
               // The earlier turn's records first, so this one follows them.
               await Promise.race([earlier.done, new Promise<void>((r) => setTimeout(r, THREAD_WAIT_MS))]);
-              if (earlier.conv && state.cacheKey === pageKey) {
+              // Also when the page was left with New meanwhile: both were
+              // asked in the one chat.
+              if (earlier.conv) {
                 turnConv = earlier.conv;
                 turnSeq = earlier.seq;
-                if (thread) { thread.conv = turnConv; thread.seq = turnSeq; }
+                if (thread) thread.conv = turnConv;
+                takePlaces();
                 uiLog(`[turns] ${assistantId.slice(0, 8)} joins conversation ${turnConv.slice(0, 12)}, which an earlier message was still creating`);
                 if (pageOwns()) { state.conversationHash = turnConv; state.messageSequence = turnSeq; }
                 else if (pageHolds() && !state.conversationHash) { state.conversationHash = turnConv; state.messageSequence = Math.max(state.messageSequence, turnSeq); }
@@ -2012,7 +2025,7 @@ export function useChat(props: UseChatProps) {
               turnConv!,
               "user",
               userInput,
-              takeSeq(),
+              places.question,
               "user",
               undefined,
               undefined,
@@ -2068,6 +2081,11 @@ export function useChat(props: UseChatProps) {
 
           if (chunk.type === "sources") {
             sources = chunk.data;
+            continue;
+          }
+
+          if (chunk.type === "cut") {
+            cut = true;
             continue;
           }
 
@@ -2177,6 +2195,8 @@ export function useChat(props: UseChatProps) {
           uiLog(`[chat] ${dateLineOnly ? "a reply that was only the line above a passage, or a copy of one" : `empty reply after ${updateCount} update(s)`} - one retry with a plain-words steer`);
           if (thoughtsOnly) uiLog("[chat] the reply was all thinking and no answer - asked once more with thinking off");
           if (dateLineOnly || thoughtsOnly) fullResponse = "";
+          const firstCut = cut;
+          cut = false;
           state.messages = state.messages.map((m) =>
             m.id === assistantId
               ? { ...m, statusText: "Asking again...", isLoading: true }
@@ -2217,6 +2237,7 @@ export function useChat(props: UseChatProps) {
                 tokenUsage = chunk.data;
                 continue;
               }
+              if (chunk.type === "cut") cut = true;
               if (chunk.type !== "text") continue;
               if (firstChunkTime === null) firstChunkTime = Date.now();
               fullResponse += chunk.content;
@@ -2242,6 +2263,7 @@ export function useChat(props: UseChatProps) {
           // second ask brought nothing.
           if ((dateLineOnly || thoughtsOnly) && !extractThinkingFromContent(fullResponse).contentWithoutThinking.trim()) {
             fullResponse = firstReply;
+            cut = firstCut;
             retryDidNotRun = false;
           }
         }
@@ -2290,6 +2312,88 @@ export function useChat(props: UseChatProps) {
               throw new Error(DEVICE_DID_NOT_KNOW);
             }
           }
+        }
+        // A reply that reached its length limit goes on by itself: the rest
+        // is asked for and put after what is whole of it, until it is
+        // finished, a few times at most, and only while the model has room.
+        // What is still unfinished then says so under the reply. Until 0.9.9
+        // it ended in the middle of a line and looked finished.
+        if (cut && !controller.signal.aborted) {
+          const { GO_ON_AT_MOST, ROOM_TO_GO_ON, goesInCircles, goOnWords, joined, wholePart } = await import("../utils/replyGoesOn");
+          const first = extractThinkingFromContent(fullResponse);
+          let visible = first.contentWithoutThinking;
+          const asText = (m: { content: unknown }) => (typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((p: { text?: string }) => p.text ?? "").join("\n") : "");
+          for (let round = 1; cut && round <= GO_ON_AT_MOST && visible.trim(); round++) {
+            if (goesInCircles(visible)) {
+              uiLog("[chat] the reply reached its length limit going in circles - not asked for more");
+              break;
+            }
+            const kept = wholePart(visible);
+            if (!isOnlineModel && !isExternalModel) {
+              const need = (await turnTokensFor([{ content: kept }], chatHistory.map(asText).join("\n"), null, images.length, systemPrompt)) - 1_500 + ROOM_TO_GO_ON;
+              // Not growContextFor: a refusal there takes the whole turn back.
+              const room = await invoke<{ ctx: number }>("ensure_context", {
+                minTokens: need,
+                model: preferredModel?.endsWith(".gguf") ? preferredModel : null,
+              }).then((r) => r.ctx, () => -1);
+              if (room < 0 || (room > 0 && need > room)) {
+                uiLog(`[chat] the reply reached its length limit and there is no room for more of it (needs about ${need} tokens)`);
+                break;
+              }
+            }
+            uiLog(`[chat] the reply reached its length limit - asking for the rest (${round})`);
+            cut = false;
+            let part = "";
+            try {
+              for await (const chunk of llamaServerApi.chatCompletion(
+                [...chatHistory, { role: "assistant" as const, content: kept }, { role: "user" as const, content: goOnWords(kept) }],
+                systemPrompt,
+                controller.signal,
+                maxTokens,
+                false,
+                preferredModel || undefined,
+                undefined,
+                "low" as const,
+                state.cacheKey,
+                sampling
+              )) {
+                if (chunk.type === "cut") cut = true;
+                if (chunk.type === "usage") {
+                  const sofar = tokenUsage?.completion_tokens ?? 0;
+                  tokenUsage = { ...chunk.data, completion_tokens: sofar + chunk.data.completion_tokens, total_tokens: chunk.data.total_tokens + sofar };
+                }
+                if (chunk.type !== "text") continue;
+                part += chunk.content;
+                const shown = joined(kept, extractThinkingFromContent(part).contentWithoutThinking);
+                // The person sent something meanwhile: the same rule as above.
+                const boundaryAsked = state.stopAtBoundary ?? getTurn(assistantId)?.stopAtBoundary ?? null;
+                const stopAt = boundaryAsked !== null ? boundaryIndex(shown, boundaryAsked) : null;
+                const now = Date.now();
+                if (stopAt === null && now - lastFlushAt < 50) continue;
+                lastFlushAt = now;
+                const content = stopAt === null ? shown : shown.slice(0, stopAt);
+                state.messages = state.messages.map((m) => (m.id === assistantId ? { ...m, content, isLoading: true } : m));
+                updateTurn(assistantId, { assistant: { content, isLoading: true } });
+                if (stopAt !== null) {
+                  controller.abort();
+                  break;
+                }
+              }
+            } catch (e) {
+              if (controller.signal.aborted) throw e;
+              uiLog(`[chat] the rest of the reply did not come: ${String(e).slice(0, 160)}`);
+              cut = true;
+              if (!part.trim()) break;
+            }
+            if (controller.signal.aborted) throw new DOMException("Stopped by the person", "AbortError");
+            const more = extractThinkingFromContent(part).contentWithoutThinking;
+            if (!more.trim()) {
+              cut = true;
+              break;
+            }
+            visible = joined(kept, more);
+          }
+          fullResponse = first.thinking ? `<think>\n${first.thinking}\n</think>\n${visible}` : visible;
         }
         // The line above a passage, when the model's own answer follows it,
         // reads as a plain citation.
@@ -2386,6 +2490,7 @@ export function useChat(props: UseChatProps) {
           tokens: tokenFigures,
           sources: sources || undefined,
           library: libraryGiven.length ? libraryGiven : undefined,
+          ranOut: cut || undefined,
         };
         updateTurn(assistantId, { assistant: { ...finished, statusText: undefined } });
         state.messages = state.messages.map((m) => (m.id === assistantId ? { ...m, ...finished } : m));
@@ -2532,7 +2637,7 @@ export function useChat(props: UseChatProps) {
             // Record assistant message - with full provenance: sources, the
             // exact system prompt it ran under, mode, and the runtime/build.
             if (sources?.length) uiLog(`[web] recording the reply with ${sources.length} source(s)`);
-            const replySeq = takeSeq();
+            const replySeq = places.reply;
             const assistantMsgHash = await recordMessage(
               holochainId,
               turnConv!,
@@ -2573,6 +2678,7 @@ export function useChat(props: UseChatProps) {
                 // pointers to the exchanges, with the fingerprint of the
                 // turn as it was sent.
                 given: givenRecord,
+                ran_out: cut || undefined,
               },
             );
             // Remember the assistant entry's hash so the on-demand "Verify
@@ -2667,9 +2773,6 @@ export function useChat(props: UseChatProps) {
                 : m,
             );
             const stoppedPre = preRecord;
-            // Take this partial's place in the order NOW: the message that
-            // interrupted it is sent straight after and takes the next one.
-            const stoppedSeq = takeSeq();
             void (async () => {
               const pre = stoppedPre ? await stoppedPre : null;
               if (!pre || !recordCtx.holochainId || !turnConv) { thread?.finish(); return; }
@@ -2679,7 +2782,7 @@ export function useChat(props: UseChatProps) {
                   turnConv,
                   "assistant",
                   partialText,
-                  stoppedSeq,
+                  places.reply,
                   recordCtx.modelName,
                   partialThinking || undefined,
                   undefined,

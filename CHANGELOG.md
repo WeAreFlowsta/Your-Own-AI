@@ -47,8 +47,9 @@ extracts the entry matching the pushed tag into the GitHub release notes.
 - **Review changes**, on a finished reply that changed files. A model reads
   the changes without being able to change anything, goes through your
   project instructions one by one, and lists what was not followed and any
-  mistakes, with "Fix these". Work done entirely on your own hardware is
-  reviewed there too, unless you choose an online model for it.
+  mistakes, with "Fix these". The check runs on your computer, also when an
+  online model did the work. It goes online only when you choose an online
+  model for it, or say yes when nothing on your computer can do it.
 - **Changes**, in the project's menu. Each file says which AI changed it last
   and when, or that it was changed since, deleted or undone. One file shows
   all its changes, newest first: what you asked, with the way back to that
@@ -128,6 +129,18 @@ extracts the entry matching the pushed tag into the GitHub release notes.
   shown as failed.
 - **A shorter notice when a model's context is tight for project work**,
   with where to change it.
+
+### Replies
+- **A long reply finishes.** A chat reply that reached its length limit
+  ended in the middle of a sentence or a line of code and looked complete.
+  The model now goes on where it stopped, and you get one whole reply. If it
+  still can't finish, a line under the reply says so.
+- **Questions and answers stay in order.** A question sent while the answer
+  before it was still being saved could appear above that answer when the
+  conversation was opened again. Conversations already saved that way are
+  shown in the right order too.
+- **One chat stays one conversation.** Right after the app starts, a second
+  question followed by "New" could be saved as a conversation of its own.
 
 ### Routing
 - **Questions about what has changed lately are noticed.** "Have people

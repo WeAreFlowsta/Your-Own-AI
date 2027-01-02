@@ -71,6 +71,9 @@ test("reviewing changes can be put on this computer, the server or an online mod
   assert.deepEqual(writesFor(job("review"), "device"), { routingPlaceReview: "device" });
   assert.deepEqual(writesFor(job("review"), "online:x"), { routingPlaceReview: "", routingOnlineReview: "online:x" });
   assert.match(recommendedLine("review", { entitled: false, dial: "balanced", rec, server: false }), /else the same one afresh/);
+  // A plan changes nothing: a check stays here until an online model is chosen for it.
+  assert.equal(recommendedLine("review", { entitled: true, dial: "frontier", rec, server: false }), recommendedLine("review", { entitled: false, dial: "balanced", rec, server: false }));
+  assert.match(chosenLine(job("review"), "online:x"), /sent/);
 });
 
 test("the line under a choice says what happens when the server stops", () => {

@@ -53,11 +53,15 @@ export type ReviewState =
   /** Folded to one line when it was closed, and when the conversation is opened again. */
   | { kind: "done"; review: Review; did: string; open: boolean }
   /** `before`: what an earlier check found, back when this is closed. */
-  | { kind: "trouble"; words: string; before?: ReviewState };
+  | { kind: "trouble"; words: string; before?: ReviewState }
+  /** Nothing on this computer can check it; `name` could, online. */
+  | { kind: "askOnline"; name: string; before?: ReviewState };
 
 export const REVIEW_EVENT = "yoai-review";
 /** Asked for by a button under a reply; the chat page knows the rest. */
 export const REVIEW_ASK_EVENT = "yoai-review-ask";
+/** What REVIEW_ASK_EVENT carries: the reply, and a yes to an online model for this one check. */
+export interface ReviewAsk { id: string; online?: boolean }
 /** "Fix these": the words to send as the person's next message. */
 export const REVIEW_FIX_EVENT = "yoai-review-fix";
 
@@ -73,7 +77,7 @@ function set(id: string, state: ReviewState | null): void {
 
 export const closeReview = (id: string) => {
   const now = states.get(id);
-  set(id, now?.kind === "done" ? { ...now, open: false } : now?.kind === "trouble" ? (now.before ?? null) : null);
+  set(id, now?.kind === "done" ? { ...now, open: false } : now?.kind === "trouble" || now?.kind === "askOnline" ? (now.before ?? null) : null);
 };
 export const openReview = (id: string) => {
   const now = states.get(id);
@@ -91,10 +95,13 @@ export function keptReview(v: unknown): KeptReview | undefined {
 }
 export const reviewRunning = () => [...states.values()].some((s) => s.kind === "running");
 
-export async function startReview(id: string, ask: { folder: string; ai: string; promptIndex: number; asked: string; did: string }): Promise<KeptReview | null> {
+/** The online model the app would use when nothing here can (router.rs, ASK_ONLINE). */
+export const askedOnline = (e: string) => /^ask-online:(.+)$/.exec(e)?.[1] ?? null;
+
+export async function startReview(id: string, ask: { folder: string; ai: string; promptIndex: number; asked: string; did: string; online?: boolean }): Promise<KeptReview | null> {
   if (reviewRunning()) return null;
   const was = states.get(id);
-  const before = was?.kind === "trouble" ? was.before : was?.kind === "done" ? was : undefined;
+  const before = was?.kind === "trouble" || was?.kind === "askOnline" ? was.before : was?.kind === "done" ? was : undefined;
   const mine = ++runs;
   back = { id, before };
   set(id, { kind: "running", since: Date.now(), step: null, did: ask.did });
@@ -110,13 +117,15 @@ export async function startReview(id: string, ask: { folder: string; ai: string;
       ai: ask.ai,
       promptIndex: ask.promptIndex,
       asked: ask.asked,
-      did: { model: ask.did, home: !ask.did.startsWith("online:") },
+      did: { model: ask.did },
+      online: !!ask.online,
     });
     if (mine !== runs) return null;
     set(id, { kind: "done", review, did: ask.did, open: true });
     return { review, did: ask.did };
   } catch (e) {
-    if (mine === runs) set(id, String(e) === "stopped" ? (before ?? null) : { kind: "trouble", words: String(e), before });
+    const online = askedOnline(String(e));
+    if (mine === runs) set(id, String(e) === "stopped" ? (before ?? null) : online ? { kind: "askOnline", name: online, before } : { kind: "trouble", words: String(e), before });
     return null;
   } finally {
     off();

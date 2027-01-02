@@ -1,4 +1,5 @@
 import { MEMORY_SHARED_EVENT, type MemorySharedDetail } from "../../components/memory/SentLine";
+import { withTurn } from "../../utils/messageOrder";
 import { LOOK_FURTHER } from "../../utils/openOffer";
 import { lastKnownEntitled } from "../../utils/entitlement";
 import { toggleAgentView } from "../../utils/agentView";
@@ -20,7 +21,7 @@ import { useAgentSession, readRecentFolders, resolveBinaryPath } from "../../hoo
 import { instructionsGiven, projectName } from "../../utils/projectInstructions";
 import { chooseProjectFolder, conversationProject } from "../../utils/projectFolder";
 import { copyPlace, type BroughtNote, type WorkCopy } from "../../utils/projectCopy";
-import { REVIEW_ASK_EVENT, REVIEW_FIX_EVENT, startReview } from "../../utils/review";
+import { REVIEW_ASK_EVENT, REVIEW_FIX_EVENT, startReview, type ReviewAsk } from "../../utils/review";
 import { permissionModeForTools, setPermissionModeForTools, type AgentPermissionMode } from "../../utils/agentPermissions";
 import { ConversationsDrawer } from "../../components/ConversationsDrawer";
 import { useTurns } from "../../contexts/TurnsContext";
@@ -226,11 +227,7 @@ export default component$(() => {
       const base = withoutUnansweredPlaceholder(chatState.messages);
       // A bubble that never got anything (cancelled before output) is noise.
       const empty = t.assistant.content === "" && !(t.assistant.agentLog ?? []).length && !t.assistant.error;
-      chatState.messages = [
-        ...base,
-        ...(base.some((m) => m.role === "user" && m.content === t.user.content) ? [] : [{ ...t.user }]),
-        ...(empty ? [] : [{ ...t.assistant, isLoading: false }]),
-      ];
+      chatState.messages = withTurn(base, { ...t.user }, empty ? null : { ...t.assistant, isLoading: false });
     }
   });
   // The records' view of the open conversation plus the attached turn: the
@@ -239,12 +236,7 @@ export default component$(() => {
   const shownMessages = useComputed$(() => {
     const t = attached.value;
     if (!t) return chatState.messages;
-    const base = withoutUnansweredPlaceholder(chatState.messages);
-    return [
-      ...base,
-      ...(base.some((m) => m.role === "user" && m.content === t.user.content) ? [] : [t.user]),
-      t.assistant,
-    ];
+    return withTurn(withoutUnansweredPlaceholder(chatState.messages), t.user, t.assistant);
   });
 
   // Folder (Build agent) session - while a folder is open, every prompt goes
@@ -2455,7 +2447,8 @@ export default component$(() => {
   // eslint-disable-next-line qwik/no-use-visible-task
   useVisibleTask$(({ cleanup }) => {
     const askFor = (e: Event) => {
-      const at = chatState.messages.findIndex((m) => m.id === (e as CustomEvent<string>).detail);
+      const { id, online } = (e as CustomEvent<ReviewAsk>).detail;
+      const at = chatState.messages.findIndex((m) => m.id === id);
       const m = chatState.messages[at];
       const folder = agentState.folderPath;
       const ai = selectedAi.value.aiConfig?.id;
@@ -2464,7 +2457,7 @@ export default component$(() => {
       uiLog(`[review] asked for on ${m.id.slice(0, 8)}, done by ${m.servedBy ?? "-"}`);
       const agentKey = selectedAi.value.aiConfig?.agentPubKey;
       const conversation = chatState.conversationHash;
-      void startReview(m.id, { folder, ai, promptIndex: m.promptIndex, asked: asked?.role === "user" ? asked.content : "", did: m.servedBy ?? "" }).then(async (review) => {
+      void startReview(m.id, { folder, ai, promptIndex: m.promptIndex, asked: asked?.role === "user" ? asked.content : "", did: m.servedBy ?? "", online }).then(async (review) => {
         // Kept with the reply, also when this page shows another conversation by now.
         const reply = chatState.messages.find((x) => x.id === m.id)?.transcriptHash ?? getTurn(m.id)?.assistant.transcriptHash ?? m.transcriptHash;
         if (!review || !agentKey || !conversation || !reply) return;

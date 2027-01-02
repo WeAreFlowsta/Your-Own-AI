@@ -386,8 +386,6 @@ fn put_together(instructions: &[String], answers: Vec<Answer>, lines: &BTreeMap<
 pub struct Did {
     /// The model that did the work.
     pub model: String,
-    /// All of it on the person's own hardware.
-    pub home: bool,
 }
 
 /// Models this module asked for by name, each good for one review. The
@@ -462,13 +460,14 @@ pub async fn review_changes(
     prompt_index: u64,
     asked: String,
     did: Did,
+    online: bool,
 ) -> Result<Review, String> {
     let (stop, stopped) = tokio::sync::oneshot::channel();
     if let Ok(mut s) = STOP.lock() {
         *s = Some(stop);
     }
     tokio::select! {
-        r = check(app, state, folder, ai, prompt_index, asked, did) => r,
+        r = check(app, state, folder, ai, prompt_index, asked, did, online) => r,
         Ok(()) = stopped => Err("stopped".into()),
     }
 }
@@ -481,6 +480,7 @@ async fn check(
     prompt_index: u64,
     asked: String,
     did: Did,
+    online: bool,
 ) -> Result<Review, String> {
     let got = crate::agent_bridge::changes_of_session(&state).await?;
     // In a copy of the project the changes are in the copy.
@@ -512,7 +512,7 @@ async fn check(
     let (instructions, against, (texts, lines)) = read;
     let files = lines.len();
 
-    let by = crate::router::reviewer(&app, &ai, &did.model, did.home).await?;
+    let by = crate::router::reviewer(&app, &ai, &did.model, online).await?;
     let window = if by.model.ends_with(".gguf") { crate::llm::window_if_loaded(&app, &by.model).await.map_or(8_192, |(w, _)| w) } else { 64_000 };
     let reply = (window / 3).clamp(1_500, 6_000);
     let asked: String = crate::secret_mask::mask(&asked.chars().take(4_000).collect::<String>(), &Default::default()).text;

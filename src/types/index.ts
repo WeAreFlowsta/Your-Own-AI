@@ -184,6 +184,8 @@ export interface Message {
   isLoading?: boolean;
   /** The user stopped this reply - shown and recorded as far as it got. */
   stopped?: boolean;
+  /** The reply ran out of room before it was finished, also after it was asked to go on. */
+  ranOut?: boolean;
   /** Why Verify sources could not run, or that it matched nothing. */
   groundingNote?: string;
   error?: string | null;
@@ -555,6 +557,8 @@ export interface HolochainTranscriptEntry {
   // Provenance (recorded from Phase A+; null on older entries)
   /** Reply stopped by the user - recorded as far as it got. */
   stopped?: boolean | null;
+  /** The reply ran out of room before it was finished. */
+  ran_out?: boolean | null;
   sources?: { url: string; title: string }[] | null;
   /** Library documents given for this reply (names and counts). */
   library?: LibraryDocGiven[] | null;

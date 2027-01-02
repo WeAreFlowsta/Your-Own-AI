@@ -102,6 +102,8 @@ pub struct TranscriptEntryInfo {
     pub routing_task: Option<String>,
     /// The user stopped this reply; content is as far as it got.
     pub stopped: Option<bool>,
+    /// The reply ran out of room before it was finished.
+    pub ran_out: Option<bool>,
     /// What memory gave the reply (None for replies from before it was
     /// recorded, and for the person's own messages).
     pub given: Option<crate::memory_block::GivenRecord>,
@@ -367,6 +369,9 @@ pub struct Provenance {
     /// The user stopped this reply; content is as far as it got.
     #[serde(default)]
     pub stopped: Option<bool>,
+    /// The reply ran out of room before it was finished.
+    #[serde(default)]
+    pub ran_out: Option<bool>,
     /// What memory gave the reply: the search's report and pointers to the
     /// exchanges, never their text.
     #[serde(default)]
@@ -416,6 +421,9 @@ struct MessagePlain {
     /// The user stopped this reply; content is as far as it got.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<bool>,
+    /// The reply ran out of room before it was finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_out: Option<bool>,
     /// What memory gave the reply. Like the fields above it lives in the
     /// encrypted plaintext only: no DNA change, old entries read back None.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -783,6 +791,7 @@ pub async fn record_transcript_entry(
         routing_reason: prov.routing_reason,
         routing_task: prov.routing_task,
         stopped: prov.stopped,
+        ran_out: prov.ran_out,
         given: prov.given,
         health,
         agent_log,
@@ -2079,6 +2088,7 @@ fn entry_info(hash: String, e: MessagePlain) -> TranscriptEntryInfo {
         routing_reason: e.routing_reason,
         routing_task: e.routing_task,
         stopped: e.stopped,
+        ran_out: e.ran_out,
         given_line,
         given: e.given,
         health: e.health,
@@ -2090,9 +2100,13 @@ fn entry_info(hash: String, e: MessagePlain) -> TranscriptEntryInfo {
 
 /// Transcript order across devices: two devices that appended while apart
 /// can both have taken the same sequence number - time, then the hash,
-/// settles the tie the same way on every device.
+/// settles the tie the same way on every device. An answer and a question
+/// with one number are from before 0.9.9, when a question could be sent
+/// before the answer above it was recorded: the answer goes first
+/// (src/utils/messageOrder.ts is the same rule).
 fn sort_entries(entries: &mut [TranscriptEntryInfo]) {
-    entries.sort_by(|a, b| (a.sequence, a.timestamp, &a.hash).cmp(&(b.sequence, b.timestamp, &b.hash)));
+    let place = |e: &TranscriptEntryInfo| (e.sequence, e.role == "user", e.timestamp);
+    entries.sort_by(|a, b| place(a).cmp(&place(b)).then_with(|| a.hash.cmp(&b.hash)));
 }
 
 /// A conversation another device backed up, read from the Vault's copy of
@@ -2734,6 +2748,7 @@ mod size_guard_tests {
             routing_reason: None,
             routing_task: None,
             stopped: None,
+            ran_out: None,
             given: None,
             health: None,
             agent_log: log,
@@ -2836,7 +2851,7 @@ pub(crate) fn test_entry(hash: &str, sequence: u32, timestamp: i64) -> Transcrip
         hash: hash.into(), role: "user".into(), content: String::new(), sequence, timestamp,
         model: String::new(), model_hash: None, provider_fingerprint: None, thinking: None, tokens: None,
         sources: None, system_prompt: None, mode: None, attachments: None, images: None, grounded: None, review: None,
-        library: None, runtime: None, routing_reason: None, routing_task: None, stopped: None, given: None, given_line: None, health: None,
+        library: None, runtime: None, routing_reason: None, routing_task: None, stopped: None, ran_out: None, given: None, given_line: None, health: None,
         agent_log: None, folder_path: None, kept: Vec::new(),
     }
 }
@@ -2845,6 +2860,17 @@ pub(crate) fn test_entry(hash: &str, sequence: u32, timestamp: i64) -> Transcrip
 mod order_tests {
     use super::*;
     use super::test_entry as e;
+
+    #[test]
+    fn an_answer_goes_before_a_question_that_took_its_number() {
+        let mut entries = vec![test_entry("u1", 0, 10), test_entry("u2", 1, 20), test_entry("a1", 1, 21), test_entry("a2", 2, 30)];
+        for e in entries.iter_mut().filter(|e| e.hash.starts_with('a')) {
+            e.role = "assistant".into();
+        }
+        sort_entries(&mut entries);
+        let order: Vec<&str> = entries.iter().map(|e| e.hash.as_str()).collect();
+        assert_eq!(order, ["u1", "a1", "u2", "a2"]);
+    }
 
     #[test]
     fn two_devices_that_took_the_same_sequence_order_by_time_then_hash_everywhere() {

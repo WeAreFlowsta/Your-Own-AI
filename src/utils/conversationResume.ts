@@ -5,6 +5,7 @@
  * as living navigation.
  */
 import { v4 as uuidv4 } from "uuid";
+import { inOrder } from "./messageOrder";
 import { keptReview } from "./review";
 import { getConversations, getConversationsCached, getConversationTextPage, getCopyTranscript, readTranscript, tooLongFor, type ConversationText, type ConversationTextEntry } from "./holochainTranscripts";
 import type {
@@ -146,9 +147,7 @@ export async function loadConversationMessages(
     entries = read.entries;
     failed = read.failed;
   }
-  // Two devices that appended while apart can share a sequence number:
-  // time, then the hash, settles the order the same way everywhere.
-  entries.sort((a, b) => a.sequence - b.sequence || a.timestamp - b.timestamp || a.hash.localeCompare(b.hash));
+  entries.sort(inOrder);
   let folderPath: string | undefined;
   let messages = entries.map((e: HolochainTranscriptEntry): Message => {
     if (e.folder_path) folderPath = e.folder_path;
@@ -204,6 +203,7 @@ export async function loadConversationMessages(
       servedBy: e.model || undefined,
       routingReason: e.routing_reason || undefined,
       stopped: e.stopped || undefined,
+      ranOut: e.ran_out || undefined,
       routingTask: e.routing_task || undefined,
       given: e.given || undefined,
       givenLine: e.given_line || undefined,

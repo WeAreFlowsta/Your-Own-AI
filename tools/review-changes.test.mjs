@@ -7,7 +7,7 @@ registerHooks({
   resolve: (name, context, next) =>
     name.startsWith("@tauri-apps/") ? { url: "data:text/javascript,export const invoke=()=>{}", shortCircuit: true } : next(name, context),
 });
-const { allClear, fixWords, keptReview, placeWords, reviewBy, reviewLines, reviewTitle, runningLine, toFix, waitWords } = await import("../src/utils/review.ts");
+const { allClear, askedOnline, fixWords, keptReview, placeWords, reviewBy, reviewLines, reviewTitle, runningLine, toFix, waitWords } = await import("../src/utils/review.ts");
 
 const c = (text, verdict, why = "", place = null) => ({ text, verdict, why, place });
 const review = (over = {}) => ({
@@ -80,4 +80,10 @@ test("one line when everything was followed and nothing found", () => {
   assert.equal(allClear(review(fine)), true);
   assert.equal(allClear(review({ instructions: [], mistakes: [] })), true);
   for (const not of [{}, { ...fine, unread: ["a"] }, { ...fine, instructions: [c("x", "unclear")] }, { instructions: [], mistakes: [{ what: "m", place: null }] }]) assert.equal(allClear(review(not)), false);
+});
+
+test("the app's question about going online is told apart from a failure", () => {
+  assert.equal(askedOnline("ask-online:GPT-6.3 Astra"), "GPT-6.3 Astra");
+  assert.equal(askedOnline("No model on this computer can check these changes."), null);
+  assert.equal(askedOnline("stopped"), null);
 });

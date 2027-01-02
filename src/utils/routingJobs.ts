@@ -33,7 +33,7 @@ export const JOBS: JobDef[] = [
   { id: "reading", group: "projects", label: "Reading and searching", hint: "Finds and reads files for the lead", placeKey: "routingPlaceReading", models: "none", helper: true },
   { id: "hands", group: "projects", label: "Changing files, builds and tests", hint: "Does the steps the lead hands over", placeKey: "routingPlaceHands", models: "none", helper: true },
   { id: "plan", group: "projects", label: "Writing a plan first", hint: "When you ask for a plan before any change", onlineKey: "routingOnlinePlanning", models: "tools" },
-  { id: "review", group: "projects", label: "Reviewing changes", hint: "Another model checks finished work, when you ask. Work done on this computer is checked here", placeKey: "routingPlaceReview", onlineKey: "routingOnlineReview", models: "chat" },
+  { id: "review", group: "projects", label: "Reviewing changes", hint: "Another model checks finished work, when you ask. Nothing goes online unless you choose an online model", placeKey: "routingPlaceReview", onlineKey: "routingOnlineReview", models: "chat" },
 ];
 
 export const PLACES = ["device", "server", "lead"];
@@ -106,7 +106,7 @@ export function recommendedLine(
     case "plan":
       return "The model that leads";
     case "review":
-      return v.entitled ? "A strong model other than the one that did the work" : "Another model here when one is able, else the same one afresh";
+      return "Another model on this computer when one is able, else the same one afresh";
   }
 }
 
@@ -120,5 +120,6 @@ export function chosenLine(job: JobDef, choice: string): string {
     return "If the server stops answering, this computer answers";
   }
   if (choice === "lead") return "The same model as the lead";
+  if (job.id === "review") return "Online: the changed lines are sent to it";
   return job.id === "fresh" ? "Searches the live web" : "Online";
 }

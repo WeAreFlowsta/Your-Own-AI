@@ -2986,11 +2986,40 @@ fn reviews(cap: u8, did: Option<u8>) -> bool {
     cap >= 6 && did.is_none_or(|d| cap + 1 >= d)
 }
 
+/// Said back instead of a reviewer when nothing on this computer can check
+/// the work and an online model could: its name follows. The page asks the
+/// person, and only their yes sends anything.
+pub const ASK_ONLINE: &str = "ask-online:";
+
+/// Where a check of a turn's changes may run.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum CheckPlace {
+    /// On this computer, whatever is found.
+    Here,
+    /// On this computer; the person may be asked when nothing here can.
+    HereOrAsk,
+    /// Online: the person chose a model for it, or said yes this time.
+    Online,
+}
+
+/// A check is never sent online by itself, also when an online model did the
+/// work (Eric, 2027-01-02). An AI on Offline Only, and "This computer"
+/// chosen for reviewing, are never asked about going online.
+fn check_place(offline_only: bool, place: JobPlace, chosen: bool, agreed: bool) -> CheckPlace {
+    if offline_only || place == JobPlace::Device {
+        CheckPlace::Here
+    } else if chosen || agreed {
+        CheckPlace::Online
+    } else {
+        CheckPlace::HereOrAsk
+    }
+}
+
 /// Who checks a turn's changes (Settings > Routing, "Reviewing changes").
-/// On Recommended: a strong model other than the one that did the work.
-/// Work done entirely on the person's hardware stays there, and an AI on
-/// Offline Only is never checked online.
-pub async fn reviewer(app: &AppHandle, ai: &str, did: &str, home: bool) -> Result<crate::review::Who, String> {
+/// On Recommended: a model on this computer other than the one that did the
+/// work, else that same one. `agreed`: the person said yes to an online
+/// model for this one check.
+pub async fn reviewer(app: &AppHandle, ai: &str, did: &str, agreed: bool) -> Result<crate::review::Who, String> {
     let own = crate::inference_server::model_of(app, ai).unwrap_or_default();
     let offline_only = own == "auto:offline" || own == "auto:my-hardware";
     let local = |model: String| crate::review::Who { model, name: None };
@@ -3002,28 +3031,40 @@ pub async fn reviewer(app: &AppHandle, ai: &str, did: &str, home: bool) -> Resul
         }
     }
     let chosen = store_pref(app, "routingOnlineReview").filter(|p| !p.is_empty());
-    let online_ok = !offline_only && place != JobPlace::Device && (!home || chosen.is_some());
-    if online_ok {
-        if let Some(pool) = routing_models_now(app, &[chosen.as_deref()]).await {
-            let bare = |id: &str| id.strip_prefix("online:").unwrap_or(id).to_string();
-            let same = |a: &str, b: &str| bare(a) == bare(b);
-            let worker = pool.iter().find(|m| same(&m.id, did));
-            let id = match chosen.filter(|c| pool.iter().any(|m| same(&m.id, c))) {
-                Some(c) => Some(c),
-                // The person allowed that one model for work done at home, not another.
-                None if home => None,
-                None => fallback_model(&pool, did, worker, "code", 32_000, false).or_else(|| worker.map(|m| m.id.clone())),
-            };
-            if let Some(m) = id.and_then(|id| pool.iter().find(|m| same(&m.id, &id))) {
-                return Ok(crate::review::Who { model: format!("online:{}", bare(&m.id)), name: Some(m.display_name.clone()) });
-            }
+    let at = check_place(offline_only, place, chosen.is_some(), agreed);
+    if at == CheckPlace::Online {
+        if let Some(who) = online_reviewer(app, did, chosen.as_deref(), agreed).await {
+            return Ok(who);
         }
     }
-    match local_reviewer(app, did).await {
-        Some(m) => Ok(local(m)),
-        None if did.ends_with(".gguf") => Ok(local(did.to_string())),
-        None => agent_local_pick(app, "code", "balanced").await.map(local).ok_or_else(|| "No model on this computer can check these changes.".to_string()),
+    if let Some(m) = local_reviewer(app, did).await {
+        return Ok(local(m));
     }
+    if did.ends_with(".gguf") {
+        return Ok(local(did.to_string()));
+    }
+    if at == CheckPlace::HereOrAsk {
+        if let Some(who) = online_reviewer(app, did, None, true).await {
+            return Err(format!("{ASK_ONLINE}{}", who.name.unwrap_or(who.model)));
+        }
+    }
+    agent_local_pick(app, "code", "balanced").await.map(local).ok_or_else(|| "No model on this computer can check these changes.".to_string())
+}
+
+/// The online model that checks: the chosen one when it can be had, else,
+/// when `any`, a strong one other than the one that did the work.
+async fn online_reviewer(app: &AppHandle, did: &str, chosen: Option<&str>, any: bool) -> Option<crate::review::Who> {
+    let pool = routing_models_now(app, &[chosen]).await?;
+    let bare = |id: &str| id.strip_prefix("online:").unwrap_or(id).to_string();
+    let same = |a: &str, b: &str| bare(a) == bare(b);
+    let worker = pool.iter().find(|m| same(&m.id, did));
+    let id = match chosen.filter(|c| pool.iter().any(|m| same(&m.id, c))) {
+        Some(c) => Some(c.to_string()),
+        // The person allowed that one model, not another.
+        None if !any => None,
+        None => fallback_model(&pool, did, worker, "code", 32_000, false).or_else(|| worker.map(|m| m.id.clone())),
+    }?;
+    pool.iter().find(|m| same(&m.id, &id)).map(|m| crate::review::Who { model: format!("online:{}", bare(&m.id)), name: Some(m.display_name.clone()) })
 }
 
 /// Search-capable: the catalog's search tier, or the marks the live-web
@@ -4535,6 +4576,19 @@ mod tests {
         // A code turn keeps its task's chooser.
         let c = orphaned_followup_model(&models, Some("online:gone"), "code", &picks).unwrap();
         assert!(!c.contains("search") && c != "online:gpt-6-luna", "{c}");
+    }
+
+    #[test]
+    fn a_check_goes_online_only_by_the_person_s_choice() {
+        use super::{check_place, CheckPlace, JobPlace};
+        // Nothing chosen: here, and a question when nothing here can.
+        assert_eq!(check_place(false, JobPlace::Recommended, false, false), CheckPlace::HereOrAsk);
+        // A model chosen for reviewing, or a yes to the question.
+        assert_eq!(check_place(false, JobPlace::Recommended, true, false), CheckPlace::Online);
+        assert_eq!(check_place(false, JobPlace::Recommended, false, true), CheckPlace::Online);
+        // Offline Only and "This computer" hold against both.
+        assert_eq!(check_place(true, JobPlace::Recommended, true, true), CheckPlace::Here);
+        assert_eq!(check_place(false, JobPlace::Device, true, true), CheckPlace::Here);
     }
 
     #[test]

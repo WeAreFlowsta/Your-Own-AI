@@ -8432,6 +8432,17 @@ pub async fn stream_chat_completion(
                                 );
                                 return Ok(());
                             }
+                            // Why the reply ends: said on its last piece. "length"
+                            // is the reply's own limit or the end of the context,
+                            // and the page asks for the rest (replyGoesOn.ts).
+                            if let Some(why) = parsed["choices"][0]["finish_reason"].as_str() {
+                                if why != "stop" {
+                                    log::info!("[LLM] the reply ended with '{why}'");
+                                }
+                                if why == "length" {
+                                    let _ = app.emit(&format!("chat-stream-cut-{}", request_id), ());
+                                }
+                            }
                             // The provider's backend fingerprint rides on every
                             // chunk (OpenAI-compatible `system_fingerprint`);
                             // keep the first non-empty one for the record.
