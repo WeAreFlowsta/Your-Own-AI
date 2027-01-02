@@ -226,6 +226,31 @@ pub(crate) fn forgotten_sources(items: &[Item]) -> Vec<(i64, u32)> {
     items.iter().filter(|i| i.meta.state == ItemState::Forgotten).filter_map(|i| i.meta.source.ptr.map(|p| (p.c, p.s))).collect()
 }
 
+/// Where the items come from that this turn may not be given: forgotten
+/// ones, and ones the person limited to one AI, to the AIs on their own
+/// devices, or to none. The words an item was made from say the same as the
+/// item, so they are held back with it. An item of a project is not here:
+/// it gets its project from where it was said, not from a choice, and its
+/// conversation can be asked about from elsewhere.
+pub(crate) fn held_sources(items: &[Item], who: &Asking) -> Vec<(i64, u32)> {
+    let limited = |i: &Item| !matches!(i.meta.audience, Audience::Project { .. }) && !audience_allows(&i.meta.audience, who);
+    let mut out = forgotten_sources(items);
+    out.extend(items.iter().filter(|i| i.meta.state != ItemState::Forgotten && limited(i)).filter_map(|i| i.meta.source.ptr.map(|p| (p.c, p.s))));
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// May a turn be given this message, found by itself or as the message
+/// beside one that was found? `held` are the messages held back with an item
+/// (`held_sources`, each with the other half of its exchange).
+pub(crate) fn may_give(uses: &[ConvUse], held: &std::collections::HashSet<(i64, u32)>, started_at: i64, seq: u32, who: &Asking) -> May {
+    if held.contains(&(started_at, seq)) {
+        return May::Never;
+    }
+    may_use_message(uses, started_at, seq, who)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +329,35 @@ mod tests {
         let gone = Item { meta: meta_of(&gone).unwrap(), row: gone };
         assert!(!may_use(&gone.meta, "juno", None, false));
         assert_eq!(forgotten_sources(&[gone, item("it-2", C2, 1, "person", None)]), vec![(C1, 7)]);
+    }
+
+    #[test]
+    fn a_limited_item_holds_back_the_words_it_came_from() {
+        let for_atlas = item("it-1", C1, 2, "person", Some(Audience::Ai { ai: "atlas".into() }));
+        let at_home = item("it-2", C1, 6, "person", Some(Audience::LocalAis));
+        let for_none = item("it-3", C2, 1, "person", Some(Audience::None));
+        let for_all = item("it-4", C2, 4, "person", None);
+        let of_a_project = item("it-5", C2, 8, "person", Some(Audience::Project { project: "id:bakery".into() }));
+        let items = [for_atlas, at_home, for_none, for_all, of_a_project];
+        assert_eq!(held_sources(&items, &who("atlas", None, false)), vec![(C2, 1)]);
+        assert_eq!(held_sources(&items, &who("juno", None, false)), vec![(C1, 2), (C2, 1)]);
+        assert_eq!(held_sources(&items, &who("atlas", None, true)), vec![(C1, 6), (C2, 1)], "an online AI, though it is the one the first is for");
+        // Taking the limit away gives the words back.
+        let (wider, _) = set_audience(&items[0], Audience::All, 9);
+        let wider = Item { meta: meta_of(&wider).unwrap(), row: wider };
+        assert_eq!(held_sources(&[wider], &who("juno", None, false)), vec![]);
+    }
+
+    #[test]
+    fn what_is_held_back_is_not_given_beside_another_message_either() {
+        let held: std::collections::HashSet<(i64, u32)> = [(C1, 2), (C1, 3)].into();
+        let uses = vec![ConvUse { started_at: C1, audience: None, private: false, excluded: vec![7] }];
+        let w = who("juno", None, false);
+        assert_eq!(may_give(&uses, &held, C1, 2, &w), May::Never);
+        assert_eq!(may_give(&uses, &held, C1, 3, &w), May::Never, "the reply that says it again");
+        assert_eq!(may_give(&uses, &held, C1, 4, &w), May::Use);
+        assert_eq!(may_give(&uses, &held, C1, 7, &w), May::Never, "a message the person left out");
+        assert_eq!(may_give(&uses, &held, C2, 2, &w), May::Use, "the same place in another conversation");
     }
 
     #[test]

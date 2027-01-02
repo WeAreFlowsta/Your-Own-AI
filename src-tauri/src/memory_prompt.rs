@@ -1069,20 +1069,17 @@ async fn found_beside(
     let open_k = input.conversation.as_deref().filter(|c| !c.is_empty()).and_then(|c| crate::transcript_search::row_key(app, c).ok());
     let on_wire_from = input.on_wire_from.unwrap_or(0);
     // What the person decided about conversations and items: who a
-    // conversation is for, what is kept out, what was forgotten.
+    // conversation is for, what is kept out, what was forgotten, and what
+    // was limited to other AIs: with the exchange each item came from.
     let memory_rows = {
         use tauri::Manager;
         app.state::<std::sync::Arc<crate::commands_holochain::HolochainState>>().get().and_then(|m| m.data_key()).map(|k| crate::memory_rows::read_cache(app, &k, crate::memory_items::SCOPE)).unwrap_or_default()
     };
     let uses = crate::memory_use::conv_uses(&memory_rows);
-    let forgotten = crate::memory_use::forgotten_sources(&crate::memory_items::items(&memory_rows));
     let who = crate::memory_use::Asking { ai: input.founding_key.as_deref().unwrap_or(""), project: input.project.as_deref().filter(|p| !p.is_empty()), online: input.online };
-    let may = |c: &crate::memory_index::Candidate| {
-        if forgotten.contains(&(c.meta.started_at, c.seq)) {
-            return crate::memory_use::May::Never;
-        }
-        crate::memory_use::may_use_message(&uses, c.meta.started_at, c.seq, &who)
-    };
+    let held = crate::memory_reading::whole_exchanges(app, &crate::memory_use::held_sources(&crate::memory_items::items(&memory_rows), &who));
+    let may_at = |started_at: i64, seq: u32| crate::memory_use::may_give(&uses, &held, started_at, seq, &who);
+    let may = |c: &crate::memory_index::Candidate| may_at(c.meta.started_at, c.seq);
     let searched = |c: &crate::memory_index::Candidate| crate::memory_index::searched_by_default(c) && !(open_k.as_deref() == Some(c.k) && c.seq >= on_wire_from);
     let keep = |c: &crate::memory_index::Candidate| searched(c) && may(c) == crate::memory_use::May::Use;
     let at_most = crate::memory_index::FOUND_AT_MOST;
@@ -1137,7 +1134,7 @@ async fn found_beside(
         if uses.is_empty() { 0 } else { conversations.len() as u32 }
     };
     mark("withheld");
-    let (exchanges, mut hidden) = crate::memory_reading::exchanges(app, &hits, input.online).unwrap_or_default();
+    let (exchanges, mut hidden) = crate::memory_reading::exchanges(app, &hits, input.online, &|started_at, seq| may_at(started_at, seq) == crate::memory_use::May::Use).unwrap_or_default();
     // Two messages found side by side are one exchange, not the same one twice.
     let exchanges = mb::without_repeats(exchanges);
     // What memory holds to be true now on this matter: the note for after

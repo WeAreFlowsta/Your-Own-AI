@@ -244,7 +244,9 @@ pub(crate) fn places(app: &AppHandle, hits: &[Hit]) -> Result<Vec<FoundMessage>,
 /// hidden. Also answers how many secrets were hidden.
 /// `online`: the reply is made off this computer, so a neighbor that is
 /// about the person's health does not ride along with the message found.
-pub(crate) fn exchanges(app: &AppHandle, hits: &[Hit], online: bool) -> Result<(Vec<crate::memory_block::Exchange>, u32), String> {
+/// `may`: may this turn be given the message at this place (the start of its
+/// conversation, its sequence)? A neighbor that may not does not ride along.
+pub(crate) fn exchanges(app: &AppHandle, hits: &[Hit], online: bool, may: &dyn Fn(i64, u32) -> bool) -> Result<(Vec<crate::memory_block::Exchange>, u32), String> {
     use crate::memory_block::{Exchange, Said};
     let cached = crate::transcript_search::cached_conversations(app)?;
     let mut read: std::collections::HashMap<String, Vec<crate::transcript_search::CachedEntry>> = std::collections::HashMap::new();
@@ -265,7 +267,7 @@ pub(crate) fn exchanges(app: &AppHandle, hits: &[Hit], online: bool) -> Result<(
         };
         // A neighbor that was itself a report of a search is left out:
         // what it quoted can be found where it was said.
-        let rides = |e: &&crate::transcript_search::CachedEntry| !e.given && crate::memory_health::may_ride_along(e.health, online);
+        let rides = |e: &&crate::transcript_search::CachedEntry| !e.given && crate::memory_health::may_ride_along(e.health, online) && may(c.started_at, e.seq);
         let before = (x > 0).then(|| &entries[x - 1]).filter(rides).map(&mut said);
         let hit = said(&entries[x]);
         let after = entries.get(x + 1).filter(rides).map(&mut said);
@@ -359,6 +361,43 @@ pub(crate) fn hits_beside(app: &AppHandle, hits: &[Hit], to: &[Vec<f32>]) -> Vec
     with_index(app, |open, _| Ok(hits.iter().map(|h| (open.cache.started_at(&h.k), to.iter().map(|v| open.cache.message_likeness(&h.k, h.seq, v)).collect())).collect())).unwrap_or_default()
 }
 
+/// The places of one exchange among a conversation's messages, each by
+/// whether the person wrote it: the message at `x` and the other half of its
+/// exchange (the reply to a person's message, or the message a reply answers).
+fn exchange_of(by_person: &[bool], x: usize) -> std::ops::RangeInclusive<usize> {
+    if by_person[x] {
+        x..=(if by_person.get(x + 1) == Some(&false) { x + 1 } else { x })
+    } else {
+        (if x > 0 && by_person[x - 1] { x - 1 } else { x })..=x
+    }
+}
+
+/// Places with the other half of each one's exchange. What was said is in
+/// both halves: "The plate is KLM-12." and "Noted: KLM-12." A place whose
+/// conversation is not on this device stays as it is.
+pub(crate) fn whole_exchanges(app: &AppHandle, places: &[(i64, u32)]) -> std::collections::HashSet<(i64, u32)> {
+    let mut out: std::collections::HashSet<(i64, u32)> = places.iter().copied().collect();
+    if places.is_empty() {
+        return out;
+    }
+    let Ok(cached) = crate::transcript_search::cached_conversations(app) else { return out };
+    for c in cached.iter().filter(|c| places.iter().any(|(at, _)| *at == c.started_at)) {
+        let said: Vec<(u32, bool)> = crate::transcript_search::cached_entries(app, &c.k, 0)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| e.role == "user" || e.role == "assistant")
+            .map(|e| (e.seq, e.role == "user"))
+            .collect();
+        let by_person: Vec<bool> = said.iter().map(|(_, p)| *p).collect();
+        for (_, seq) in places.iter().filter(|(at, _)| *at == c.started_at) {
+            if let Some(x) = said.iter().position(|(s, _)| s == seq) {
+                out.extend(said[exchange_of(&by_person, x)].iter().map(|(s, _)| (c.started_at, *s)));
+            }
+        }
+    }
+    out
+}
+
 /// The messages of one exchange, read from this device's copy of the
 /// conversation that started at `started_at`: the message at `seq` and
 /// the other half of its exchange (the reply to a person's message, or
@@ -369,12 +408,8 @@ pub(crate) fn exchange_at(app: &AppHandle, started_at: i64, seq: u32) -> Vec<cra
     for c in cached.iter().filter(|c| c.started_at == started_at) {
         let said: Vec<_> = crate::transcript_search::cached_entries(app, &c.k, 0).unwrap_or_default().into_iter().filter(|e| e.role == "user" || e.role == "assistant").collect();
         let Some(x) = said.iter().position(|e| e.seq == seq) else { continue };
-        let (from, to) = if said[x].role == "user" {
-            (x, if said.get(x + 1).is_some_and(|n| n.role == "assistant") { x + 1 } else { x })
-        } else {
-            (if x > 0 && said[x - 1].role == "user" { x - 1 } else { x }, x)
-        };
-        return said[from..=to]
+        let by_person: Vec<bool> = said.iter().map(|e| e.role == "user").collect();
+        return said[exchange_of(&by_person, x)]
             .iter()
             .map(|e| crate::memory_block::Said { by_person: e.role == "user", text: crate::secret_mask::hand_on(&e.content).text, seq: e.seq, at: e.at })
             .collect();
@@ -713,6 +748,18 @@ async fn pass(app: &AppHandle) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_exchange_is_a_message_and_the_reply_to_it() {
+        // The person, the AI, the person twice (the first got no reply), the AI, the person.
+        let said = [true, false, true, true, false, true];
+        let of = |x: usize| exchange_of(&said, x).collect::<Vec<_>>();
+        assert_eq!((of(0), of(1)), (vec![0, 1], vec![0, 1]));
+        assert_eq!(of(2), vec![2], "no reply came");
+        assert_eq!((of(3), of(4)), (vec![3, 4], vec![3, 4]));
+        assert_eq!(of(5), vec![5], "the last message");
+        assert_eq!(exchange_of(&[false, true], 0).collect::<Vec<_>>(), vec![0], "a reply with nothing before it");
+    }
 
     #[tokio::test]
     async fn a_question_waits_for_a_turn_just_had_here_and_not_for_ever() {
